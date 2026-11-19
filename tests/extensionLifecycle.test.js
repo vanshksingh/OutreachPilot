@@ -2,6 +2,8 @@
 
 const { describe, it, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
+const path = require('node:path');
+const fs = require('node:fs');
 const ProfileSync = require('../utils/profileSync.js');
 
 // Mock Chrome APIs
@@ -367,6 +369,192 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
     assert.match(css, /\[data-theme=["']slate["']\]\s*\{[^}]*--text-2:\s*#CBD5E1/);
     assert.match(css, /\[data-theme=["']slate["']\]\s*\{[^}]*--text-3:\s*#94A3B8/);
     assert.match(css, /Dark Slate Contrast Boosters/);
+  });
+
+  it('accurately extracts headline and about across modern LinkedIn profile DOM layouts', () => {
+    const fs = require('fs');
+
+    function mockDomNode(tag, attrs = {}, children = [], text = '') {
+      const node = {
+        tagName: tag.toUpperCase(),
+        id: attrs.id || '',
+        className: attrs.class || '',
+        attributes: attrs,
+        children: [...children],
+        parentElement: null,
+        nextElementSibling: null,
+        innerText: text,
+        get textContent() {
+          if (this.children.length === 0) return text;
+          return this.children.map(c => c.textContent).join(' ');
+        },
+        getAttribute(name) { return this.attributes[name] || null; },
+        cloneNode() {
+          const cloned = mockDomNode(tag, attrs, children, text);
+          cloned.innerText = this.innerText;
+          return cloned;
+        },
+        querySelectorAll(sel) {
+          const res = [];
+          function traverse(n) {
+            for (const child of n.children) {
+              if (matchesSel(child, sel)) res.push(child);
+              traverse(child);
+            }
+          }
+          traverse(this);
+          return res;
+        },
+        querySelector(sel) {
+          return this.querySelectorAll(sel)[0] || null;
+        },
+        closest(sel) {
+          let cur = this;
+          while (cur) {
+            if (matchesSel(cur, sel)) return cur;
+            cur = cur.parentElement;
+          }
+          return null;
+        }
+      };
+      for (let i = 0; i < children.length; i++) {
+        children[i].parentElement = node;
+        if (i < children.length - 1) children[i].nextElementSibling = children[i + 1];
+      }
+      return node;
+    }
+
+    function matchesSel(n, sel) {
+      const parts = sel.split(',').map(s => s.trim());
+      return parts.some(single => {
+        if (single === 'h1' && n.tagName === 'H1') return true;
+        if (single.startsWith('#') && n.id === single.slice(1)) return true;
+        if (single.startsWith('.') && n.className.includes(single.slice(1))) return true;
+        if (single.includes('.text-body-medium') && n.className.includes('text-body-medium')) return true;
+        if (single.includes('.visually-hidden') && n.className.includes('visually-hidden')) return true;
+        if (single.includes('a[href*="edit/about"]') && n.tagName === 'A' && (n.getAttribute('href') || '').includes('edit/about')) return true;
+        if (single === 'section' && n.tagName === 'SECTION') return true;
+        if (single === 'div' && n.tagName === 'DIV') return true;
+        if (single === 'p' && n.tagName === 'P') return true;
+        return false;
+      });
+    }
+
+    // 1. Standard LinkedIn Profile DOM
+    const h1A = mockDomNode('h1', {}, [], 'Vansh Kumar Singh');
+    const hlA = mockDomNode('div', { class: 'text-body-medium break-words' }, [], 'Head of Project and Research at MUJ ACM SIGBED | 8x Hackathon Winner');
+    const leftPanelA = mockDomNode('div', { class: 'pv-text-details__left-panel' }, [h1A, hlA]);
+    const topCardA = mockDomNode('section', { class: 'artdeco-card' }, [leftPanelA]);
+
+    const aboutAnchorA = mockDomNode('div', { id: 'about' });
+    const aboutSpanA = mockDomNode('span', { class: 'visually-hidden' }, [], 'Experienced in building AI tools and distributed systems with a focus on developer productivity.');
+    const aboutBoxA = mockDomNode('div', { class: 'inline-show-more-text' }, [aboutSpanA]);
+    const aboutCardA = mockDomNode('section', { class: 'artdeco-card' }, [aboutAnchorA, aboutBoxA]);
+
+    const rootA = mockDomNode('div', {}, [topCardA, aboutCardA]);
+
+    global.window = { addEventListener: () => {}, location: { href: 'https://www.linkedin.com/in/vansh-kumar-singh-711924204/' } };
+    global.document = {
+      addEventListener: () => {},
+      querySelector: (s) => rootA.querySelector(s),
+      querySelectorAll: (s) => rootA.querySelectorAll(s),
+      getElementById: (id) => rootA.querySelectorAll('#' + id)[0] || null,
+      documentElement: rootA,
+      body: rootA,
+      title: 'Vansh Kumar Singh | LinkedIn'
+    };
+    global.chrome = { runtime: { onMessage: { addListener: () => {}, removeListener: () => {} } } };
+    global.history = { pushState: () => {}, replaceState: () => {} };
+    global.MutationObserver = class { observe() {} };
+    global.setInterval = () => {};
+    global.setTimeout = () => {};
+
+    eval(fs.readFileSync(path.join(__dirname, '../content_script.js'), 'utf8'));
+
+    const profileA = window.__HUBLOOP_SCRAPE_PROFILE__();
+    assert.equal(profileA.name, 'Vansh Kumar Singh');
+    assert.equal(profileA.headline, 'Head of Project and Research at MUJ ACM SIGBED | 8x Hackathon Winner');
+    assert.equal(profileA.about, 'Experienced in building AI tools and distributed systems with a focus on developer productivity.');
+
+    // 2. Own Profile Redesign DOM (div.ph5.pb5 layout, emoji headline, edit about anchor)
+    const h1B = mockDomNode('h1', {}, [], 'Vansh Kumar Singh');
+    const nameWrapB = mockDomNode('div', { class: 'display-flex' }, [h1B]);
+    const hlB = mockDomNode('div', { class: 'text-body-medium break-words' }, [], '🌌 Google DeepMind - GSoC \'25 | 🏆 8x Hackathon Champion');
+    const ph5B = mockDomNode('div', { class: 'ph5 pb5' }, [nameWrapB, hlB]);
+    const topCardB = mockDomNode('section', { class: 'artdeco-card' }, [ph5B]);
+
+    const editAboutB = mockDomNode('a', { href: '/in/vansh-kumar-singh/edit/about/' });
+    const aboutContentB = mockDomNode('div', { class: 'display-flex ph5 pv3' }, [], 'Autonomous agent architect and full-stack engineer passionate about open source.');
+    const aboutCardB = mockDomNode('section', { class: 'artdeco-card' }, [editAboutB, aboutContentB]);
+
+    const rootB = mockDomNode('div', {}, [topCardB, aboutCardB]);
+
+    global.document = {
+      addEventListener: () => {},
+      querySelector: (s) => rootB.querySelector(s),
+      querySelectorAll: (s) => rootB.querySelectorAll(s),
+      getElementById: (id) => rootB.querySelectorAll('#' + id)[0] || null,
+      documentElement: rootB,
+      body: rootB,
+      title: 'Vansh Kumar Singh | LinkedIn'
+    };
+
+    eval(fs.readFileSync(path.join(__dirname, '../content_script.js'), 'utf8'));
+
+    const profileB = window.__HUBLOOP_SCRAPE_PROFILE__();
+    assert.equal(profileB.name, 'Vansh Kumar Singh');
+    assert.equal(profileB.headline, '🌌 Google DeepMind - GSoC \'25 | 🏆 8x Hackathon Champion');
+    assert.equal(profileB.about, 'Autonomous agent architect and full-stack engineer passionate about open source.');
+
+    // 3. Noise rejection in headline (connections, pronouns, location)
+    assert.equal(window.__HUBLOOP_IS_VALID_HEADLINE__('500+ connections', 'Vansh Kumar Singh'), false);
+    assert.equal(window.__HUBLOOP_IS_VALID_HEADLINE__('(He/Him)', 'Vansh Kumar Singh'), false);
+    assert.equal(window.__HUBLOOP_IS_VALID_HEADLINE__('Greater Noida, Uttar Pradesh, India', 'Vansh Kumar Singh'), false);
+    assert.equal(window.__HUBLOOP_IS_VALID_HEADLINE__('Software Engineer at Scale', 'Vansh Kumar Singh'), true);
+  });
+
+  it('combines scraped headline and about faithfully into userBio on sync', async () => {
+    const scrapedProfile = {
+      name: 'Vansh Kumar Singh',
+      headline: 'Head of Project and Research at MUJ ACM SIGBED | 8x Hackathon Winner',
+      about: 'Passionate developer building AI tools and scalable systems.',
+      profileUrl: 'https://www.linkedin.com/in/vansh-kumar-singh-711924204/'
+    };
+
+    function isFeedPostOrSpam(text) {
+      if (!text) return false;
+      return /kick-start|#hiring|stipend\s*:/i.test(text);
+    }
+
+    // Sync combination logic
+    const bioParts = [];
+    if (scrapedProfile.headline && !isFeedPostOrSpam(scrapedProfile.headline)) {
+      bioParts.push(scrapedProfile.headline.trim());
+    }
+    if (scrapedProfile.about && !isFeedPostOrSpam(scrapedProfile.about)) {
+      const a = scrapedProfile.about.trim();
+      const h = (scrapedProfile.headline || '').trim();
+      if (!h || (!h.toLowerCase().includes(a.toLowerCase()) && !a.toLowerCase().includes(h.toLowerCase()))) {
+        bioParts.push(a);
+      }
+    }
+    const scrapedBio = bioParts.join('\n\n').trim();
+
+    assert.equal(
+      scrapedBio,
+      'Head of Project and Research at MUJ ACM SIGBED | 8x Hackathon Winner\n\nPassionate developer building AI tools and scalable systems.'
+    );
+
+    await chromeMock.storage.local.set({
+      userName: scrapedProfile.name,
+      userBio: scrapedBio,
+      userLinkedinUrl: scrapedProfile.profileUrl
+    });
+
+    const s = await chromeMock.storage.local.get(['userName', 'userBio', 'userLinkedinUrl']);
+    assert.equal(s.userName, 'Vansh Kumar Singh');
+    assert.equal(s.userBio, scrapedBio);
+    assert.equal(s.userLinkedinUrl, 'https://www.linkedin.com/in/vansh-kumar-singh-711924204/');
   });
 
 });

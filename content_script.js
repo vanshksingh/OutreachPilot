@@ -90,6 +90,34 @@
     return false;
   }
 
+  function isValidHeadline(text, name) {
+    if (!text || typeof text !== 'string') return false;
+    const cleanText = clean(text);
+    if (cleanText.length < 3 || cleanText.length > 500) return false;
+    if (isFeedPostOrSpam(cleanText)) return false;
+
+    const lower = cleanText.toLowerCase();
+    if (name && lower === clean(name).toLowerCase()) return false;
+
+    // Reject connection / follower counts
+    if (/^\d[\d,]*\+?\s*(connections?|followers?|mutual\s+connections?)/i.test(cleanText)) return false;
+    if (/\b(500\+|\d+\+)\s*(connections?|followers?)/i.test(cleanText)) return false;
+
+    // Reject standalone UI badges and navigation items
+    if (/^(contact info|connections?|followers?|mutual|1st|2nd|3rd|verified)$/i.test(lower)) return false;
+    if (/^(open to|add profile section|more|message|connect|follow|pending|edit profile|edit intro|analytics|resources)$/i.test(lower)) return false;
+
+    // Reject standalone pronouns
+    if (/^\(?(he\/him|she\/her|they\/them|he\/they|she\/they)\)?(\s*[·•\-]\s*(1st|2nd|3rd))?$/i.test(cleanText)) return false;
+
+    // Reject pure location strings (e.g. "Greater Noida, Uttar Pradesh, India") unless they mention job titles
+    if (/^[A-Za-z\s]+,\s*[A-Za-z\s]+,\s*[A-Za-z\s]+$/.test(cleanText) && cleanText.length < 50 && !cleanText.includes('@') && !cleanText.includes('|') && !cleanText.includes('-') && !/\b(engineer|developer|manager|student|founder|director|lead|intern|head|officer|specialist|consultant|architect)\b/i.test(cleanText)) {
+      return false;
+    }
+
+    return true;
+  }
+
   function getSection(heading) {
     const low = heading.toLowerCase();
     // 1. Direct ID anchor match
@@ -98,6 +126,7 @@
       if (byId.tagName.toLowerCase() === 'section') return byId;
       const parentCard = byId.closest('section, div.artdeco-card, [data-view-name*="card"]');
       if (parentCard && parentCard !== byId) return parentCard;
+      if (byId.parentElement) return byId.parentElement;
     }
 
     // 2. Heading search across all sections
@@ -115,7 +144,7 @@
 
       const headingEl = s.querySelector('h2, .pvs-header__title, .pv-profile-card__title, h3');
       if (headingEl) {
-        const text = (headingEl.innerText || '').trim().toLowerCase();
+        const text = (headingEl.innerText || headingEl.textContent || '').trim().toLowerCase();
         // Strict section heading match - must match section title, not a sentence containing the word
         const isMatch = text === low ||
           text.startsWith(low + ' ') ||
@@ -429,27 +458,89 @@
     }
 
     // 3. Headline
-    const leftPanel = document.querySelector('.pv-text-details__left-panel, [data-view-name="profile-card"] .pv-text-details__left-panel');
-    if (leftPanel) {
-      const mediumEls = Array.from(leftPanel.querySelectorAll('.text-body-medium, div.text-body-medium, [data-generated-suggestion-target]'));
-      for (const el of mediumEls) {
-        const text = clean(el.innerText);
-        if (text && text.length > 2 && text.length <= 220 && !isFeedPostOrSpam(text) && text.toLowerCase() !== name.toLowerCase() &&
-          !/^(contact info|connections?|followers?|mutual|1st|2nd|3rd|verified|he\/him|she\/her|they\/them)$/i.test(text)) {
+    const headlineSelectors = [
+      '.pv-text-details__left-panel div.text-body-medium.break-words',
+      '.pv-text-details__left-panel .text-body-medium',
+      '[data-field="headline"]',
+      'div[data-generated-suggestion-target]',
+      '.text-body-medium.break-words[data-generated-suggestion-target]',
+      'h1 ~ div.text-body-medium.break-words',
+      'h1 ~ div.text-body-medium',
+      'main section:first-of-type .text-body-medium.break-words',
+      'main section:first-of-type div.text-body-medium',
+      '.pv-top-card-section__headline',
+      '.top-card-layout__headline',
+      '[data-view-name*="headline"]'
+    ];
+
+    for (const sel of headlineSelectors) {
+      const el = document.querySelector(sel);
+      if (el) {
+        if (el.querySelector && el.querySelector('h1')) continue;
+        let text = clean(el.innerText || el.textContent);
+        if (name && text.toLowerCase().startsWith(name.toLowerCase())) {
+          text = clean(text.slice(name.length).replace(/^[\s·\-\|,:]+/, ''));
+        }
+        if (isValidHeadline(text, name)) {
           headline = text;
           break;
         }
       }
     }
 
-    if (!headline && topCard && topCard !== document.body && typeof topCard.querySelectorAll === 'function') {
-      const mediumEls = Array.from(topCard.querySelectorAll(
-        '.pv-text-details__left-panel .text-body-medium, .text-body-medium.break-words, div[data-generated-suggestion-target], .pv-top-card-section__headline, .top-card-layout__headline, [data-field="headline"], [data-view-name*="headline"], .text-body-medium'
+    if (!headline && h1) {
+      // Check siblings of h1
+      let sib = h1.nextElementSibling;
+      while (sib) {
+        const t = clean(sib.innerText || sib.textContent);
+        if (isValidHeadline(t, name)) {
+          headline = t;
+          break;
+        }
+        const innerMedium = sib.querySelector?.('.text-body-medium, [class*="headline"], p, div');
+        if (innerMedium) {
+          const innerT = clean(innerMedium.innerText || innerMedium.textContent);
+          if (isValidHeadline(innerT, name)) {
+            headline = innerT;
+            break;
+          }
+        }
+        sib = sib.nextElementSibling;
+      }
+
+      // Check siblings of h1's parent container
+      if (!headline && h1.parentElement) {
+        let parentSib = h1.parentElement.nextElementSibling;
+        while (parentSib) {
+          const t = clean(parentSib.innerText || parentSib.textContent);
+          if (isValidHeadline(t, name)) {
+            headline = t;
+            break;
+          }
+          const innerMedium = parentSib.querySelector?.('.text-body-medium, [class*="headline"], p, div');
+          if (innerMedium) {
+            const innerT = clean(innerMedium.innerText || innerMedium.textContent);
+            if (isValidHeadline(innerT, name)) {
+              headline = innerT;
+              break;
+            }
+          }
+          parentSib = parentSib.nextElementSibling;
+        }
+      }
+    }
+
+    if (!headline && topCard && typeof topCard.querySelectorAll === 'function') {
+      const candidates = Array.from(topCard.querySelectorAll(
+        '.text-body-medium, [class*="headline"], p.break-words, div.break-words'
       ));
-      for (const el of mediumEls) {
-        const text = clean(el.innerText);
-        if (text && text.length > 2 && text.length <= 220 && !isFeedPostOrSpam(text) && text.toLowerCase() !== name.toLowerCase() &&
-          !/^(contact info|connections?|followers?|mutual|1st|2nd|3rd|verified|he\/him|she\/her|they\/them)$/i.test(text)) {
+      for (const el of candidates) {
+        if (el.querySelector && el.querySelector('h1')) continue;
+        let text = clean(el.innerText || el.textContent);
+        if (name && text.toLowerCase().startsWith(name.toLowerCase())) {
+          text = clean(text.slice(name.length).replace(/^[\s·\-\|,:]+/, ''));
+        }
+        if (isValidHeadline(text, name)) {
           headline = text;
           break;
         }
@@ -459,8 +550,19 @@
     if (!headline && document.title) {
       const cleanDocTitle = document.title.replace(/^\(\d+\+?\)\s*/, '').replace(/\s*\|\s*LinkedIn.*$/i, '').trim();
       const dashMatch = cleanDocTitle.match(/^[^\-\u2013\u2014]+[\-\u2013\u2014]\s*(.+)$/);
-      if (dashMatch && dashMatch[1].trim().length > 3) {
+      if (dashMatch && isValidHeadline(dashMatch[1], name)) {
         headline = clean(dashMatch[1]);
+      }
+    }
+
+    if (!headline) {
+      const metaOg = document.querySelector('meta[property="og:title"], meta[name="twitter:title"]')?.getAttribute('content');
+      if (metaOg) {
+        const cleanMeta = metaOg.replace(/^\(\d+\+?\)\s*/, '').replace(/\s*\|\s*LinkedIn.*$/i, '').trim();
+        const dashMatch = cleanMeta.match(/^[^\-\u2013\u2014]+[\-\u2013\u2014]\s*(.+)$/);
+        if (dashMatch && isValidHeadline(dashMatch[1], name)) {
+          headline = clean(dashMatch[1]);
+        }
       }
     }
 
@@ -487,36 +589,126 @@
     let aboutStatus = 'not_found';
     let aboutConfidence = 0.0;
 
-    const aboutSection = getSection('About') || getSection('Summary');
-    if (aboutSection) {
-      const directAbout = aboutSection.querySelector(
-        '.inline-show-more-text span[aria-hidden="true"], .pv-about__summary-text, .inline-show-more-text, .pv-shared-text-with-see-more'
-      );
-      if (directAbout) {
-        const t = clean(directAbout.innerText);
-        if (t && t.length > 3 && !isFeedPostOrSpam(t) && !/^(about|summary|see more|show more)$/i.test(t)) {
-          about = t;
-          aboutStatus = 'extracted';
-          aboutConfidence = 0.95;
-        }
-      }
-      if (!about) {
-        const texts = getSectionTexts(aboutSection);
-        const cand = texts.find(t => t.length > 15 && !isFeedPostOrSpam(t) && !/^(about|summary|experience|skills|education|see more|show more)$/i.test(t));
-        if (cand) {
-          about = cand;
-          aboutStatus = 'extracted';
-          aboutConfidence = 0.85;
+    function sanitizeAbout(text) {
+      if (!text || typeof text !== 'string') return null;
+      let t = clean(text);
+      t = t.replace(/(\s*[…\.]{1,3}\s*(more|see more|show more)\s*)+$/i, '').trim();
+      if (t.length < 5 || isFeedPostOrSpam(t)) return null;
+      if (/^(about|summary|overview|see more|show more)$/i.test(t)) return null;
+      return t;
+    }
+
+    let aboutContainer = null;
+    const aboutAnchor = document.getElementById('about') ||
+      document.querySelector('[data-section="about"], [data-section="summary"], a[id="about"]');
+
+    if (aboutAnchor) {
+      aboutContainer = aboutAnchor.closest('section, div.artdeco-card, [data-view-name*="card"]') ||
+        aboutAnchor.parentElement?.closest('section, div.artdeco-card, [data-view-name*="card"]') ||
+        aboutAnchor.parentElement;
+    }
+
+    if (!aboutContainer) {
+      aboutContainer = getSection('About') || getSection('Summary');
+    }
+
+    if (!aboutContainer) {
+      const headings = Array.from(document.querySelectorAll('h2, h3, .pvs-header__title, .pv-profile-card__title'));
+      for (const h of headings) {
+        const ht = clean(h.innerText || h.textContent).toLowerCase();
+        if (ht === 'about' || ht === 'summary' || /^about\b/i.test(ht) || /^summary\b/i.test(ht)) {
+          aboutContainer = h.closest('section, div.artdeco-card, [data-view-name*="card"]') || h.parentElement?.parentElement;
+          if (aboutContainer) break;
         }
       }
     }
-    if (about) {
-      about = about.replace(/(\s*[…\.]{1,3}\s*(more|see more|show more)\s*)+$/i, '').trim();
-      if (isFeedPostOrSpam(about)) {
-        about = null;
-        aboutStatus = 'not_found';
-        aboutConfidence = 0.0;
+
+    if (!aboutContainer) {
+      const editAbout = document.querySelector('a[href*="edit/about"], a[aria-label*="Edit about" i], button[aria-label*="Edit about" i]');
+      if (editAbout) {
+        aboutContainer = editAbout.closest('section, div.artdeco-card, [data-view-name*="card"]') || editAbout.parentElement?.parentElement;
       }
+    }
+
+    if (aboutContainer) {
+      // Priority 1: Un-truncated full text from visually-hidden span
+      const hiddenSpans = Array.from(aboutContainer.querySelectorAll('.inline-show-more-text span.visually-hidden, span.visually-hidden'));
+      for (const hSpan of hiddenSpans) {
+        const raw = sanitizeAbout(hSpan.textContent || hSpan.innerText);
+        if (raw && raw.length > 10) {
+          about = raw;
+          aboutStatus = 'extracted';
+          aboutConfidence = 0.98;
+          break;
+        }
+      }
+
+      // Priority 2: Direct show-more text or visible container text
+      if (!about) {
+        const directEls = Array.from(aboutContainer.querySelectorAll(
+          '.inline-show-more-text span[aria-hidden="true"], .inline-show-more-text, [class*="inline-show-more"], [class*="display-flex"], .pv-about__summary-text, .pv-shared-text-with-see-more'
+        ));
+        for (const el of directEls) {
+          if (el.querySelector?.('h1, h2, h3, a[href*="edit"]')) continue;
+          const t = sanitizeAbout(el.innerText || el.textContent);
+          if (t && t.length > 10) {
+            about = t;
+            aboutStatus = 'extracted';
+            aboutConfidence = 0.95;
+            break;
+          }
+        }
+      }
+
+      // Priority 3: Scan all text containers inside aboutContainer
+      if (!about) {
+        const pEls = Array.from(aboutContainer.querySelectorAll('p, div, span'));
+        const candidates = [];
+        for (const el of pEls) {
+          if (el.querySelector?.('h1, h2, h3, a[href*="edit"]')) continue;
+          const t = sanitizeAbout(el.innerText || el.textContent);
+          if (t && t.length > 15 && !/^(about|summary|experience|skills|education)$/i.test(t)) {
+            candidates.push(t);
+          }
+        }
+        if (candidates.length > 0) {
+          candidates.sort((a, b) => b.length - a.length);
+          about = candidates[0];
+          aboutStatus = 'extracted';
+          aboutConfidence = 0.88;
+        }
+      }
+    }
+
+    // Priority 4: Sibling search from #about if container was not matched
+    if (!about && aboutAnchor) {
+      let sib = aboutAnchor.nextElementSibling;
+      while (sib) {
+        const hidden = sib.querySelector?.('span.visually-hidden');
+        if (hidden) {
+          const t = sanitizeAbout(hidden.textContent || hidden.innerText);
+          if (t && t.length > 10) {
+            about = t;
+            aboutStatus = 'extracted';
+            aboutConfidence = 0.92;
+            break;
+          }
+        }
+        const t = sanitizeAbout(sib.innerText || sib.textContent);
+        if (t && t.length > 15) {
+          about = t;
+          aboutStatus = 'extracted';
+          aboutConfidence = 0.90;
+          break;
+        }
+        sib = sib.nextElementSibling;
+      }
+    }
+
+    if (about && isFeedPostOrSpam(about)) {
+      about = null;
+      aboutStatus = 'not_found';
+      aboutConfidence = 0.0;
     }
 
     // 6. Experience
@@ -762,5 +954,20 @@
 
   // 4. Polling fallback every 1.2s to guarantee no missed navigation
   setInterval(onUrlOrNavChanged, 1200);
+
+  if (typeof window !== 'undefined') {
+    window.__HUBLOOP_SCRAPE_PROFILE__ = scrapeProfile;
+    window.__HUBLOOP_IS_VALID_HEADLINE__ = isValidHeadline;
+  }
+
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = {
+      clean,
+      isValidHeadline,
+      isFeedPostOrSpam,
+      getSection,
+      scrapeProfile
+    };
+  }
 
 })();

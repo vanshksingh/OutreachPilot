@@ -858,28 +858,36 @@ async function handleSyncSelfProfile() {
     res.isOwnProfile = true;
     res.connectionStatus = 'self';
 
-    // Pre-fill user details immediately if fields are empty
+    // Pre-fill user details immediately
     const nameInput = document.getElementById('user-name');
     const bioInput = document.getElementById('user-bio');
     const urlInput = document.getElementById('user-linkedin-url');
 
     const scrapedName = (res.name || '').trim();
-    let scrapedBio = (res.headline || res.about || '').trim();
-    if (isFeedPostOrSpam(scrapedBio)) {
-      scrapedBio = '';
+    const bioParts = [];
+    if (res.headline && !isFeedPostOrSpam(res.headline)) {
+      bioParts.push(res.headline.trim());
     }
+    if (res.about && !isFeedPostOrSpam(res.about)) {
+      const a = res.about.trim();
+      const h = (res.headline || '').trim();
+      if (!h || (!h.toLowerCase().includes(a.toLowerCase()) && !a.toLowerCase().includes(h.toLowerCase()))) {
+        bioParts.push(a);
+      }
+    }
+    const scrapedBio = bioParts.join('\n\n').trim();
     const scrapedUrl = (res.profileUrl || currentTab.url || '').trim();
 
     const immediateUpdates = {};
-    if (scrapedName && (!nameInput?.value || !nameInput.value.trim())) {
+    if (scrapedName) {
       if (nameInput) nameInput.value = scrapedName;
       immediateUpdates.userName = scrapedName;
     }
-    if (scrapedBio && (!bioInput?.value || !bioInput.value.trim())) {
+    if (scrapedBio) {
       if (bioInput) bioInput.value = scrapedBio;
       immediateUpdates.userBio = scrapedBio;
     }
-    if (scrapedUrl && (!urlInput?.value || !urlInput.value.trim())) {
+    if (scrapedUrl) {
       if (urlInput) urlInput.value = scrapedUrl;
       immediateUpdates.userLinkedinUrl = scrapedUrl;
     }
@@ -995,8 +1003,16 @@ async function renderProfileModalData() {
   const effectiveName = s.userName || s.approvedProfile?.name || s.selfProfileData?.name || s.observedProfile?.name || s.resumeJson?.name || '';
   let effectiveBio = s.userBio || '';
   if (!effectiveBio || isFeedPostOrSpam(effectiveBio)) {
-    const rawFallback = s.approvedProfile?.headline || s.approvedProfile?.about || s.selfProfileData?.headline || s.selfProfileData?.about || s.observedProfile?.headline || s.observedProfile?.about || s.resumeJson?.summary || '';
-    effectiveBio = isFeedPostOrSpam(rawFallback) ? '' : rawFallback;
+    const candidateSource = s.approvedProfile || s.selfProfileData || s.observedProfile || {};
+    const bioParts = [];
+    const h = (candidateSource.headline || '').trim();
+    const a = (candidateSource.about || s.resumeJson?.summary || '').trim();
+    if (h && !isFeedPostOrSpam(h)) bioParts.push(h);
+    if (a && !isFeedPostOrSpam(a) && !h.toLowerCase().includes(a.toLowerCase()) && !a.toLowerCase().includes(h.toLowerCase())) {
+      bioParts.push(a);
+    }
+    const combinedFallback = bioParts.join('\n\n') || s.resumeJson?.summary || '';
+    effectiveBio = isFeedPostOrSpam(combinedFallback) ? '' : combinedFallback;
   }
   const effectiveUrl = s.userLinkedinUrl || s.selfProfileData?.profileUrl || s.observedProfile?.profileUrl || '';
 
