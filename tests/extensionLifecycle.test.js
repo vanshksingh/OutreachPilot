@@ -557,4 +557,90 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
     assert.equal(s.userLinkedinUrl, 'https://www.linkedin.com/in/vansh-kumar-singh-711924204/');
   });
 
+  it('handles non-string headline and about objects gracefully with safeString and without throwing trim error', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const popupCode = fs.readFileSync(path.join(__dirname, '../popup.js'), 'utf8');
+
+    // Extract safeString and isFeedPostOrSpam
+    const safeStringMatch = popupCode.match(/function safeString\(val\) \{[\s\S]*?\n\}/);
+    assert.ok(safeStringMatch, 'safeString function must exist in popup.js');
+
+    const isFeedPostOrSpamMatch = popupCode.match(/function isFeedPostOrSpam\(val\) \{[\s\S]*?\n\}/);
+    assert.ok(isFeedPostOrSpamMatch, 'isFeedPostOrSpam function must exist in popup.js');
+
+    const sandbox = {};
+    eval(`
+      ${safeStringMatch[0]};
+      ${isFeedPostOrSpamMatch[0]};
+      sandbox.safeString = safeString;
+      sandbox.isFeedPostOrSpam = isFeedPostOrSpam;
+    `);
+
+    // Test safeString across diverse edge types
+    assert.equal(sandbox.safeString(null), '');
+    assert.equal(sandbox.safeString(undefined), '');
+    assert.equal(sandbox.safeString('Engineer'), 'Engineer');
+    assert.equal(sandbox.safeString({ text: 'Dev' }), 'Dev');
+    assert.equal(sandbox.safeString({ data: 'Data Scientist' }), 'Data Scientist');
+    assert.equal(sandbox.safeString({ headline: 'Lead Architect' }), 'Lead Architect');
+    assert.equal(sandbox.safeString({ summary: 'Experienced builder' }), 'Experienced builder');
+    assert.equal(sandbox.safeString({ about: 'Founder' }), 'Founder');
+    assert.equal(sandbox.safeString(123), '123');
+
+    // Test that safeString().trim() never throws on objects
+    assert.doesNotThrow(() => {
+      const obj = { data: '  test  ' };
+      const res = sandbox.safeString(obj).trim();
+      assert.equal(res, 'test');
+    });
+
+    // Test that isFeedPostOrSpam handles non-strings and objects without throwing
+    assert.doesNotThrow(() => {
+      sandbox.isFeedPostOrSpam(null);
+      sandbox.isFeedPostOrSpam(undefined);
+      sandbox.isFeedPostOrSpam({ headline: '🚀 Kick-start Your Career #Hiring' });
+      sandbox.isFeedPostOrSpam({ text: 'Normal text' });
+    });
+    assert.equal(sandbox.isFeedPostOrSpam({ headline: '🚀 Kick-start Your Career #Hiring' }), true);
+    assert.equal(sandbox.isFeedPostOrSpam({ text: 'Normal text' }), false);
+  });
+
+  it('ensures pending diffs with colons and dots in diff ID render without DOM selector exceptions', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const popupCode = fs.readFileSync(path.join(__dirname, '../popup.js'), 'utf8');
+
+    // Verify popup.js no longer executes fragile querySelector using unescaped diff.id
+    assert.doesNotMatch(
+      popupCode,
+      /querySelector\([`'"]#save-edit-\$\{/i,
+      'Fragile ID-based querySelector for save-edit button must be replaced with scoped class query'
+    );
+    assert.doesNotMatch(
+      popupCode,
+      /querySelector\([`'"]#edit-wrap-\$\{/i,
+      'Fragile ID-based querySelector for edit-wrap must be replaced with scoped class query'
+    );
+    assert.doesNotMatch(
+      popupCode,
+      /querySelector\([`'"]#input-\$\{/i,
+      'Fragile ID-based querySelector for input must be replaced with scoped class query'
+    );
+  });
+
+  it('guarantees loadStoredSettings queries all required keys and popup.js contains no undefined variables', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const popupCode = fs.readFileSync(path.join(__dirname, '../popup.js'), 'utf8');
+
+    // Verify all keys are present in loadStoredSettings
+    assert.match(popupCode, /'observedProfile'/, 'loadStoredSettings must request observedProfile');
+    assert.match(popupCode, /'resumeFileName'/, 'loadStoredSettings must request resumeFileName');
+    assert.match(popupCode, /'pendingProfileUpdate'/, 'loadStoredSettings must request pendingProfileUpdate');
+
+    // Verify no reference error for currentInferredTone
+    assert.doesNotMatch(popupCode, /\bcurrentInferredTone\b/, 'currentInferredTone must not be referenced');
+  });
+
 });

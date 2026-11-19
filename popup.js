@@ -95,52 +95,52 @@ function initModals() {
     document.documentElement.classList.remove('modal-open', 'view-recent', 'view-profile', 'view-settings');
   }
 
-  document.getElementById('recent-toggle-btn').addEventListener('click', () => {
+  document.getElementById('recent-toggle-btn')?.addEventListener('click', () => {
     clearModalClasses();
     document.body.classList.add('modal-open', 'view-recent');
     document.documentElement.classList.add('modal-open', 'view-recent');
-    recentModal.classList.remove('hidden');
+    recentModal?.classList.remove('hidden');
     syncPopupHeight(true);
     renderRecentContacts();
   });
 
-  document.getElementById('close-recent-modal').addEventListener('click', () => {
-    recentModal.classList.add('hidden');
+  document.getElementById('close-recent-modal')?.addEventListener('click', () => {
+    recentModal?.classList.add('hidden');
     clearModalClasses();
     syncPopupHeight(false);
   });
 
-  document.getElementById('profile-toggle-btn').addEventListener('click', () => {
+  document.getElementById('profile-toggle-btn')?.addEventListener('click', () => {
     clearModalClasses();
     document.body.classList.add('modal-open', 'view-profile');
     document.documentElement.classList.add('modal-open', 'view-profile');
-    profileModal.classList.remove('hidden');
+    profileModal?.classList.remove('hidden');
     syncPopupHeight(true);
     renderProfileModalData();
   });
 
-  document.getElementById('close-profile-modal').addEventListener('click', () => {
-    profileModal.classList.add('hidden');
+  document.getElementById('close-profile-modal')?.addEventListener('click', () => {
+    profileModal?.classList.add('hidden');
     clearModalClasses();
     syncPopupHeight(false);
   });
 
-  document.getElementById('settings-toggle-btn').addEventListener('click', () => {
+  document.getElementById('settings-toggle-btn')?.addEventListener('click', () => {
     clearModalClasses();
     document.body.classList.add('modal-open', 'view-settings');
     document.documentElement.classList.add('modal-open', 'view-settings');
-    settingsModal.classList.remove('hidden');
+    settingsModal?.classList.remove('hidden');
     syncPopupHeight(true);
     renderGoalsManager();
   });
 
-  document.getElementById('close-settings-modal').addEventListener('click', () => {
-    settingsModal.classList.add('hidden');
+  document.getElementById('close-settings-modal')?.addEventListener('click', () => {
+    settingsModal?.classList.add('hidden');
     clearModalClasses();
     syncPopupHeight(false);
   });
 
-  document.getElementById('clear-recent-btn').addEventListener('click', async () => {
+  document.getElementById('clear-recent-btn')?.addEventListener('click', async () => {
     await Cache.clearContacts();
     renderRecentContacts();
   });
@@ -264,7 +264,7 @@ function renderGoalsManager() {
     `;
 
     const toggle = card.querySelector('.goal-toggle-def');
-    toggle.addEventListener('change', () => {
+    toggle?.addEventListener('change', () => {
       goal.enabled = toggle.checked;
       saveGoalsConfig();
       renderFrontGoals();
@@ -303,26 +303,26 @@ function renderGoalsManager() {
     const toggle = card.querySelector('.goal-toggle-custom');
     const delBtn = card.querySelector('.goal-del-btn');
 
-    nameInput.addEventListener('input', (e) => {
+    nameInput?.addEventListener('input', (e) => {
       const val = e.target.value.slice(0, 10);
       goal.label = val;
-      charCounter.textContent = `${val.length}/10`;
+      if (charCounter) charCounter.textContent = `${val.length}/10`;
       saveGoalsConfig();
       renderFrontGoals();
     });
 
-    promptInput.addEventListener('input', (e) => {
+    promptInput?.addEventListener('input', (e) => {
       goal.prompt = e.target.value;
       saveGoalsConfig();
     });
 
-    toggle.addEventListener('change', () => {
+    toggle?.addEventListener('change', () => {
       goal.enabled = toggle.checked;
       saveGoalsConfig();
       renderFrontGoals();
     });
 
-    delBtn.addEventListener('click', () => {
+    delBtn?.addEventListener('click', () => {
       goalsConfig.custom.splice(idx, 1);
       if (activeGoalId === goal.id) activeGoalId = 'networking';
       saveGoalsConfig();
@@ -372,18 +372,18 @@ function initPromptInputRow() {
   const startBtn = document.getElementById('start-btn');
   const contextInput = document.getElementById('extra-context-input');
 
-  startBtn.addEventListener('click', handleQuickGenerate);
-  contextInput.addEventListener('keydown', (e) => {
+  startBtn?.addEventListener('click', handleQuickGenerate);
+  contextInput?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') handleQuickGenerate();
   });
 }
 
 function initMainActions() {
-  document.getElementById('enrich-btn').addEventListener('click', handleEnrich);
-  document.getElementById('deep-generate-btn').addEventListener('click', handleDeepGenerate);
-  document.getElementById('copy-btn').addEventListener('click', handleCopy);
+  document.getElementById('enrich-btn')?.addEventListener('click', handleEnrich);
+  document.getElementById('deep-generate-btn')?.addEventListener('click', handleDeepGenerate);
+  document.getElementById('copy-btn')?.addEventListener('click', handleCopy);
   const msgEl = document.getElementById('generated-message');
-  msgEl.addEventListener('input', updateCharCount);
+  msgEl?.addEventListener('input', updateCharCount);
 }
 
 // ─── Page Check & Auto-Activation ─────────────────────────────────────────────
@@ -392,17 +392,18 @@ async function checkCurrentPageAndAutoActivate() {
   try {
     const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
     const tab = tabs[0];
-    const isProfilePage = tab && tab.url && /linkedin\.com\/in\/[^/?#]+/.test(tab.url);
-    const isMessaging = tab && tab.url && tab.url.includes('linkedin.com/messaging');
+    const isProfilePage = Boolean(tab?.url && /linkedin\.com\/in\/[^/?#]+/.test(tab.url));
+    const isMessaging = Boolean(tab?.url && tab.url.includes('linkedin.com/messaging'));
 
-    document.getElementById('start-btn').disabled = !isProfilePage && !isMessaging;
+    const startBtn = document.getElementById('start-btn');
+    if (startBtn) startBtn.disabled = !isProfilePage && !isMessaging;
 
+    const pageWarning = document.getElementById('page-warning');
     if (!isProfilePage && !isMessaging) {
-      document.getElementById('page-warning').classList.remove('hidden');
+      pageWarning?.classList.remove('hidden');
       return;
     }
-
-    document.getElementById('page-warning').classList.add('hidden');
+    pageWarning?.classList.add('hidden');
 
     const settings = await loadStoredSettings();
     const mode = settings.activationMode || 'click';
@@ -412,7 +413,15 @@ async function checkCurrentPageAndAutoActivate() {
       startLoaderAnimation();
     }
 
-    const profile = await sendToBackground({ action: 'scrapeProfile' });
+    let profile = null;
+    try {
+      profile = await sendToBackground({ action: 'scrapeProfile' });
+    } catch (_) {}
+
+    if (!profile) {
+      stopLoaderAnimation();
+      return;
+    }
     currentProfile = profile;
 
     // Cross-check if active profile matches user's saved LinkedIn profile URL
@@ -437,10 +446,10 @@ async function checkCurrentPageAndAutoActivate() {
 
     // Predict outreach attributes & recommend tone/goal
     const predictions = AiEngine.predictOutreachAttributes(profile);
-    setActiveGoal(predictions.messageType);
-    updateToneDisplay(predictions.tone);
+    if (predictions?.messageType) setActiveGoal(predictions.messageType);
+    if (predictions?.tone) updateToneDisplay(predictions.tone);
 
-    if (predictions.recommendDeep) {
+    if (predictions?.recommendDeep) {
       const enrichBtn = document.getElementById('enrich-btn');
       if (enrichBtn) {
         enrichBtn.classList.add('pulse');
@@ -561,18 +570,22 @@ async function handleQuickGenerate() {
         if (!startedStreaming) {
           startedStreaming = true;
           stopLoaderAnimation();
-          section.classList.remove('hidden');
-          section.classList.remove('message-card-enter');
-          void section.offsetWidth;
-          section.classList.add('message-card-enter');
+          if (section) {
+            section.classList.remove('hidden');
+            section.classList.remove('message-card-enter');
+            void section.offsetWidth;
+            section.classList.add('message-card-enter');
+          }
           document.body.classList.add('has-message');
           document.documentElement.classList.add('has-message');
           syncPopupHeight(false);
-          textarea.value = '';
+          if (textarea) textarea.value = '';
         }
-        textarea.value = accumulated;
-        charCount.textContent = `${accumulated.length} chars`;
-        textarea.scrollTop = textarea.scrollHeight;
+        if (textarea) {
+          textarea.value = accumulated;
+          textarea.scrollTop = textarea.scrollHeight;
+        }
+        if (charCount) charCount.textContent = `${accumulated.length} chars`;
       }
     });
 
@@ -581,11 +594,11 @@ async function handleQuickGenerate() {
     if (!startedStreaming || engineMode === 'free') {
       renderMessage(sanitizedResult, result.engineUsed || engineMode);
     } else {
-      section.classList.remove('hidden');
+      if (section) section.classList.remove('hidden');
       document.body.classList.add('has-message');
       document.documentElement.classList.add('has-message');
-      textarea.value = sanitizedResult;
-      charCount.textContent = `${sanitizedResult.length} chars`;
+      if (textarea) textarea.value = sanitizedResult;
+      if (charCount) charCount.textContent = `${sanitizedResult.length} chars`;
       syncPopupHeight(false);
     }
 
@@ -614,10 +627,11 @@ async function handleEnrich() {
   if (isEnriching) return;
 
   const deepUi = document.getElementById('deep-mode-ui');
-  deepUi.classList.remove('hidden');
+  if (deepUi) deepUi.classList.remove('hidden');
   resetLayerStatuses();
-  document.getElementById('hooks-panel').classList.add('hidden');
-  document.getElementById('deep-generate-btn').disabled = true;
+  document.getElementById('hooks-panel')?.classList.add('hidden');
+  const deepGenBtn = document.getElementById('deep-generate-btn');
+  if (deepGenBtn) deepGenBtn.disabled = true;
   clearCurrentStatus();
 
   isEnriching = true;
@@ -650,7 +664,8 @@ async function handleEnrich() {
       deepEnrichmentJSON = response.enrichmentJSON;
       renderHooks(deepEnrichmentJSON);
       setLayerStatus(3, '', 'Ready');
-      document.getElementById('deep-generate-btn').disabled = false;
+      const genBtn = document.getElementById('deep-generate-btn');
+      if (genBtn) genBtn.disabled = false;
       clearCurrentStatus();
     });
   } catch (err) {
@@ -712,8 +727,9 @@ function resetLayerStatuses() {
 function renderHooks(enrichmentJSON) {
   const panel = document.getElementById('hooks-panel');
   const list = document.getElementById('hooks-list');
+  if (!panel || !list) return;
   list.innerHTML = '';
-  const hooks = enrichmentJSON.topHooks || [];
+  const hooks = enrichmentJSON?.topHooks || [];
   if (!hooks.length) return;
 
   hooks.slice(0, 3).forEach(hook => {
@@ -734,33 +750,40 @@ function startLoaderAnimation() {
   const startSpinner = document.getElementById('start-spinner');
   const sendIcon = startBtn ? startBtn.querySelector('.send-icon') : null;
 
-  loader.classList.remove('hidden');
+  if (loader) loader.classList.remove('hidden');
   syncPopupHeight(false);
   if (startBtn) startBtn.disabled = true;
   if (sendIcon) sendIcon.classList.add('hidden');
   if (startSpinner) startSpinner.classList.remove('hidden');
 
   let factIndex = Math.floor(Math.random() * OUTREACH_FACTS.length);
-  cueText.textContent = OUTREACH_FACTS[factIndex];
-  cueText.classList.remove('fade-out');
-  cueText.classList.add('fade-in');
+  if (cueText) {
+    cueText.textContent = OUTREACH_FACTS[factIndex];
+    cueText.classList.remove('fade-out');
+    cueText.classList.add('fade-in');
+  }
 
   clearInterval(loaderInterval);
   loaderInterval = setInterval(() => {
-    cueText.classList.remove('fade-in');
-    cueText.classList.add('fade-out');
+    if (cueText) {
+      cueText.classList.remove('fade-in');
+      cueText.classList.add('fade-out');
+    }
     setTimeout(() => {
       factIndex = (factIndex + 1) % OUTREACH_FACTS.length;
-      cueText.textContent = OUTREACH_FACTS[factIndex];
-      cueText.classList.remove('fade-out');
-      cueText.classList.add('fade-in');
+      if (cueText) {
+        cueText.textContent = OUTREACH_FACTS[factIndex];
+        cueText.classList.remove('fade-out');
+        cueText.classList.add('fade-in');
+      }
     }, 250);
   }, 2600);
 }
 
 function stopLoaderAnimation() {
   clearInterval(loaderInterval);
-  document.getElementById('hubloop-loader').classList.add('hidden');
+  const loader = document.getElementById('hubloop-loader');
+  if (loader) loader.classList.add('hidden');
   const startBtn = document.getElementById('start-btn');
   const startSpinner = document.getElementById('start-spinner');
   const sendIcon = startBtn ? startBtn.querySelector('.send-icon') : null;
@@ -790,7 +813,7 @@ function initProfileEvents() {
     }
   });
 
-  document.getElementById('save-profile-btn').addEventListener('click', handleSaveProfile);
+  document.getElementById('save-profile-btn')?.addEventListener('click', handleSaveProfile);
   document.getElementById('approve-all-diffs-btn')?.addEventListener('click', handleApproveAllDiffs);
   document.getElementById('reject-all-diffs-btn')?.addEventListener('click', handleRejectAllDiffs);
 
@@ -803,16 +826,16 @@ function initProfileEvents() {
   const dropArea = document.getElementById('file-upload-area');
   const fileInput = document.getElementById('resume-upload');
 
-  dropArea.addEventListener('click', () => fileInput.click());
-  dropArea.addEventListener('dragover', (e) => { e.preventDefault(); dropArea.classList.add('drag-over'); });
-  dropArea.addEventListener('dragleave', () => dropArea.classList.remove('drag-over'));
-  dropArea.addEventListener('drop', (e) => {
+  dropArea?.addEventListener('click', () => fileInput?.click());
+  dropArea?.addEventListener('dragover', (e) => { e.preventDefault(); dropArea?.classList.add('drag-over'); });
+  dropArea?.addEventListener('dragleave', () => dropArea?.classList.remove('drag-over'));
+  dropArea?.addEventListener('drop', (e) => {
     e.preventDefault();
-    dropArea.classList.remove('drag-over');
-    if (e.dataTransfer.files[0]) processPdfResumeFile(e.dataTransfer.files[0]);
+    dropArea?.classList.remove('drag-over');
+    if (e.dataTransfer?.files?.[0]) processPdfResumeFile(e.dataTransfer.files[0]);
   });
-  fileInput.addEventListener('change', (e) => {
-    if (e.target.files[0]) processPdfResumeFile(e.target.files[0]);
+  fileInput?.addEventListener('change', (e) => {
+    if (e.target?.files?.[0]) processPdfResumeFile(e.target.files[0]);
   });
 }
 
@@ -824,13 +847,13 @@ function switchResumeTab(tabName) {
   const tabRaw = document.getElementById('tab-rawtext-btn');
   const tabJson = document.getElementById('tab-json-btn');
 
-  tabFields.classList.toggle('active', tabName === 'fields');
-  tabRaw.classList.toggle('active', tabName === 'rawtext');
-  tabJson.classList.toggle('active', tabName === 'json');
+  tabFields?.classList.toggle('active', tabName === 'fields');
+  tabRaw?.classList.toggle('active', tabName === 'rawtext');
+  tabJson?.classList.toggle('active', tabName === 'json');
 
-  fields.classList.toggle('hidden', tabName !== 'fields');
-  rawText.classList.toggle('hidden', tabName !== 'rawtext');
-  rawJson.classList.toggle('hidden', tabName !== 'json');
+  fields?.classList.toggle('hidden', tabName !== 'fields');
+  rawText?.classList.toggle('hidden', tabName !== 'rawtext');
+  rawJson?.classList.toggle('hidden', tabName !== 'json');
 }
 
 async function handleSyncSelfProfile() {
@@ -863,20 +886,21 @@ async function handleSyncSelfProfile() {
     const bioInput = document.getElementById('user-bio');
     const urlInput = document.getElementById('user-linkedin-url');
 
-    const scrapedName = (res.name || '').trim();
+    const scrapedName = safeString(res.name || '').trim();
     const bioParts = [];
-    if (res.headline && !isFeedPostOrSpam(res.headline)) {
-      bioParts.push(res.headline.trim());
+    const headline = safeString(res.headline || '').trim();
+    const about = safeString(res.about || '').trim();
+
+    if (headline && !isFeedPostOrSpam(headline)) {
+      bioParts.push(headline);
     }
-    if (res.about && !isFeedPostOrSpam(res.about)) {
-      const a = res.about.trim();
-      const h = (res.headline || '').trim();
-      if (!h || (!h.toLowerCase().includes(a.toLowerCase()) && !a.toLowerCase().includes(h.toLowerCase()))) {
-        bioParts.push(a);
+    if (about && !isFeedPostOrSpam(about)) {
+      if (!headline || (!headline.toLowerCase().includes(about.toLowerCase()) && !about.toLowerCase().includes(headline.toLowerCase()))) {
+        bioParts.push(about);
       }
     }
     const scrapedBio = bioParts.join('\n\n').trim();
-    const scrapedUrl = (res.profileUrl || currentTab.url || '').trim();
+    const scrapedUrl = safeString(res.profileUrl || currentTab.url || '').trim();
 
     const immediateUpdates = {};
     if (scrapedName) {
@@ -911,8 +935,27 @@ async function handleSyncSelfProfile() {
   }
 }
 
-function isFeedPostOrSpam(text) {
-  if (!text || typeof text !== 'string') return false;
+function safeString(val) {
+  if (val == null) return '';
+  if (typeof val === 'string') return val;
+  if (typeof val === 'object') {
+    if (typeof val.text === 'string') return val.text;
+    if (typeof val.data === 'string') return val.data;
+    if (typeof val.summary === 'string') return val.summary;
+    if (typeof val.headline === 'string') return val.headline;
+    if (typeof val.about === 'string') return val.about;
+    try {
+      return JSON.stringify(val);
+    } catch {
+      return '';
+    }
+  }
+  return String(val);
+}
+
+function isFeedPostOrSpam(val) {
+  const text = safeString(val);
+  if (!text) return false;
   const s = text.toLowerCase();
   // Check for hashtags commonly in social/job posts (or multiple hashtags)
   if (/#\w+/.test(text) && (s.includes('#hiring') || s.includes('#freshers') || s.includes('#job') || s.includes('#ai') || s.includes('#career') || s.includes('#opportunity') || s.includes('#manpower') || s.includes('#recruitment') || s.includes('#vacancy'))) return true;
@@ -1000,21 +1043,21 @@ async function renderProfileModalData() {
   }
 
   // Fallbacks: if userName or userBio are not explicitly stored, fall back across approvedProfile, selfProfileData, observedProfile, or resumeJson
-  const effectiveName = s.userName || s.approvedProfile?.name || s.selfProfileData?.name || s.observedProfile?.name || s.resumeJson?.name || '';
-  let effectiveBio = s.userBio || '';
+  const effectiveName = safeString(s.userName || s.approvedProfile?.name || s.selfProfileData?.name || s.observedProfile?.name || s.resumeJson?.name || '');
+  let effectiveBio = safeString(s.userBio || '');
   if (!effectiveBio || isFeedPostOrSpam(effectiveBio)) {
     const candidateSource = s.approvedProfile || s.selfProfileData || s.observedProfile || {};
     const bioParts = [];
-    const h = (candidateSource.headline || '').trim();
-    const a = (candidateSource.about || s.resumeJson?.summary || '').trim();
+    const h = safeString(candidateSource.headline).trim();
+    const a = safeString(candidateSource.about || s.resumeJson?.summary).trim();
     if (h && !isFeedPostOrSpam(h)) bioParts.push(h);
     if (a && !isFeedPostOrSpam(a) && !h.toLowerCase().includes(a.toLowerCase()) && !a.toLowerCase().includes(h.toLowerCase())) {
       bioParts.push(a);
     }
-    const combinedFallback = bioParts.join('\n\n') || s.resumeJson?.summary || '';
+    const combinedFallback = bioParts.join('\n\n') || safeString(s.resumeJson?.summary) || '';
     effectiveBio = isFeedPostOrSpam(combinedFallback) ? '' : combinedFallback;
   }
-  const effectiveUrl = s.userLinkedinUrl || s.selfProfileData?.profileUrl || s.observedProfile?.profileUrl || '';
+  const effectiveUrl = safeString(s.userLinkedinUrl || s.selfProfileData?.profileUrl || s.observedProfile?.profileUrl || '');
 
   if (nameInput) nameInput.value = effectiveName;
   if (bioInput) bioInput.value = effectiveBio;
@@ -1027,7 +1070,7 @@ async function renderProfileModalData() {
     }
   }
   if (resumeInput) {
-    resumeInput.value = s.resumeLink || '';
+    resumeInput.value = safeString(s.resumeLink || '');
   }
 
   // Restore uploaded resume file state
@@ -1052,14 +1095,16 @@ async function renderPendingDiffs() {
   const diffList = document.getElementById('diff-items-list');
   const countBadge = document.getElementById('diff-count-badge');
 
-  const diffs = (stored.pendingProfileUpdate?.diffs || []).filter(d => !isFeedPostOrSpam(d.fullNewVal || d.newVal));
+  if (!diffCard || !diffList) return;
+
+  const diffs = (stored?.pendingProfileUpdate?.diffs || []).filter(d => !isFeedPostOrSpam(d.fullNewVal || d.newVal));
   if (diffs.length === 0) {
     diffCard.classList.add('hidden');
     return;
   }
 
   diffCard.classList.remove('hidden');
-  countBadge.textContent = `${diffs.length} Change${diffs.length > 1 ? 's' : ''} Detected`;
+  if (countBadge) countBadge.textContent = `${diffs.length} Change${diffs.length > 1 ? 's' : ''} Detected`;
   diffList.innerHTML = '';
 
   diffs.forEach(diff => {
@@ -1071,7 +1116,7 @@ async function renderPendingDiffs() {
       <div class="diff-item-main">
         <div class="diff-item-details">
           <span class="diff-item-tag">${esc(diff.label)}:</span>
-          <span class="diff-item-val" id="val-${esc(diff.id)}">${esc(diff.newVal)}</span>
+          <span class="diff-item-val">${esc(diff.newVal)}</span>
         </div>
         <div class="diff-item-actions">
           <button type="button" class="btn-diff-action approve" data-id="${esc(diff.id)}">Approve</button>
@@ -1079,14 +1124,22 @@ async function renderPendingDiffs() {
           <button type="button" class="btn-diff-action reject" data-id="${esc(diff.id)}">Dismiss</button>
         </div>
       </div>
-      <div class="diff-edit-wrap hidden" id="edit-wrap-${esc(diff.id)}">
-        <input type="text" class="diff-edit-input" id="input-${esc(diff.id)}" value="${esc(diff.fullNewVal || diff.newVal)}" />
-        <button type="button" class="btn-diff-action approve" id="save-edit-${esc(diff.id)}">Apply</button>
+      <div class="diff-edit-wrap hidden">
+        <input type="text" class="diff-edit-input" value="${esc(diff.fullNewVal || diff.newVal)}" />
+        <button type="button" class="btn-diff-action approve btn-save-edit">Apply</button>
       </div>
     `;
 
+    const valEl = row.querySelector('.diff-item-val');
+    const editWrap = row.querySelector('.diff-edit-wrap');
+    const editInput = row.querySelector('.diff-edit-input');
+    const approveBtn = row.querySelector('.btn-diff-action.approve');
+    const editBtn = row.querySelector('.btn-diff-action.edit');
+    const rejectBtn = row.querySelector('.btn-diff-action.reject');
+    const saveEditBtn = row.querySelector('.btn-save-edit');
+
     // Per-change Approve
-    row.querySelector('.btn-diff-action.approve').addEventListener('click', async () => {
+    approveBtn?.addEventListener('click', async () => {
       const customVal = pendingDiffEdits[diff.id] || null;
       await new Promise(resolve => {
         chrome.runtime.sendMessage({
@@ -1099,20 +1152,21 @@ async function renderPendingDiffs() {
     });
 
     // Per-change Edit
-    row.querySelector('.btn-diff-action.edit').addEventListener('click', () => {
-      const editWrap = row.querySelector(`#edit-wrap-${diff.id}`);
+    editBtn?.addEventListener('click', () => {
+      if (!editWrap) return;
       editWrap.classList.toggle('hidden');
-      const input = editWrap.querySelector('input');
-      input.focus();
+      if (!editWrap.classList.contains('hidden') && editInput) {
+        editInput.focus();
+      }
     });
 
     // Apply edited value
-    row.querySelector(`#save-edit-${diff.id}`).addEventListener('click', async () => {
-      const input = row.querySelector(`#input-${diff.id}`);
-      const editedVal = input.value.trim();
+    saveEditBtn?.addEventListener('click', async () => {
+      if (!editInput) return;
+      const editedVal = editInput.value.trim();
       pendingDiffEdits[diff.id] = editedVal;
-      row.querySelector(`#val-${diff.id}`).textContent = editedVal;
-      row.querySelector(`#edit-wrap-${diff.id}`).classList.add('hidden');
+      if (valEl) valEl.textContent = editedVal;
+      editWrap?.classList.add('hidden');
 
       await new Promise(resolve => {
         chrome.runtime.sendMessage({
@@ -1125,7 +1179,7 @@ async function renderPendingDiffs() {
     });
 
     // Per-change Dismiss
-    row.querySelector('.btn-diff-action.reject').addEventListener('click', async () => {
+    rejectBtn?.addEventListener('click', async () => {
       await new Promise(resolve => {
         chrome.runtime.sendMessage({
           type: 'REJECT_CHANGE',
@@ -1155,7 +1209,7 @@ async function handleApproveAllDiffs() {
 
 async function handleRejectAllDiffs() {
   const stored = await new Promise(r => chrome.storage.local.get(['pendingProfileUpdate'], r));
-  const diffs = stored.pendingProfileUpdate?.diffs || [];
+  const diffs = stored?.pendingProfileUpdate?.diffs || [];
   for (const diff of diffs) {
     await new Promise(resolve => {
       chrome.runtime.sendMessage({
@@ -1170,21 +1224,23 @@ async function handleRejectAllDiffs() {
 }
 
 async function handleSaveProfile() {
-  const userLinkedinUrl = (document.getElementById('user-linkedin-url')?.value || '').trim();
-  const userName = document.getElementById('user-name').value.trim();
-  const userBio = document.getElementById('user-bio').value.trim();
-  const resumeLink = document.getElementById('resume-link').value.trim();
-  const rawJsonText = document.getElementById('raw-json-editor').value.trim();
+  const userLinkedinUrl = safeString(document.getElementById('user-linkedin-url')?.value).trim();
+  const userName = safeString(document.getElementById('user-name')?.value).trim();
+  const userBio = safeString(document.getElementById('user-bio')?.value).trim();
+  const resumeLink = safeString(document.getElementById('resume-link')?.value).trim();
+  const rawJsonText = safeString(document.getElementById('raw-json-editor')?.value).trim();
   const errorBanner = document.getElementById('json-error-banner');
 
   let parsedJson = null;
   if (rawJsonText) {
     try {
       parsedJson = JSON.parse(rawJsonText);
-      errorBanner.classList.add('hidden');
+      errorBanner?.classList.add('hidden');
     } catch (jsonErr) {
-      errorBanner.textContent = `Invalid JSON syntax: ${jsonErr.message}`;
-      errorBanner.classList.remove('hidden');
+      if (errorBanner) {
+        errorBanner.textContent = `Invalid JSON syntax: ${jsonErr.message}`;
+        errorBanner.classList.remove('hidden');
+      }
       return;
     }
   }
@@ -1216,15 +1272,19 @@ async function processPdfResumeFile(file) {
   const dropArea = document.getElementById('file-upload-area');
 
   if (file.type !== 'application/pdf') {
-    statusEl.textContent = 'Please select a valid PDF file.';
-    statusEl.className = 'resume-status error';
-    statusEl.classList.remove('hidden');
+    if (statusEl) {
+      statusEl.textContent = 'Please select a valid PDF file.';
+      statusEl.className = 'resume-status error';
+      statusEl.classList.remove('hidden');
+    }
     return;
   }
 
-  statusEl.textContent = 'Extracting digital text into structured JSON...';
-  statusEl.className = 'resume-status pending';
-  statusEl.classList.remove('hidden');
+  if (statusEl) {
+    statusEl.textContent = 'Extracting digital text into structured JSON...';
+    statusEl.className = 'resume-status pending';
+    statusEl.classList.remove('hidden');
+  }
 
   try {
     const arrayBuffer = await file.arrayBuffer();
@@ -1233,10 +1293,10 @@ async function processPdfResumeFile(file) {
     const nameInput = document.getElementById('user-name');
     const bioInput = document.getElementById('user-bio');
 
-    if (resumeJson.name && (!nameInput.value || !nameInput.value.trim())) {
+    if (resumeJson.name && nameInput && (!nameInput.value || !nameInput.value.trim())) {
       nameInput.value = resumeJson.name;
     }
-    if (resumeJson.summary && (!bioInput.value || !bioInput.value.trim())) {
+    if (resumeJson.summary && bioInput && (!bioInput.value || !bioInput.value.trim())) {
       bioInput.value = resumeJson.summary;
     }
 
@@ -1247,36 +1307,43 @@ async function processPdfResumeFile(file) {
       resumeJson,
       resumeFileName: file.name
     };
-    if (nameInput.value.trim()) toStore.userName = nameInput.value.trim();
-    if (bioInput.value.trim()) toStore.userBio = bioInput.value.trim();
+    if (nameInput?.value.trim()) toStore.userName = nameInput.value.trim();
+    if (bioInput?.value.trim()) toStore.userBio = bioInput.value.trim();
 
     await new Promise(r => chrome.storage.local.set(toStore, r));
 
-    fileLabel.textContent = file.name;
-    dropArea.classList.add('has-file');
-    statusEl.textContent = `Extracted ${resumeJson.experience.length} roles, ${resumeJson.education.length} schools, and ${resumeJson.skills.length} skills!`;
-    statusEl.className = 'resume-status success';
+    if (fileLabel) fileLabel.textContent = file.name;
+    if (dropArea) dropArea.classList.add('has-file');
+    if (statusEl) {
+      statusEl.textContent = `Extracted ${(resumeJson.experience || []).length} roles, ${(resumeJson.education || []).length} schools, and ${(resumeJson.skills || []).length} skills!`;
+      statusEl.className = 'resume-status success';
+    }
   } catch (err) {
-    statusEl.textContent = err.message || 'Error parsing PDF text.';
-    statusEl.className = 'resume-status error';
+    if (statusEl) {
+      statusEl.textContent = err.message || 'Error parsing PDF text.';
+      statusEl.className = 'resume-status error';
+    }
   }
 }
 
 function renderStructuredResumeFields(resumeJson) {
+  if (!resumeJson) return;
   const section = document.getElementById('resume-json-section');
   const fields = document.getElementById('parsed-fields');
   const rawText = document.getElementById('raw-extracted-text');
   const rawEditor = document.getElementById('raw-json-editor');
 
-  fields.innerHTML = '';
-  section.classList.remove('hidden');
+  if (fields) fields.innerHTML = '';
+  if (section) section.classList.remove('hidden');
 
-  if (resumeJson.rawExtractedText) {
+  if (rawText && resumeJson.rawExtractedText) {
     rawText.value = resumeJson.rawExtractedText;
   }
-  rawEditor.value = JSON.stringify(resumeJson, null, 2);
+  if (rawEditor) {
+    rawEditor.value = JSON.stringify(resumeJson, null, 2);
+  }
 
-  if (resumeJson.experience?.length) {
+  if (fields && resumeJson.experience?.length) {
     resumeJson.experience.forEach(exp => {
       const item = document.createElement('div');
       item.className = 'parsed-item';
@@ -1287,7 +1354,7 @@ function renderStructuredResumeFields(resumeJson) {
     });
   }
 
-  if (resumeJson.skills?.length) {
+  if (fields && resumeJson.skills?.length) {
     const skillItem = document.createElement('div');
     skillItem.className = 'parsed-item';
     skillItem.innerHTML = `<strong>Skills:</strong> ${esc(resumeJson.skills.join(', '))}`;
@@ -1451,12 +1518,17 @@ function initSettingsEvents() {
         'userName', 'userBio', 'userLinkedinUrl', 'resumeJson', 'approvedProfile',
         'savedProfileHash', 'pendingProfileUpdate', 'dismissedChanges'
       ], r));
-      document.getElementById('user-name').value = '';
-      document.getElementById('user-bio').value = '';
-      document.getElementById('user-linkedin-url').value = '';
-      document.getElementById('resume-json-section').classList.add('hidden');
-      document.getElementById('diff-alert-card').classList.add('hidden');
-      chrome.action.setBadgeText({ text: '' });
+      const nameInput = document.getElementById('user-name');
+      const bioInput = document.getElementById('user-bio');
+      const urlInput = document.getElementById('user-linkedin-url');
+      const jsonSection = document.getElementById('resume-json-section');
+      const diffCard = document.getElementById('diff-alert-card');
+      if (nameInput) nameInput.value = '';
+      if (bioInput) bioInput.value = '';
+      if (urlInput) urlInput.value = '';
+      if (jsonSection) jsonSection.classList.add('hidden');
+      if (diffCard) diffCard.classList.add('hidden');
+      chrome.action?.setBadgeText?.({ text: '' });
       showStatusBanner('settings-save-status', 'Stored profile context reset.', 'success');
     }
   });
@@ -1628,14 +1700,15 @@ async function renderRecentContacts() {
   const contacts = await Cache.getContacts();
   const listEl = document.getElementById('recent-list');
   const emptyEl = document.getElementById('no-recent');
+  if (!listEl) return;
   listEl.innerHTML = '';
 
-  if (contacts.length === 0) {
-    emptyEl.classList.remove('hidden');
+  if (!contacts || contacts.length === 0) {
+    if (emptyEl) emptyEl.classList.remove('hidden');
     return;
   }
 
-  emptyEl.classList.add('hidden');
+  if (emptyEl) emptyEl.classList.add('hidden');
   contacts.forEach((c, i) => listEl.appendChild(buildContactCard(c, i)));
 }
 
@@ -1664,16 +1737,18 @@ function buildContactCard(contact, idx) {
       </button>
     </div>`;
 
-  card.querySelector(`#expand-${idx}`).addEventListener('click', () => {
-    const isHidden = card.querySelector(`#full-${idx}`).classList.contains('hidden');
-    card.querySelector(`#prev-${idx}`).classList.toggle('hidden', isHidden);
-    card.querySelector(`#full-${idx}`).classList.toggle('hidden', !isHidden);
-    card.querySelector(`#expand-${idx}`).textContent = isHidden ? 'Show less' : 'Show full message';
+  card.querySelector(`#expand-${idx}`)?.addEventListener('click', () => {
+    const isHidden = card.querySelector(`#full-${idx}`)?.classList.contains('hidden');
+    card.querySelector(`#prev-${idx}`)?.classList.toggle('hidden', isHidden);
+    card.querySelector(`#full-${idx}`)?.classList.toggle('hidden', !isHidden);
+    const expBtn = card.querySelector(`#expand-${idx}`);
+    if (expBtn) expBtn.textContent = isHidden ? 'Show less' : 'Show full message';
   });
 
-  card.querySelector(`#copy-c-${idx}`).addEventListener('click', async () => {
+  card.querySelector(`#copy-c-${idx}`)?.addEventListener('click', async () => {
     await navigator.clipboard.writeText(contact.message || '').catch(() => { });
     const btn = card.querySelector(`#copy-c-${idx}`);
+    if (!btn) return;
     const copySvg = btn.querySelector('.copy-svg');
     const checkSvg = btn.querySelector('.check-svg');
     const label = btn.querySelector('.copy-label');
@@ -1702,7 +1777,7 @@ function renderMessage(text, engineUsed = 'free') {
   const textarea = document.getElementById('generated-message');
   const charCount = document.getElementById('char-count');
   const provTag = document.getElementById('engine-provenance-tag');
-  const cleanText = AiEngine.sanitizeOutreach(text, { prospect: currentProfile, tone: currentInferredTone });
+  const cleanText = AiEngine.sanitizeOutreach(text, { prospect: currentProfile, tone: selectedTone || recommendedTone });
 
   if (streamInterval) {
     clearInterval(streamInterval);
@@ -1711,16 +1786,18 @@ function renderMessage(text, engineUsed = 'free') {
 
   stopLoaderAnimation();
 
-  section.classList.remove('hidden');
-  section.classList.remove('message-card-enter');
-  void section.offsetWidth;
-  section.classList.add('message-card-enter');
+  if (section) {
+    section.classList.remove('hidden');
+    section.classList.remove('message-card-enter');
+    void section.offsetWidth;
+    section.classList.add('message-card-enter');
+  }
   document.body.classList.add('has-message');
   document.documentElement.classList.add('has-message');
   syncPopupHeight(false);
 
   // Animated streaming typewriter effect for all modes
-  textarea.value = '';
+  if (textarea) textarea.value = '';
   if (charCount) charCount.textContent = '0 chars';
 
   const totalLength = cleanText.length;
@@ -1734,14 +1811,16 @@ function renderMessage(text, engineUsed = 'free') {
 
   streamInterval = setInterval(() => {
     currentIndex = Math.min(totalLength, currentIndex + charsPerStep);
-    textarea.value = cleanText.slice(0, currentIndex);
+    if (textarea) {
+      textarea.value = cleanText.slice(0, currentIndex);
+      textarea.scrollTop = textarea.scrollHeight;
+    }
     if (charCount) charCount.textContent = `${currentIndex} chars`;
-    textarea.scrollTop = textarea.scrollHeight;
 
     if (currentIndex >= totalLength) {
       clearInterval(streamInterval);
       streamInterval = null;
-      textarea.value = cleanText;
+      if (textarea) textarea.value = cleanText;
       if (charCount) charCount.textContent = `${totalLength} chars`;
       syncPopupHeight(false);
     }
@@ -1762,15 +1841,17 @@ function hideMessage() {
     streamInterval = null;
   }
   const section = document.getElementById('message-section');
-  section.classList.add('hidden');
+  if (section) section.classList.add('hidden');
   document.body.classList.remove('has-message');
   document.documentElement.classList.remove('has-message');
   syncPopupHeight(false);
 }
 
 function updateCharCount() {
-  const len = document.getElementById('generated-message').value.length;
-  document.getElementById('char-count').textContent = `${len} chars`;
+  const msgEl = document.getElementById('generated-message');
+  const countEl = document.getElementById('char-count');
+  const len = msgEl ? msgEl.value.length : 0;
+  if (countEl) countEl.textContent = `${len} chars`;
 }
 
 async function handleCopy() {
@@ -1809,6 +1890,7 @@ async function handleCopy() {
 
 function showCurrentStatus(msg, type = '') {
   const el = document.getElementById('status-message');
+  if (!el) return;
   el.textContent = msg;
   el.className = `status-bar${type ? ' status-' + type : ''}`;
   el.classList.remove('hidden');
@@ -1816,6 +1898,7 @@ function showCurrentStatus(msg, type = '') {
 
 function clearCurrentStatus() {
   const el = document.getElementById('status-message');
+  if (!el) return;
   el.classList.add('hidden');
   el.textContent = '';
 }
@@ -1826,7 +1909,7 @@ function showStatusBanner(elementId, msg, type = '') {
   el.textContent = msg;
   el.className = `status-bar${type ? ' status-' + type : ''}`;
   el.classList.remove('hidden');
-  setTimeout(() => el.classList.add('hidden'), 2800);
+  setTimeout(() => el?.classList.add('hidden'), 2800);
 }
 
 function sendToBackground(msg) {
@@ -1888,13 +1971,16 @@ async function loadStoredState() {
       : 'Manual only — generate when you click a goal chip';
   }
 
-  if (s.customPrompt) document.getElementById('custom-prompt').value = s.customPrompt;
-  if (s.userName) document.getElementById('user-name').value = s.userName;
+  const customPromptEl = document.getElementById('custom-prompt');
+  if (s.customPrompt && customPromptEl) customPromptEl.value = s.customPrompt;
+  const userNameEl = document.getElementById('user-name');
+  if (s.userName && userNameEl) userNameEl.value = s.userName;
   if (s.userBio && isFeedPostOrSpam(s.userBio)) {
     s.userBio = '';
     chrome.storage.local.set({ userBio: '' });
   }
-  if (s.userBio) document.getElementById('user-bio').value = s.userBio;
+  const userBioEl = document.getElementById('user-bio');
+  if (s.userBio && userBioEl) userBioEl.value = s.userBio;
   if (s.userLinkedinUrl) {
     const urlInput = document.getElementById('user-linkedin-url');
     if (urlInput) urlInput.value = s.userLinkedinUrl;
@@ -1904,8 +1990,9 @@ async function loadStoredState() {
       linkEl.classList.remove('hidden');
     }
   }
-  if (s.resumeLink && document.getElementById('resume-link')) {
-    document.getElementById('resume-link').value = s.resumeLink;
+  const resumeLinkEl = document.getElementById('resume-link');
+  if (s.resumeLink && resumeLinkEl) {
+    resumeLinkEl.value = s.resumeLink;
   }
 
   const storedGoals = await new Promise(r => chrome.storage.local.get(['goalsConfig', 'activeGoalId'], r));
@@ -1930,9 +2017,9 @@ function loadStoredSettings() {
     chrome.storage.local.get([
       'appTheme', 'engineMode', 'activationMode', 'customPrompt',
       'userApiKey', 'webllmModel',
-      'userLinkedinUrl', 'userName', 'userBio', 'resumeLink', 'resumeJson',
-      'savedProfileHash', 'selfProfileData', 'approvedProfile', 'dismissedChanges'
-    ], resolve);
+      'userLinkedinUrl', 'userName', 'userBio', 'resumeLink', 'resumeJson', 'resumeFileName',
+      'savedProfileHash', 'selfProfileData', 'approvedProfile', 'observedProfile', 'pendingProfileUpdate', 'dismissedChanges'
+    ], (res) => resolve(res || {}));
   });
 }
 
