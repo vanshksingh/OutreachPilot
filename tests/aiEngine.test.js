@@ -1,0 +1,669 @@
+'use strict';
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const AiEngine = require('../utils/aiEngine.js');
+
+describe('AI Engine & Generation Architecture Test Suite', () => {
+
+  const sampleProspect = {
+    name: 'Maya Lin',
+    currentTitle: 'VP of Engineering',
+    currentCompany: 'QuantumScale',
+    headline: 'VP of Engineering at QuantumScale | Distributed Systems',
+    skills: ['Rust', 'Distributed Systems', 'Raft'],
+    recentPosts: ['Delighted to share our new benchmark on consensus protocol latency!']
+  };
+
+  const sampleUser = {
+    userName: 'Jordan Lee',
+    userBio: 'Senior Infrastructure Engineer focused on distributed algorithms.',
+    resumeLink: 'https://jordanlee.dev/resume.pdf'
+  };
+
+  it('generates high quality outreach via Free Local Heuristic without fake delays', () => {
+    const startTime = Date.now();
+    const message = AiEngine.generateLocalFree({
+      prospect: sampleProspect,
+      user: sampleUser,
+      messageType: 'Networking',
+      tone: 'Neutral'
+    });
+    const elapsed = Date.now() - startTime;
+
+    assert.ok(elapsed < 100, 'Free local generation must be immediate, zero fake delays');
+    assert.ok(message.length > 50, 'Generated message should be non-empty');
+    assert.match(message, /Maya/, 'Should address recipient');
+    assert.match(message, /Jordan Lee/, 'Should sign off with sender name');
+    assert.doesNotMatch(message, /I hope this finds you well/, 'Must avoid AI cliches');
+    assert.doesNotMatch(message, /impressive trajectory/, 'Must avoid AI cliches');
+    assert.doesNotMatch(message, /[\u2014\u2013]/, 'Must not contain em or en dashes');
+  });
+
+  it('correctly handles manual intent override for Job Opp with resume link', () => {
+    const message = AiEngine.generateLocalFree({
+      prospect: sampleProspect,
+      user: sampleUser,
+      messageType: 'Job Opp',
+      tone: 'Formal',
+      extraContext: 'Staff SRE position (Req #1092)'
+    });
+
+    assert.match(message, /https:\/\/jordanlee\.dev\/resume\.pdf/, 'Must include resume link for Job Opp');
+    assert.match(message, /Staff SRE position \(Req #1092\)/, 'Must integrate extra context');
+    assert.match(message, /opportunities|openings|roles/, 'Must focus on job opportunity ask');
+  });
+
+  it('correctly handles manual intent override for Referral', () => {
+    const message = AiEngine.generateLocalFree({
+      prospect: sampleProspect,
+      user: sampleUser,
+      messageType: 'Referral',
+      tone: 'Casual'
+    });
+
+    assert.match(message, /referral|guidance|advice/, 'Must focus on referral inquiry');
+    assert.match(message, /https:\/\/jordanlee\.dev\/resume\.pdf/, 'Referral should include resume link');
+  });
+
+  it('correctly handles manual tone overrides (Neutral, Casual, Formal)', () => {
+    const formalMsg = AiEngine.generateLocalFree({
+      prospect: sampleProspect,
+      user: sampleUser,
+      messageType: 'Networking',
+      tone: 'Formal'
+    });
+    assert.match(formalMsg, /Dear Maya|Hello Maya|Good morning Maya/);
+    assert.match(formalMsg, /Sincerely|Kind regards|Best regards/);
+
+    const casualMsg = AiEngine.generateLocalFree({
+      prospect: sampleProspect,
+      user: sampleUser,
+      messageType: 'Networking',
+      tone: 'Casual'
+    });
+    assert.match(casualMsg, /Hey Maya|Hi Maya/);
+    assert.match(casualMsg, /Cheers|Best|Thanks/);
+  });
+
+  it('detects high-value connections and recommends Deep Mode without forcing it', () => {
+    const executiveProspect = {
+      name: 'Satya Nadella',
+      currentTitle: 'CEO & Chairman',
+      currentCompany: 'Microsoft',
+      headline: 'CEO at Microsoft'
+    };
+    const pred1 = AiEngine.predictOutreachAttributes(executiveProspect);
+    assert.equal(pred1.isHighValue, true);
+    assert.equal(pred1.recommendDeep, true);
+    assert.equal(pred1.tone, 'Formal');
+
+    const peerEngineer = {
+      name: 'Bob Ross',
+      currentTitle: 'Software Engineer',
+      currentCompany: 'Startup Inc',
+      headline: 'Software Engineer at Startup Inc'
+    };
+    const pred2 = AiEngine.predictOutreachAttributes(peerEngineer);
+    assert.equal(pred2.isHighValue, false);
+    assert.equal(pred2.recommendDeep, false);
+  });
+
+  it('throws clear error when Claude API key is missing', async () => {
+    await assert.rejects(
+      async () => {
+        await AiEngine.generateMessage({
+          engineMode: 'claude',
+          apiKey: '',
+          prospect: sampleProspect,
+          user: sampleUser,
+          messageType: 'Networking',
+          tone: 'Neutral'
+        });
+      },
+      /Anthropic API key is not configured|No Anthropic API key/
+    );
+  });
+
+  it('transparently reports Claude API failures without silent fallback', async () => {
+    // Mock global fetch to simulate Anthropic API error (e.g. 401 Unauthorized)
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async () => ({
+      ok: false,
+      status: 401,
+      json: async () => ({
+        error: { message: 'Invalid API key provided' }
+      })
+    });
+
+    try {
+      await assert.rejects(
+        async () => {
+          await AiEngine.generateMessage({
+            engineMode: 'claude',
+            apiKey: 'sk-ant-invalid-test-key',
+            prospect: sampleProspect,
+            user: sampleUser,
+            messageType: 'Networking',
+            tone: 'Neutral',
+            allowFallback: false
+          });
+        },
+        /Invalid API key provided/
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('supports explicit provider fallback with clear indicator when configured', async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async () => ({
+      ok: false,
+      status: 500,
+      json: async () => ({ error: { message: 'Anthropic internal server error' } })
+    });
+
+    try {
+      const result = await AiEngine.generateMessage({
+        engineMode: 'claude',
+        apiKey: 'sk-ant-test-key',
+        prospect: sampleProspect,
+        user: sampleUser,
+        messageType: 'Networking',
+        tone: 'Neutral',
+        allowFallback: true
+      });
+
+      assert.equal(result.wasFallback, true);
+      assert.equal(result.engineUsed, 'free');
+      assert.match(result.fallbackReason, /Anthropic internal server error/);
+      assert.ok(result.text.length > 30);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('successfully generates outreach via Claude API (mocked integration)', async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async (url, options) => {
+      assert.match(url, /api\.anthropic\.com\/v1\/messages/);
+      const body = JSON.parse(options.body);
+      assert.match(body.model, /claude-3-5-haiku/);
+      return {
+        ok: true,
+        json: async () => ({
+          content: [
+            { text: 'Hi Maya, I noticed your work leading engineering at QuantumScale. Would love to connect and follow your team journey. Best, Jordan Lee' }
+          ]
+        })
+      };
+    };
+
+    try {
+      const result = await AiEngine.generateMessage({
+        engineMode: 'claude',
+        apiKey: 'sk-ant-valid-key',
+        prospect: sampleProspect,
+        user: sampleUser,
+        messageType: 'Networking',
+        tone: 'Neutral'
+      });
+
+      assert.equal(result.engineUsed, 'claude');
+      assert.equal(result.wasFallback, false);
+      assert.match(result.text, /QuantumScale/);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('successfully generates outreach via WebLLM mode using in-browser MLC engine', async () => {
+    const originalNavigator = globalThis.navigator;
+    const originalWebllm = globalThis.webllm;
+
+    let capturedCreateArgs = null;
+    globalThis.navigator = { gpu: {} };
+    globalThis.webllm = {
+      hasModelInCache: async (modelId) => true,
+      deleteModelAllInfoInCache: async (modelId) => true,
+      CreateMLCEngine: async (modelId, config) => {
+        if (config?.initProgressCallback) {
+          config.initProgressCallback({ progress: 1.0, text: 'Model loaded' });
+        }
+        return {
+          chat: {
+            completions: {
+              create: async (args) => {
+                capturedCreateArgs = args;
+                return {
+                  choices: [{
+                    message: { content: 'Hi Maya,\n\nSaw your work at QuantumScale. Looking forward to connecting.\n\nBest,\nJordan' }
+                  }]
+                };
+              }
+            }
+          }
+        };
+      }
+    };
+
+    try {
+      const result = await AiEngine.generateMessage({
+        engineMode: 'web_llm',
+        webllmModel: 'Qwen2.5-3B-Instruct-q4f16_1-MLC',
+        prospect: sampleProspect,
+        user: sampleUser,
+        messageType: 'Networking',
+        tone: 'Neutral'
+      });
+
+      assert.equal(result.engineUsed, 'web_llm');
+      assert.equal(result.wasFallback, false);
+      assert.match(result.text, /QuantumScale/);
+      assert.ok(capturedCreateArgs, 'Should have called MLC completions.create');
+      assert.ok(capturedCreateArgs.max_tokens <= 150, 'WebLLM max_tokens must be capped under 150 to prevent rambling');
+      assert.ok(capturedCreateArgs.temperature <= 0.3, 'WebLLM temperature must be <= 0.3 for grounded SLM inference');
+      assert.match(capturedCreateArgs.messages[0].content, /outbound/i, 'System prompt must enforce outbound directionality');
+    } finally {
+      globalThis.navigator = originalNavigator;
+      globalThis.webllm = originalWebllm;
+      await AiEngine.deleteModelCache();
+    }
+  });
+
+  it('handles WebLLM fallback cleanly when WebGPU is unavailable', async () => {
+    const originalNavigator = globalThis.navigator;
+    globalThis.navigator = { gpu: null };
+
+    try {
+      // With allowFallback: true
+      const result = await AiEngine.generateMessage({
+        engineMode: 'web_llm',
+        allowFallback: true,
+        prospect: sampleProspect,
+        user: sampleUser,
+        messageType: 'Networking',
+        tone: 'Neutral'
+      });
+
+      assert.equal(result.engineUsed, 'free');
+      assert.equal(result.wasFallback, true);
+      assert.match(result.fallbackReason, /WebGPU/);
+
+      // With allowFallback: false, throws error
+      await assert.rejects(
+        () => AiEngine.generateMessage({
+          engineMode: 'web_llm',
+          allowFallback: false,
+          prospect: sampleProspect,
+          user: sampleUser,
+          messageType: 'Networking',
+          tone: 'Neutral'
+        }),
+        /WebGPU is not supported/
+      );
+    } finally {
+      globalThis.navigator = originalNavigator;
+    }
+  });
+
+  it('strictly sanitizes generated output eliminating em dashes and LLM confabulation glitches', () => {
+    const inputWithEmDashes = 'Hello Maya — I enjoyed your post – it was insightful -- especially regarding Raft.';
+    const sanitized = AiEngine.sanitizeOutreach(inputWithEmDashes);
+    assert.doesNotMatch(sanitized, /[\u2014\u2013]/);
+    assert.doesNotMatch(sanitized, /--/);
+    assert.match(sanitized, /Hello Maya - I enjoyed your post - it was insightful - especially regarding Raft\./);
+
+    // Glitch / confabulation text sanitization
+    const hallucinatedOutput = `Hello Neo Kim,
+
+Thank you for reaching out to us. I am Vansh Kumar Singh, a professional who is passionate about AI and systems design. I am excited to share with you my background and provide a personalized, concise, and professional LinkedIn message for your next communication.
+
+I am honored to be working with you in this exciting opportunity.
+
+Thank you for considering this opportunity. I encourage you to reach out if you have any questions or need further information.
+
+Best regards,
+
+Vansh Kumar Singh.`;
+
+    const cleaned = AiEngine.sanitizeOutreach(hallucinatedOutput);
+    assert.doesNotMatch(cleaned, /Thank you for reaching out/i);
+    assert.doesNotMatch(cleaned, /provide a personalized/i);
+    assert.doesNotMatch(cleaned, /Thank you for considering this opportunity/i);
+    assert.match(cleaned, /Hello Neo Kim/);
+    assert.match(cleaned, /Vansh Kumar Singh/);
+  });
+
+  it('detects model safety refusals and falls back to clean Free engine output', async () => {
+    const refusalText = 'I cannot write a LinkedIn message that could be used to scam Rajeev. Is there anything else I can help you with?';
+    assert.equal(AiEngine.isSafetyRefusal(refusalText), true);
+
+    const originalNavigator = globalThis.navigator;
+    const originalWebllm = globalThis.webllm;
+
+    globalThis.navigator = { gpu: {} };
+    globalThis.webllm = {
+      hasModelInCache: async () => true,
+      deleteModelAllInfoInCache: async () => true,
+      CreateMLCEngine: async () => ({
+        chat: {
+          completions: {
+            create: async () => ({
+              choices: [{ message: { content: refusalText } }]
+            })
+          }
+        }
+      })
+    };
+
+    try {
+      const result = await AiEngine.generateMessage({
+        engineMode: 'web_llm',
+        prospect: { name: 'Rajeev Sharma', currentTitle: 'VP of Engineering', currentCompany: 'CloudScale' },
+        user: { userName: 'Vansh Kumar Singh' },
+        messageType: 'Networking',
+        tone: 'Neutral'
+      });
+
+      // Must safely recover and return a clean outreach message, NOT the refusal
+      assert.doesNotMatch(result.text, /scam|cannot write/i);
+      assert.match(result.text, /Rajeev/);
+      assert.match(result.text, /CloudScale/);
+      assert.match(result.text, /Vansh Kumar Singh/);
+    } finally {
+      globalThis.navigator = originalNavigator;
+      globalThis.webllm = originalWebllm;
+    }
+  });
+
+  it('strictly rejects real estate, rental listings, and hiring spam from being treated as real posts', () => {
+    const rentalPost = 'Flats, Houses, Apartments for Rent, Buy, Sale Without Broke...';
+    assert.equal(AiEngine.isRealPost(rentalPost, 'Software Engineer'), false);
+
+    const hiringPost = 'We are hiring Senior React Developers! Immediate joiner needed. Send CV to hr@example.com';
+    assert.equal(AiEngine.isRealPost(hiringPost, 'Talent Acquisition'), false);
+
+    const milestonePost = 'Happy to announce that I completed the AWS Solutions Architect Associate badge!';
+    assert.equal(AiEngine.isRealPost(milestonePost, 'Cloud Engineer'), false);
+
+    const validTechPost = 'Delighted to share our new benchmark on consensus protocol latency!';
+    assert.equal(AiEngine.isRealPost(validTechPost, 'VP of Engineering'), true);
+  });
+
+  it('ensures Job Opp and Referral hooks prioritize company and role over feed activity', () => {
+    const prospectWithPost = {
+      name: 'Rajeev Sharma',
+      currentTitle: 'Senior Software Engineer',
+      currentCompany: 'CloudScale',
+      headline: 'Senior Software Engineer at CloudScale',
+      recentPosts: ['Excited to open source our new distributed Raft consensus library in Rust!']
+    };
+    const user = {
+      userName: 'Vansh Kumar Singh',
+      userBio: 'AI and systems engineer.',
+      resumeLink: 'https://vansh.me/resume.pdf'
+    };
+
+    // Job Opp should hook on role/company, not the post
+    const jobMsg = AiEngine.generateLocalFree({
+      prospect: prospectWithPost,
+      user,
+      messageType: 'Job Opp',
+      tone: 'Neutral'
+    });
+    assert.match(jobMsg, /CloudScale/);
+    assert.doesNotMatch(jobMsg, /Raft consensus/i);
+    assert.match(jobMsg, /https:\/\/vansh\.me\/resume\.pdf/);
+
+    // Referral should hook on role/company, not the post
+    const refMsg = AiEngine.generateLocalFree({
+      prospect: prospectWithPost,
+      user,
+      messageType: 'Referral',
+      tone: 'Neutral'
+    });
+    assert.match(refMsg, /CloudScale/);
+    assert.doesNotMatch(refMsg, /Raft consensus/i);
+    assert.match(refMsg, /https:\/\/vansh\.me\/resume\.pdf/);
+
+    // Collab and Networking may integrate the tech post
+    const collabMsg = AiEngine.generateLocalFree({
+      prospect: prospectWithPost,
+      user,
+      messageType: 'Collab',
+      tone: 'Neutral'
+    });
+    assert.match(collabMsg, /Raft consensus|CloudScale/);
+  });
+
+  it('buildUserPrompt crafts distinct goal directives for the 4 outreach intents', () => {
+    const prospect = {
+      name: 'Rajeev Sharma',
+      currentTitle: 'Senior Software Engineer',
+      currentCompany: 'CloudScale',
+      headline: 'Senior Software Engineer at CloudScale'
+    };
+    const user = { userName: 'Vansh Kumar Singh' };
+
+    const netPrompt = AiEngine.buildUserPrompt({ prospect, user, messageType: 'Networking' });
+    assert.match(netPrompt, /Goal: Networking/);
+    assert.match(netPrompt, /follow their team/i);
+
+    const jobPrompt = AiEngine.buildUserPrompt({ prospect, user, messageType: 'Job Opp' });
+    assert.match(jobPrompt, /Goal: Job Opportunity/);
+    assert.match(jobPrompt, /potential openings at CloudScale/i);
+
+    const refPrompt = AiEngine.buildUserPrompt({ prospect, user, messageType: 'Referral' });
+    assert.match(refPrompt, /Goal: Referral/);
+    assert.match(refPrompt, /referral consideration/i);
+
+    const collabPrompt = AiEngine.buildUserPrompt({ prospect, user, messageType: 'Collab' });
+    assert.match(collabPrompt, /Goal: Collab/);
+    assert.match(collabPrompt, /synergy/i);
+  });
+
+  it('guarantees Qwen 1.5B is the default WebLLM model with robust stop tokens and anti-reprompt sanitization', async () => {
+    assert.equal(AiEngine.DEFAULT_WEBLLM_MODEL, 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC');
+
+    await AiEngine.deleteModelCache();
+    const originalNavigator = globalThis.navigator;
+    const originalWebllm = globalThis.webllm;
+    let capturedArgs = null;
+
+    globalThis.navigator = { gpu: {} };
+    globalThis.webllm = {
+      CreateMLCEngine: async () => ({
+        chat: {
+          completions: {
+            create: async (args) => {
+              capturedArgs = args;
+              return {
+                choices: [{
+                  message: {
+                    content: 'Hi Sarah,\n\nI noticed your work as Engineering Director at Stripe. I would love to connect and follow what your team is building.\n\nRegards,\nVansh Kumar Singh\nCRITICAL RULES:\n- Never say thank you\n- Outbound note'
+                  }
+                }]
+              };
+            }
+          }
+        }
+      })
+    };
+
+    try {
+      const res = await AiEngine.generateMessage({
+        engineMode: 'web_llm',
+        prospect: { firstName: 'Sarah', currentTitle: 'Engineering Director', currentCompany: 'Stripe' },
+        user: { userName: 'Vansh Kumar Singh' },
+        messageType: 'Networking',
+        tone: 'Neutral'
+      });
+
+      assert.ok(capturedArgs, 'WebLLM completions must be called');
+      assert.ok(Array.isArray(capturedArgs.stop), 'Stop sequences must be an array');
+      assert.ok(capturedArgs.stop.includes('\nCRITICAL'), 'Must include \\nCRITICAL stop token');
+      assert.ok(capturedArgs.stop.includes('<|im_end|>'), 'Must include <|im_end|> stop token');
+
+      // Verify post-signature reprompting text was completely severed
+      assert.doesNotMatch(res.text, /CRITICAL RULES/);
+      assert.doesNotMatch(res.text, /Outbound note/);
+      assert.match(res.text, /Regards,\s*\n\s*Vansh Kumar Singh$/);
+    } finally {
+      globalThis.navigator = originalNavigator;
+      globalThis.webllm = originalWebllm;
+      await AiEngine.deleteModelCache();
+    }
+  });
+
+  it('sanitizeOutreach separates inline signoffs and preserves tone-specific closings', () => {
+    const inlineOutput = 'I would love to connect and exchange thoughts on how we can collaborate. Regards, Elena Rostova';
+    const cleaned = AiEngine.sanitizeOutreach(inlineOutput, {
+      prospect: { firstName: 'Elena' },
+      user: { userName: 'Elena Rostova' },
+      tone: 'Casual'
+    });
+    assert.match(cleaned, /collaborate\.\n\nRegards,\nElena Rostova/);
+
+    const formalMissingClosing = 'I noticed your work at Snowflake and would value a brief conversation.';
+    const formalCleaned = AiEngine.sanitizeOutreach(formalMissingClosing, {
+      prospect: { firstName: 'Alex' },
+      user: { userName: 'Jordan Lee' },
+      tone: 'Formal'
+    });
+    assert.match(formalCleaned, /Kind regards,\nJordan Lee/);
+  });
+
+  it('buildSystemPrompt dynamically incorporates real posts into Sentence 1 for networking', () => {
+    const prospectWithPost = {
+      firstName: 'David',
+      currentTitle: 'VP of Engineering',
+      currentCompany: 'Scale AI',
+      headline: 'VP of Engineering at Scale AI',
+      recentPosts: ['Just published our open-source benchmarks comparing FlashAttention-3 performance on H100s!']
+    };
+    const user = { userName: 'Vansh Kumar Singh' };
+
+    const sysPrompt = AiEngine.buildSystemPrompt({
+      prospect: prospectWithPost,
+      user,
+      messageType: 'Networking',
+      tone: 'Neutral'
+    });
+
+    assert.match(sysPrompt, /benchmarks/i);
+    assert.match(sysPrompt, /Sentence 1: Start directly with "I saw your recent post regarding/);
+  });
+
+  it('strictly prevents duplicate sender signatures and strips pleasantry boilerplate like Looking forward', () => {
+    const rawGlitched = `Hi Saurabh,
+I noticed your work as Deputy General Manager and I am excited about the opportunity to share some insights with you.
+Looking forward to hearing back from you soon!
+Vansh Kumar Singh
+
+Regards,
+VANSH KUMAR SINGH`;
+
+    const cleaned = AiEngine.sanitizeOutreach(rawGlitched, {
+      prospect: { firstName: 'Saurabh' },
+      user: { userName: 'Vansh Kumar Singh' },
+      tone: 'Neutral'
+    });
+
+    assert.doesNotMatch(cleaned, /Looking forward to hearing/i);
+    // Ensure "Vansh Kumar Singh" appears exactly once
+    const matches = cleaned.match(/Vansh Kumar Singh/gi) || [];
+    assert.equal(matches.length, 1, 'Sender name must appear exactly once in the sanitized output');
+    assert.match(cleaned, /Regards,\n\s*Vansh Kumar Singh$/);
+  });
+
+  it('guarantees resume links are reliably embedded in Job Opp and Referral across engines and placeholder sanitization', () => {
+    const user = {
+      userName: 'Vansh Kumar Singh',
+      userBio: 'Full stack AI engineer specializing in LLM systems.',
+      resumeLink: 'https://vansh.me/resume.pdf'
+    };
+    const prospect = {
+      firstName: 'Elena',
+      name: 'Elena Rostova',
+      currentTitle: 'VP of Engineering',
+      currentCompany: 'Snowflake'
+    };
+
+    // 1. Free Local Job Opp embeds resume link
+    const freeJobMsg = AiEngine.generateLocalFree({
+      prospect,
+      user,
+      messageType: 'Job Opp',
+      tone: 'Neutral'
+    });
+    assert.match(freeJobMsg, /Feel free to review my background here: https:\/\/vansh\.me\/resume\.pdf/);
+
+    // 2. Free Local Referral embeds resume link
+    const freeRefMsg = AiEngine.generateLocalFree({
+      prospect,
+      user,
+      messageType: 'Referral',
+      tone: 'Neutral'
+    });
+    assert.match(freeRefMsg, /Feel free to review my background here: https:\/\/vansh\.me\/resume\.pdf/);
+
+    // 3. WebLLM system prompt contains resume link instruction
+    const { systemPrompt, userPrompt } = AiEngine.buildWebLlmPrompts({
+      prospect,
+      user,
+      messageType: 'Job Opp',
+      tone: 'Neutral'
+    });
+    assert.match(systemPrompt, /Feel free to review my background here: https:\/\/vansh\.me\/resume\.pdf/);
+    assert.match(userPrompt, /Resume Link: https:\/\/vansh\.me\/resume\.pdf/);
+
+    // 4. Sanitization replaces leaked placeholders with actual resume link
+    const rawLeaked = `Hi Elena,\n\nI noticed your work as VP of Engineering at Snowflake. Feel free to review my background here: [Resume Link]\n\nRegards,\nVansh Kumar Singh`;
+    const sanitized = AiEngine.sanitizeOutreach(rawLeaked, { prospect, user, tone: 'Neutral' });
+    assert.match(sanitized, /https:\/\/vansh\.me\/resume\.pdf/);
+    assert.doesNotMatch(sanitized, /\[Resume Link\]/);
+  });
+
+  it('strictly rejects promotional recruitment feed posts and prevents pollution of sender bio', () => {
+    const promotionalHiringPost = `🚀 Kick-start Your Career in Artificial Intelligence! Are you a recent graduate passionate about AI and emerging technologies? Here’s an exciting opportunity to begin your career with ManpowerGroup (MPG)! We’re hiring AI Engineer - Freshers. 📍 Location: Bangalore / Chennai 🎓 Eligible Batches: 2024, 2025 & 2026 💰 Stipend: ₹50,000 per month 📅 Joining: January 2027 ⏳ Duration: 1-Year Internship Who can apply? - B.E./B.Tech graduates in AI, Data Science, CSE, IT, ECE or Data Analytics. - Minimum 70% throughout academics. - Good knowledge of AI/ML concepts. - Excellent communication skills. - AI/ML certifications are an added advantage. 🌟 If you're passionate about technology, eager to learn and ready to make an impact, this opportunity is for you! 📩 Interested candidates can share their updated resumes or connect with me. Know someone who fits? Tag them or share this opportunity! #Hiring #FreshersHiring #AIJobs #ArtificialIntelligence #MachineLearning #DataScience #BangaloreJobs #ChennaiJobs #ManpowerGroup #Experis`;
+
+    // 1. buildUserPrompt must omit contaminated userBio
+    const userPrompt = AiEngine.buildUserPrompt({
+      prospect: { firstName: 'Saurabh', currentTitle: 'Deputy General Manager', currentCompany: 'TCS' },
+      user: { userName: 'Vansh Kumar Singh', userBio: promotionalHiringPost },
+      messageType: 'Networking',
+      tone: 'Neutral'
+    });
+
+    assert.doesNotMatch(userPrompt, /Kick-start Your Career/i);
+    assert.doesNotMatch(userPrompt, /ManpowerGroup/i);
+    assert.doesNotMatch(userPrompt, /Sender Background:/);
+  });
+
+  it('fixes 0.5B model conflation of referral/collaboration in networking notes', () => {
+    const glitched05bOutput = `Hi Saurabh,
+I noticed your work as Deputy General Manager and I am excited about the opportunity to share some insights with you. Could we potentially collaborate on a referral or team development project? This would be an excellent chance for us to learn from each other and explore new opportunities together.
+Looking forward to hearing back from you soon!
+Vansh Kumar Singh
+
+Regards,
+VANSH KUMAR SINGH`;
+
+    const cleaned = AiEngine.sanitizeOutreach(glitched05bOutput, {
+      prospect: { firstName: 'Saurabh', currentTitle: 'Deputy General Manager', currentCompany: 'TCS' },
+      user: { userName: 'Vansh Kumar Singh' },
+      tone: 'Neutral',
+      messageType: 'Networking'
+    });
+
+    assert.doesNotMatch(cleaned, /collaborate on a referral/i);
+    assert.doesNotMatch(cleaned, /team development project/i);
+    assert.doesNotMatch(cleaned, /Looking forward to hearing/i);
+    assert.doesNotMatch(cleaned, /share some insights/i);
+    assert.match(cleaned, /love to connect here on LinkedIn and follow what you and your team are building/i);
+    assert.match(cleaned, /Regards,\n\s*Vansh Kumar Singh$/);
+  });
+
+});

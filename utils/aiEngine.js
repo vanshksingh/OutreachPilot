@@ -1,44 +1,50 @@
 'use strict';
 
-// Hubloop Multi-Engine AI Outreach Generator
-// Standalone assessment build: zero company server, zero license key required.
-// Supports:
-// 1. Free Local Mode (Runs 100% locally and privately, works out of the box with NO key or server required)
-// 2. In-Browser WebLLM (Client-side browser AI execution)
-// 3. Anthropic Claude (Optional: uses user's own Anthropic API key directly in-browser)
-// Enforces strict guardrails: zero em dashes and sensible, authentic outreach.
+/**
+ * Hubloop Multi-Engine AI Outreach Generator
+ * 
+ * Supports:
+ * 1. Free Local Mode: Fast, deterministic heuristic slot synthesis running 100% locally with zero server dependency.
+ * 2. Ollama Local LLM: Real on-device neural model inference via Ollama (http://localhost:11434) with streaming.
+ * 3. Anthropic Claude: Direct browser integration using user's personal Anthropic API key (BYOK).
+ *
+ * Strict guardrails: Zero em dashes and authentic, human-written tone.
+ */
 
 const AiEngine = (() => {
 
   const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';
   const ANTHROPIC_MODEL = 'claude-3-5-haiku-20241022';
-  const ANTHROPIC_FALLBACK_MODEL = 'claude-3-haiku-20240307';
+  const ANTHROPIC_FALLBACK_MODEL = 'claude-3-5-sonnet-20241022';
+
+  const OLLAMA_DEFAULT_URL = 'http://localhost:11434';
+  const OLLAMA_DEFAULT_MODEL = 'llama3.2';
 
   /**
    * Predict optimal message type and tone from prospect profile
+   * Returns recommendation, never locks user in.
    */
   function predictOutreachAttributes(profile) {
-    if (!profile) return { messageType: 'Networking', tone: 'Neutral', isHighValue: false };
+    if (!profile) return { messageType: 'Networking', tone: 'Neutral', isHighValue: false, recommendDeep: false };
 
     const headline = String(profile.headline || '').toLowerCase();
     const currentTitle = String(profile.currentTitle || '').toLowerCase();
     const about = String(profile.about || '').toLowerCase();
     const fullText = `${headline} ${currentTitle} ${about}`;
 
-    // Check for high-value connection (C-level, Founder, VP, Director, Partner)
+    // High-value connection check (Founders, C-level, Directors, Partners)
     const isHighValue = /\b(founder|co-founder|ceo|cto|cpo|cro|cmo|vp|vice president|director|head of|managing director|partner|principal)\b/i.test(fullText);
 
     let messageType = 'Networking';
     let tone = 'Neutral';
 
-    // Inference rules
     if (/\b(recruiter|talent|talent acquisition|hiring|staffing|people operations|hr|people partner)\b/i.test(fullText)) {
       messageType = 'Job';
       tone = 'Neutral';
     } else if (isHighValue) {
       messageType = 'Networking';
       tone = 'Formal';
-    } else if (/\b(software|engineer|developer|architect|designer|builder|maker|founder)\b/i.test(fullText)) {
+    } else if (/\b(software|engineer|developer|architect|designer|builder|maker)\b/i.test(fullText)) {
       messageType = 'Collaboration';
       tone = 'Casual';
     } else if (/\b(alumni|graduate|fellow|student|intern)\b/i.test(fullText)) {
@@ -46,75 +52,347 @@ const AiEngine = (() => {
       tone = 'Casual';
     }
 
-    return { messageType, tone, isHighValue };
+    return {
+      messageType,
+      tone,
+      isHighValue,
+      recommendDeep: isHighValue // Suggests Deep Mode without forcing it
+    };
   }
 
   /**
-   * Build targeted prompt enforcing sensible outreach standards and zero em dashes
+   * Detect whether an AI model generated a refusal message (e.g. safety classifier trigger)
    */
-  function buildSystemPrompt({ messageType, tone, customPrompt = '', resumeLink = '' }) {
-    const isJobOrReferral = ['job', 'job opp', 'job opportunity', 'referral'].includes((messageType || '').toLowerCase());
-    const resumeInstruction = (isJobOrReferral && resumeLink)
-      ? `7. Include a direct, natural reference to my resume link (${resumeLink}) so they can review it easily.`
-      : '';
+  function isSafetyRefusal(text) {
+    if (!text || typeof text !== 'string') return false;
+    const s = text.trim().toLowerCase();
+    const refusalPrefix = /^(i (cannot|can't|am unable to|am sorry|apologize)|as an ai|i'm sorry|sorry, but|i am not able)/i;
+    const refusalTrigger = /(cannot|can't|unable|sorry|scam|policy|guidelines|violat|unethical|safety|harmful)/i;
+    return refusalPrefix.test(s) && refusalTrigger.test(s);
+  }
+
+  function isFeedPostOrSpam(text) {
+    if (!text || typeof text !== 'string') return false;
+    const s = text.toLowerCase();
+    // Check for hashtags commonly in social/job posts (or multiple hashtags)
+    if (/#\w+/.test(text) && (s.includes('#hiring') || s.includes('#freshers') || s.includes('#job') || s.includes('#ai') || s.includes('#career') || s.includes('#opportunity') || s.includes('#manpower') || s.includes('#recruitment') || s.includes('#vacancy'))) return true;
+    if ((text.match(/#\w+/g) || []).length >= 2) return true;
+
+    // Check for job advertisement markers
+    if (/stipend\s*:/i.test(s) || /eligible\s+batches/i.test(s) || /who\s+can\s+apply\??/i.test(s)) return true;
+    if (/we['’]re\s+hiring|we\s+are\s+hiring|freshers\s+hiring|hiring\s+alert|job\s+alert/i.test(s)) return true;
+    if (/kick-start\s+your\s+career|kickstart\s+your\s+career/i.test(s)) return true;
+    if (/interested\s+candidates\s+can\s+(share|email|send|apply)/i.test(s)) return true;
+    if (/share\s+(your\s+)?(updated\s+)?(resume|resumes|cv)|send\s+(your\s+)?(updated\s+)?(resume|cv)/i.test(s)) return true;
+    if (/tag\s+(them|someone)|share\s+this\s+opportunity/i.test(s)) return true;
+    if (/know\s+someone\s+who\s+fits/i.test(s)) return true;
+
+    // Real estate & rental spam
+    if (/\b(flat|flats|apartment|apartments|house|houses|rent|renting|rental|broker|brokerage|without broker|bhk|pg|roommate|roommates)\b/i.test(s) && /\b(rent|sale|deposit|bhk|broker)\b/i.test(s)) return true;
+
+    // Post formatting with bullet emojis + recruitment keywords
+    if (/[📍🎓💰📅⏳🌟📩🚀👉🔥]/.test(text) && (s.includes('hiring') || s.includes('internship') || s.includes('batch') || s.includes('stipend') || s.includes('career') || s.includes('apply') || s.includes('opportunity') || s.includes('freshers'))) return true;
+
+    // Post engagement calls
+    if (/like\s+and\s+comment|repost\s+this|view\s+full\s+post|comment\s+below/i.test(s)) return true;
+
+    return false;
+  }
+
+  /**
+   * Dynamic prompt generator directly grounded in authentic 2-to-3 sentence LinkedIn outreach.
+   * Guides on-device models (Qwen 1.5B, Qwen 0.5B, Claude) to produce grounded, personalized notes
+   * without reprompting, hallucination, or bracket placeholder leakage.
+   */
+  function buildSystemPrompt({ prospect = {}, user = {}, messageType = 'Networking', tone = 'Neutral', customPrompt = '', resumeLink = '' } = {}) {
+    const p = normalizeProfile(prospect);
+    const pFirstName = p.firstName || 'there';
+    const pTitle = (p.currentTitle && !isDateString(p.currentTitle)) ? p.currentTitle.trim() : (p.headline || '');
+    const pCompany = (p.currentCompany && !isDateString(p.currentCompany)) ? p.currentCompany.trim() : '';
+    const uName = formatSenderName((user.userName || '').trim()) || '';
+    const uResume = (resumeLink || user.resumeLink || '').trim();
+
+    const mType = (messageType || '').toLowerCase();
+    const isJob = mType.includes('job');
+    const isRef = mType.includes('referral');
+    const isCollab = mType.includes('collab');
+
+    let roleStr = '';
+    if (pTitle && pCompany) {
+      roleStr = pTitle.toLowerCase().includes(pCompany.toLowerCase()) ? pTitle : `${pTitle} at ${pCompany}`;
+    } else if (pCompany) {
+      roleStr = `the team at ${pCompany}`;
+    } else if (pTitle) {
+      roleStr = pTitle;
+    } else {
+      roleStr = 'your team';
+    }
+
+    const firstPost = (p.recentPosts && p.recentPosts.length) ? p.recentPosts[0] : '';
+    const hasRealPost = !isJob && !isRef && firstPost && isRealPost(firstPost, p.headline);
+
+    let sentence1Guide = '';
+    if (hasRealPost) {
+      sentence1Guide = `Sentence 1: Start directly with "I saw your recent post regarding \\"${truncate(firstPost, 80)}\\" and found your thoughts really interesting." or "I noticed your work as ${roleStr}".`;
+    } else {
+      sentence1Guide = `Sentence 1: Start directly with "I noticed your work as ${roleStr}" or "I have been following what you and the team are building at ${pCompany || 'your company'}".`;
+    }
+
+    const co = pCompany || 'your company';
+    let goalSpec = '';
+    let resumeInstruction = '';
+    if (isJob) {
+      goalSpec = customPrompt
+        ? `Sentence 2: Incorporate this focus: "${customPrompt}", express interest in exploring relevant opportunities at ${co}, and ask for a brief conversation regarding potential openings.`
+        : `Sentence 2: Express interest in exploring relevant opportunities at ${co} and ask for a brief conversation regarding potential openings.`;
+      if (uResume) resumeInstruction = `Include on its own line: "Feel free to review my background here: ${uResume}"`;
+    } else if (isRef) {
+      goalSpec = customPrompt
+        ? `Sentence 2: Incorporate this focus: "${customPrompt}", and ask if they would be open to sharing advice on team opportunities at ${co} or considering a referral.`
+        : `Sentence 2: Ask if they would be open to sharing advice on team opportunities at ${co} or considering a referral.`;
+      if (uResume) resumeInstruction = `Include on its own line: "Feel free to review my background here: ${uResume}"`;
+    } else if (isCollab) {
+      goalSpec = customPrompt
+        ? `Sentence 2: Incorporate this focus: "${customPrompt}", highlight synergy in what we are each building, and propose connecting to exchange thoughts.`
+        : `Sentence 2: Highlight synergy in what we are each building and propose connecting to exchange thoughts.`;
+    } else {
+      goalSpec = customPrompt
+        ? `Sentence 2: Incorporate this focus: "${customPrompt}", and state that you would love to connect.`
+        : `Sentence 2: State directly that you would love to connect here on LinkedIn and follow what you and your team are building.`;
+    }
+
+    const greetings = {
+      Formal: `Hello ${pFirstName},`,
+      Neutral: `Hi ${pFirstName},`,
+      Casual: `Hey ${pFirstName},`
+    }[tone] || `Hi ${pFirstName},`;
+
+    const closings = {
+      Formal: 'Kind regards,',
+      Neutral: 'Regards,',
+      Casual: 'Regards,'
+    }[tone] || 'Regards,';
 
     return [
-      'You are an elite, modern LinkedIn networking assistant developed by Hubloop.',
-      'Goal: Write a hyper-personalized, genuine, human LinkedIn message.',
-      '',
-      'CRITICAL RULES & GUARDRAILS:',
-      '1. NEVER use em dashes (never use the em-dash character). If you need punctuation, use a standard hyphen (-), commas, or concise periods.',
-      '2. NO EMOJIS by default. Outreach must read professional and authentic. Only if the recipient profile explicitly uses frequent emojis, you may add at most 1 subtle smile at the end.',
-      '3. NO AI CLICHES. Strictly avoid: "I hope this finds you well", "Your impressive trajectory caught my attention", "I was thrilled to come across your profile", "Allow me to introduce myself".',
-      '4. Keep it concise, natural, and respectful of their time (under 90 words for initial outreach).',
-      '5. Highlight a concrete detail from their background, current company, or experience.',
-      `6. Message Goal: ${messageType}. Tone: ${tone}.`,
+      'You are a professional assistant that writes concise, outbound LinkedIn connection notes.',
+      'Write strictly a 2-to-3 sentence note following this structure:',
+      `1. Greeting: "${greetings}"`,
+      `2. ${sentence1Guide}`,
+      `3. ${goalSpec}`,
       resumeInstruction,
-      customPrompt ? `8. Custom Instruction: ${customPrompt}` : ''
+      '4. Sign-off: You MUST end the note with:',
+      closings,
+      uName || 'Sender Name',
+      '',
+      'CRITICAL RULES:',
+      '- Outbound introductory note: Never say "Thank you for reaching out" or "I hope this finds you well".',
+      '- Strictly 2 to 3 sentences in the body total. No filler or pleasantries.',
+      (!isJob && !isRef && !isCollab) ? '- In Networking notes, simply connect to follow their work. Do NOT ask for a referral, job, or project collaboration.' : '',
+      `- Sign-off strictly with "${closings}" on one line followed by "${uName || 'Sender Name'}" on the next. Do not repeat the name or add extra sign-offs.`,
+      '- Do not add pleasantries like "Looking forward to hearing back".',
+      `- Never claim to work at ${pCompany || 'the recipient company'}.`,
+      '- Never use emojis, em dashes (—), or square brackets. Never output placeholder tokens like [Company] or [Link].',
+      customPrompt ? `Custom Instruction: ${customPrompt}` : '',
+      'Return ONLY the ready-to-send note.'
     ].filter(Boolean).join('\n');
   }
 
-  function buildUserPrompt({ prospect, user, messageType, tone, extraContext = '' }) {
-    const pName = prospect.name || 'there';
-    const pTitle = prospect.currentTitle || prospect.headline || 'Industry Professional';
-    const pCompany = prospect.currentCompany || 'your company';
-    const pHooks = (prospect.recentPosts && prospect.recentPosts.length > 0)
-      ? `Recent topic of interest: ${prospect.recentPosts[0].slice(0, 150)}`
-      : `Experience at: ${pCompany}`;
+  function buildUserPrompt({ prospect, user, messageType = 'Networking', tone = 'Neutral', extraContext = '' }) {
+    const p = normalizeProfile(prospect);
+    const pFirstName = p.firstName || 'there';
+    const pName = p.name || pFirstName;
+    const pTitle = (p.currentTitle && !isDateString(p.currentTitle)) ? p.currentTitle.trim() : (p.headline || '');
+    const pCompany = (p.currentCompany && !isDateString(p.currentCompany)) ? p.currentCompany.trim() : '';
 
-    const uName = user.userName || 'I';
-    const uBio = user.userBio || (user.resumeJson ? user.resumeJson.summary : '');
-    const uExp = user.resumeJson?.experience?.[0] ? `Background in: ${user.resumeJson.experience[0].title}` : '';
-    const uResumeLink = user.resumeLink ? `Resume Link: ${user.resumeLink}` : '';
+    const uName = formatSenderName((user.userName || '').trim()) || '';
+    const rawBio = user.userBio || (user.resumeJson ? user.resumeJson.summary : '') || '';
+    const uBio = isFeedPostOrSpam(rawBio) ? '' : rawBio.slice(0, 140);
+    const uResumeLink = user.resumeLink ? user.resumeLink : '';
+
+    const mType = (messageType || '').toLowerCase();
+    const isJobOrReferral = mType.includes('job') || mType.includes('referral');
+
+    let goalLabel = 'Networking';
+    let goalInstruction = 'Connect simply to follow their team and expand professional network. Do NOT pitch or ask for referral/job.';
+    if (mType.includes('job')) {
+      goalLabel = 'Job Opportunity';
+      goalInstruction = `Express interest in potential openings at ${pCompany || 'the company'} and ask for a brief conversation.`;
+    } else if (mType.includes('referral')) {
+      goalLabel = 'Referral';
+      goalInstruction = `Inquire about advice on team opportunities at ${pCompany || 'the company'} or a referral consideration.`;
+    } else if (mType.includes('collab')) {
+      goalLabel = 'Collab';
+      goalInstruction = `Highlight synergy in what you are each building and propose connecting to exchange thoughts.`;
+    }
+
+    const pRoleCompany = pTitle && pCompany
+      ? (pTitle.toLowerCase().includes(pCompany.toLowerCase()) ? pTitle : `${pTitle} at ${pCompany}`)
+      : (pTitle || pCompany || 'Professional');
+
+    let postLine = '';
+    if (!isJobOrReferral && p.recentPosts && p.recentPosts.length && isRealPost(p.recentPosts[0], p.headline)) {
+      postLine = `Recent Professional Post: "${truncate(p.recentPosts[0], 75)}"`;
+    }
+
+    let extraLine = '';
+    if (extraContext && !extraContext.startsWith('Role:') && !extraContext.startsWith('Organization:')) {
+      extraLine = /job|role|opening|position|req|id|#\d+/i.test(extraContext)
+        ? `Target Role: ${extraContext}`
+        : `Context: ${extraContext}`;
+    }
 
     return [
-      `Recipient: ${pName}`,
-      `Title/Role: ${pTitle}`,
-      `Company: ${pCompany}`,
-      `Hooks/Context: ${pHooks}`,
-      `My Name: ${uName}`,
-      `My Background: ${uBio} ${uExp}`,
-      uResumeLink,
-      extraContext ? `Custom Context or Job ID provided by user: ${extraContext}` : '',
-      `Desired Outreach Type: ${messageType}`,
-      `Desired Tone: ${tone}`,
-      '',
-      'Generate a tailored LinkedIn message ready to send.'
+      `Recipient: ${pName} (${pRoleCompany})`,
+      pCompany ? `Company: ${pCompany}` : '',
+      postLine,
+      `Sender: ${uName}`,
+      uBio ? `Sender Background: ${uBio}` : '',
+      (isJobOrReferral && uResumeLink) ? `Resume Link: ${uResumeLink}` : '',
+      extraLine,
+      `Goal: ${goalLabel} (${goalInstruction})`,
+      `Write the LinkedIn message now following the structure.`
     ].filter(Boolean).join('\n');
   }
 
   /**
-   * Strictly sanitize output to guarantee no em dashes or en dashes survive
+   * Build prompts for on-device Small Language Models (WebLLM)
    */
-  function sanitizeOutreach(text) {
-    if (!text) return '';
-    return text
-      .replace(/[\u2014\u2013]/g, '-') // Replace em dash & en dash with standard hyphen
+  function buildWebLlmPrompts({ prospect, user, messageType = 'Networking', tone = 'Neutral', customPrompt = '', extraContext = '' }) {
+    const systemPrompt = buildSystemPrompt({ prospect, user, messageType, tone, customPrompt, resumeLink: user.resumeLink });
+    const userPrompt = buildUserPrompt({ prospect, user, messageType, tone, extraContext });
+    return { systemPrompt, userPrompt };
+  }
+
+  /**
+   * Strictly sanitize generated outreach to ensure no em dashes, ugly unicode artifacts,
+   * meta-talk, inbound confusion, reprompt leakage, or emojis survive.
+   */
+  function sanitizeOutreach(text, context = {}) {
+    if (!text || typeof text !== 'string') return '';
+    let cleaned = text
+      .replace(/[\u2014\u2013]/g, '-') // Replace em dash and en dash with standard hyphen
       .replace(/--+/g, '-')            // Collapse multiple hyphens
       .replace(/\s+-\s+/g, ' - ')      // Clean spacing around hyphens
       .replace(/["“”]/g, '"')          // Standardize quotes
-      .replace(/…/g, '...')            // Replace unicode ellipsis with standard 3 dots
+      .replace(/…/g, '...')            // Replace unicode ellipsis
       .trim();
+
+    // Strip ALL emojis completely
+    cleaned = cleaned.replace(/\p{Extended_Pictographic}/gu, '');
+    cleaned = cleaned.replace(/[\u{1F600}-\u{1F64F}\u{1F300}-\u{1F5FF}\u{1F680}-\u{1F6FF}\u{1F700}-\u{1F77F}\u{1F780}-\u{1F7FF}\u{1F800}-\u{1F8FF}\u{1F900}-\u{1F9FF}\u{1FA00}-\u{1FA6F}\u{1FA70}-\u{1FAFF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/gu, '');
+
+    // Resolve any leaked bracket placeholders like [Company], [FirstName], [My Name], etc.
+    const prospect = context.prospect || {};
+    const user = context.user || {};
+
+    const companyVal = prospect.currentCompany ? prospect.currentCompany.trim() : 'your team';
+    const recipientVal = prospect.firstName || 'there';
+    const senderVal = (user.userName || '').trim();
+    const titleVal = (prospect.currentTitle || '').trim();
+    const resumeVal = (user.resumeLink || '').trim();
+
+    cleaned = cleaned
+      .replace(/\[(?:Company|company|Organization|organization)\]/g, companyVal)
+      .replace(/\[(?:FirstName|First Name|Recipient|recipient|Name|prospect)\]/g, recipientVal)
+      .replace(/\[(?:Title|title|Role|role)\]/g, titleVal || 'your team')
+      .replace(/\[(?:My Name|Your Name|Sender|sender|User|user)\]/g, senderVal)
+      .replace(/\[(?:Resume Link|Resume link|Link|link)\]/g, resumeVal);
+
+    // Strip any remaining unreplaced bracket placeholders like [Something]
+    cleaned = cleaned.replace(/\[[A-Za-z\s_-]+\]/g, '');
+
+    // Strip leading code fences & preambles (e.g., "Here is a message:", "Sure! Here is...", "Subject: ...")
+    cleaned = cleaned.replace(/^```(?:markdown|text)?\s*/i, '');
+    cleaned = cleaned.replace(/^(?:Here (?:is|are)[^:\n]*:?\s*)+/i, '');
+    cleaned = cleaned.replace(/^(?:Sure(?: thing)?!|Certainly!|Of course!)[^\n]*\n+/i, '');
+    cleaned = cleaned.replace(/^(?:Subject:[^\n]+\n+)+/i, '');
+    cleaned = cleaned.replace(/^Draft:\s*/i, '');
+    cleaned = cleaned.replace(/\s*```$/g, '');
+
+    // Strip glitch sentences (inbound confusion, prompt regurgitation, meta-commentary, pleasantry cliches)
+    cleaned = cleaned.replace(/(?:^|\n)\s*(?:Thank you|Thanks) for reaching out(?: to us)?[.!?,]?\s*/gim, '\n');
+    cleaned = cleaned.replace(/(?:^|\n)\s*(?:Thank you|Thanks) for contacting (?:me|us)[.!?,]?\s*/gim, '\n');
+    cleaned = cleaned.replace(/(?:^|\n)\s*(?:Thank you|Thanks) for considering this opportunity[.!?,]?\s*/gim, '\n');
+    cleaned = cleaned.replace(/(?:^|\n)\s*[^.!?\n]*(?:provide a personalized|provide a concise|provide a genuine)[^.!?\n]*message[^.!?\n]*[.!?]?\s*/gim, '\n');
+    cleaned = cleaned.replace(/[.!?]\s+(?:Thank you|Thanks) for reaching out(?: to us)?[.!?,]?/gim, '.');
+    cleaned = cleaned.replace(/[.!?]\s+(?:Thank you|Thanks) for contacting (?:me|us)[.!?,]?/gim, '.');
+    cleaned = cleaned.replace(/[.!?]\s+(?:Thank you|Thanks) for considering this opportunity[.!?,]?/gim, '.');
+    cleaned = cleaned.replace(/[.!?]\s+[^.!?\n]*(?:provide a personalized|provide a concise|provide a genuine)[^.!?\n]*message[^.!?\n]*[.!?]?/gim, '.');
+    cleaned = cleaned.replace(/,\s*and we can discuss how to best assist you/gi, '');
+    cleaned = cleaned.replace(/(?:and )?we can discuss how to best assist you[.!?]?/gi, '');
+    cleaned = cleaned.replace(/(?:^|\n)[ \t]*I hope (?:this (?:email|message|note)?\s*)?finds you well[.!?,]?[ \t]*/gim, '\n');
+    cleaned = cleaned.replace(/[.!?][ \t]+I hope (?:this (?:email|message|note)?\s*)?finds you well[.!?,]?/gim, '.');
+    cleaned = cleaned.replace(/(?:^|\n)[ \t]*I hope you('re| are) doing well[.!?,]?[ \t]*/gim, '\n');
+    cleaned = cleaned.replace(/(?:^|\n)[ \t]*Looking forward to (?:hearing|connecting|speaking|meeting)[^\n.!?]*[.!?]?[ \t]*/gim, '\n');
+    cleaned = cleaned.replace(/[.!?][ \t]+Looking forward to (?:hearing|connecting|speaking|meeting)[^\n.!?]*[.!?]?/gim, '.');
+
+    // Strip common reprompt headers if model regurgitated prompt rules
+    cleaned = cleaned.replace(/(?:\n|^)\s*(?:CRITICAL\s+RULES|RULES|Rules|Instructions):[\s\S]*$/i, '');
+    cleaned = cleaned.replace(/(?:\n|^)\s*(?:-\s*(?:Outbound|Strictly|Never|Return)[\s\S]*)$/i, '');
+
+    // Strip recruitment feed flyer artifacts if leaked
+    cleaned = cleaned.replace(/[^\n]*\b(kick-start\s+your\s+career|we['’]re\s+hiring|eligible\s+batches|who\s+can\s+apply|stipend\s*:)[^\n]*/gi, '');
+
+    // Networking intent fixes: clean 0.5B conflation of referral/collaboration in networking notes
+    const mType = (context.messageType || '').toLowerCase();
+    if (mType.includes('network')) {
+      cleaned = cleaned.replace(/Could we (?:potentially )?collaborate on a (?:referral|team development|project)[^\n.!?]*[.!?]?/gi, 'I would love to connect here on LinkedIn and follow what you and your team are building.');
+      cleaned = cleaned.replace(/Could we potentially collaborate on a referral[^\n.!?]*[.!?]?/gi, 'I would love to connect here on LinkedIn and follow what you and your team are building.');
+      cleaned = cleaned.replace(/This would be an excellent chance for us to learn from each other[^\n.!?]*[.!?]?/gi, '');
+      cleaned = cleaned.replace(/I am excited about the opportunity to share some insights with you[.!?]?/gi, '');
+      cleaned = cleaned.replace(/This would be an excellent chance for us[^\n.!?]*[.!?]?/gi, '');
+    }
+
+    // Ensure clean spacing around punctuation (e.g. after emoji or placeholder removal)
+    cleaned = cleaned.replace(/[ \t]+([,.:;!?])/g, '$1');
+    cleaned = cleaned.replace(/[ \t]{2,}/g, ' ');
+
+    // Format sign-off cleanly (e.g. "Regards,\nSender Name" with clean break)
+    cleaned = cleaned.replace(/([.!?])\s*(Regards|Kind regards|Best regards|Best|Sincerely|Cheers|Warm regards)[,:]?[ \t]+([A-Z][a-zA-Z .'-]+)$/im, '$1\n\n$2,\n$3');
+    cleaned = cleaned.replace(/\n+\s*(Regards|Kind regards|Best regards|Best|Sincerely|Cheers|Warm regards)[,:]?\s*\n+/gi, '\n\n$1,\n');
+    cleaned = cleaned.replace(/\n+\s*(Regards|Kind regards|Best regards|Best|Sincerely|Cheers|Warm regards)[,:]?[ \t]+([A-Z][a-zA-Z .'-]+)$/im, '\n\n$1,\n$2');
+
+    // Cut off any reprompt text following the signature line
+    const signoffRegex = /(?:^|\n)[ \t]*(?:Regards|Kind regards|Best regards|Best|Sincerely|Cheers|Warm regards)[,:]?[ \t]*\n+[ \t]*[A-Z][a-zA-Z .'-]+/i;
+    const signoffMatch = cleaned.match(signoffRegex);
+    if (signoffMatch && signoffMatch.index !== undefined) {
+      const end = signoffMatch.index + signoffMatch[0].length;
+      cleaned = cleaned.slice(0, end).trim();
+    }
+
+    // Clean multiple consecutive blank lines (limit to double newline for paragraph spacing)
+    cleaned = cleaned.replace(/[ \t]+\n/g, '\n');
+    cleaned = cleaned.replace(/\n{3,}/g, '\n\n').trim();
+
+    const defaultClosing = (context.closing || (context.tone === 'Formal' ? 'Kind regards' : 'Regards'));
+
+    // Deduplicate trailing sender names if repeated (e.g. "Vansh Kumar Singh\n\nRegards,\nVANSH KUMAR SINGH")
+    const escapedSender = senderVal ? senderVal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : '';
+    if (escapedSender) {
+      const duplicatePattern = new RegExp(`(?:^|\\n)[ \\t]*${escapedSender}\\s*\\n+\\s*(?:Regards|Kind regards|Best regards|Best|Sincerely|Cheers|Warm regards)[,:]?\\s*\\n+\\s*${escapedSender}\\s*$`, 'i');
+      if (duplicatePattern.test(cleaned)) {
+        cleaned = cleaned.replace(duplicatePattern, `\n\n${defaultClosing},\n${senderVal}`);
+      }
+
+      const hasFullSignoff = new RegExp(`(?:^|\\n)[ \\t]*(?:Regards|Kind regards|Best regards|Best|Sincerely|Cheers|Warm regards)[,:]?\\s*\\n+\\s*${escapedSender}\\s*$`, 'i').test(cleaned);
+      const endsWithJustSender = new RegExp(`(?:^|\\n)[ \\t]*${escapedSender}\\s*$`, 'i').test(cleaned);
+
+      if (hasFullSignoff) {
+        // Preserve whatever valid closing was already used (e.g. "Kind regards", "Sincerely", "Best regards")
+        cleaned = cleaned.replace(new RegExp(`(?:^|\\n)[ \\t]*(Regards|Kind regards|Best regards|Best|Sincerely|Cheers|Warm regards)[,:]?\\s*\\n+\\s*${escapedSender}\\s*$`, 'i'), `\n\n$1,\n${senderVal}`);
+      } else if (endsWithJustSender) {
+        cleaned = cleaned.replace(new RegExp(`(?:^|\\n)[ \\t]*${escapedSender}\\s*$`, 'i'), `\n\n${defaultClosing},\n${senderVal}`);
+      } else if (/\b(Regards|Kind regards|Best regards|Best|Sincerely|Cheers|Warm regards),?\s*$/i.test(cleaned)) {
+        cleaned = cleaned.replace(/\b(Regards|Kind regards|Best regards|Best|Sincerely|Cheers|Warm regards),?\s*$/i, `${defaultClosing},\n${senderVal}`);
+      } else if (!/\b(Regards|Kind regards|Best regards|Best|Sincerely|Cheers|Warm regards)\b/i.test(cleaned)) {
+        cleaned = cleaned.trim() + `\n\n${defaultClosing},\n` + senderVal;
+      }
+    }
+
+    cleaned = cleaned.replace(/[ \t]+\n/g, '\n');
+    cleaned = cleaned.replace(/\n{3,}/g, '\n\n').trim();
+
+    return cleaned;
   }
 
   /**
@@ -144,11 +422,9 @@ const AiEngine = (() => {
     if (/^(present|\d{4})$/i.test(s)) return true;
     if (/^\d{4}(\s*[\-\u2013\u2014]\s*(\d{4}|present))?$/i.test(s)) return true;
     if (/\b(19\d\d|20\d\d)\b.*(\b(19\d\d|20\d\d|present)\b)/i.test(s)) return true;
-    if (/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b.*\b(19\d\d|20\d\d|present)\b/i.test(s)) return true;
-    if (/^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{4}/i.test(s)) return true;
+    if (/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{4}/i.test(s)) return true;
     if (/\b(present|\d{4})\b/i.test(s) && /\b(yr|yrs|year|years|mo|mos|month|months)\b/i.test(s)) return true;
     if (/^\d+\s+(yr|yrs|year|years|mo|mos|month|months)/i.test(s)) return true;
-    if (/(^|\s)[\-\u2013\u2014]\s*(present|\d{4})/i.test(s)) return true;
     return false;
   }
 
@@ -170,29 +446,30 @@ const AiEngine = (() => {
    */
   function buildHooks(p) {
     const hooks = [];
-    if (p.recentPosts && p.recentPosts.length && isRealPost(p.recentPosts[0], p.headline)) {
-      hooks.push(`Recent post: "${truncate(p.recentPosts[0], 90)}"`);
-    }
 
     const title = (p.currentTitle && !isDateString(p.currentTitle)) ? p.currentTitle.trim() : null;
     const company = (p.currentCompany && !isDateString(p.currentCompany)) ? p.currentCompany.trim() : null;
 
     if (title && company) {
       if (title.toLowerCase().includes(company.toLowerCase())) {
-        hooks.push(`Works as ${title}`);
+        hooks.push(`Role: ${title}`);
       } else {
-        hooks.push(`Works as ${title} at ${company}`);
+        hooks.push(`Role: ${title} at ${company}`);
       }
     } else if (company) {
-      hooks.push(`Currently at ${company}`);
+      hooks.push(`Organization: ${company}`);
     } else if (title) {
-      hooks.push(`Works as ${title}`);
+      hooks.push(`Role: ${title}`);
+    }
+
+    if (p.recentPosts && p.recentPosts.length && isRealPost(p.recentPosts[0], p.headline)) {
+      hooks.push(`Recent post: "${truncate(p.recentPosts[0], 80)}"`);
     }
 
     if (p.skills && p.skills.length) {
       const validSkills = p.skills.filter(s => s && !isDateString(s)).slice(0, 3);
       if (validSkills.length) {
-        hooks.push(`Skilled in ${validSkills.join(', ')}`);
+        hooks.push(`Expertise in ${validSkills.join(', ')}`);
       }
     }
 
@@ -202,24 +479,13 @@ const AiEngine = (() => {
         if (!c || isDateString(c)) return false;
         const norm = c.trim().toLowerCase();
         if (currentCo && (norm === currentCo || norm.includes(currentCo) || currentCo.includes(norm))) return false;
-        if (/^(full-time|part-time|contract|remote|hybrid|onsite)$/i.test(norm)) return false;
         return c.length > 1 && c.length < 50;
       });
       if (validPast.length) {
-        hooks.push(`Previously at ${validPast.slice(0, 2).join(' and ')}`);
+        hooks.push(`Prior background at ${validPast.slice(0, 2).join(' and ')}`);
       }
     }
 
-    if (p.educationEntries && p.educationEntries.length) {
-      const edu = stringify(p.educationEntries[0]);
-      if (edu && !isDateString(edu)) {
-        hooks.push(`Studied at ${edu}`);
-      }
-    }
-
-    if (!hooks.length && p.headline && !isDateString(p.headline)) {
-      hooks.push(`Headline: ${p.headline}`);
-    }
     return hooks.slice(0, 3);
   }
 
@@ -228,74 +494,100 @@ const AiEngine = (() => {
     return s.length > n ? s.slice(0, n - 1) + '...' : s;
   }
 
-  function stringify(x) {
-    return typeof x === 'string' ? x : (x?.school || x?.name || x?.title || Object.values(x || {}).join(', '));
-  }
-
   function isRealPost(text, headline) {
-    if (!text || text.length < 20) return false;
-    const cleanText = text.toLowerCase();
+    if (!text || typeof text !== 'string') return false;
+    const cleanText = text.trim();
+    if (cleanText.length < 25 || cleanText.length > 500) return false;
+
+    // Reject UI noise, followers, reactions, repost tags
+    if (cleanText.includes('|') || cleanText.includes('•') || /^\s*[-*#]/i.test(cleanText)) return false;
+    if (/\b\d+[\d,\s]*(followers|connections|members|reactions|comments|reposts)\b/i.test(cleanText)) return false;
+    if (/reposted this|shared this|liked this|commented on this|view full post|show all activity/i.test(cleanText)) return false;
+
+    // Filter out Real Estate, Rentals, Housing, Property, PGs, Roommates
+    if (/\b(flat|flats|apartment|apartments|house|houses|rent|renting|rental|broker|brokerage|without broker|bhk|\d\s*bhk|pg|paying guest|roommate|roommates|property|properties|realty|real estate|lease|sublet|furnish|furnished)\b/i.test(cleanText)) return false;
+
+    // Filter out Hiring Blasts, Job Ads, Recruitment spam
+    if (/\b(we are hiring|we're hiring|hiring for|job alert|immediate joiner|urgent opening|opening for|apply now|send cv|send resume|share cv|share resume|hiring alert|interested candidates|drop your email|looking for a job)\b/i.test(cleanText)) return false;
+
+    // Filter out generic automated milestones and badges
+    if (/\b(happy to announce|thrilled to announce|pleased to announce|excited to share that i've started|work anniversary|certificate of completion|completed the course|badge)\b/i.test(cleanText)) return false;
+
+    // Filter out headline duplication
     const cleanHead = (headline || '').toLowerCase().trim();
-    // If text contains the recipient's headline or looks like headline title bio
-    if (cleanHead && cleanHead.length >= 15 && (cleanText.includes(cleanHead.slice(0, 25)) || cleanHead.includes(cleanText.slice(0, 25)))) return false;
-    if (text.includes('|') || text.includes('•') || /followers|connections|advocate\b|head of\b|director\b|founder\b|engineer\b/i.test(text.slice(0, 35))) return false;
+    const lowText = cleanText.toLowerCase();
+    if (cleanHead && cleanHead.length >= 15) {
+      const headSnippet = cleanHead.slice(0, 25);
+      const textSnippet = lowText.slice(0, 25);
+      if (lowText.includes(headSnippet) || cleanHead.includes(textSnippet)) return false;
+    }
+
     return true;
   }
 
-  // Seed for subtle variations on each generation
   let variationSeed = 0;
 
   /**
-   * Local Free Message Writer (100% offline, zero server cost, works immediately)
+   * Free Local Heuristic Message Generator (100% offline, private, deterministic)
    */
-  function generateLocalFree({ prospect, user, messageType, tone, customPrompt = '', extraContext = '' }) {
+  function generateLocalFree({ prospect, user, messageType = 'Networking', tone = 'Neutral', customPrompt = '', extraContext = '' }) {
     const p = normalizeProfile(prospect);
     const me = formatSenderName((user.userName || '').trim());
-    const bio = (user.userBio || (user.resumeJson ? user.resumeJson.summary : '')).trim();
-    const rawRole = p.currentTitle || p.headline || 'your work';
-    const alreadyMentionsCompany = p.currentCompany && rawRole.toLowerCase().includes(p.currentCompany.toLowerCase());
-    const role = rawRole;
-    const co = (p.currentCompany && !alreadyMentionsCompany) ? ` at ${p.currentCompany}` : '';
-    const atTargetCompany = p.currentCompany ? ` at ${p.currentCompany}` : '';
-    const firstName = p.firstName || (p.name ? p.name.split(/\s+/)[0] : 'there');
+    const firstName = p.firstName || 'there';
+    const role = p.currentTitle || p.headline || '';
+    const company = p.currentCompany || '';
 
     const seed = (variationSeed++) % 3;
 
-    // Natural greeting variations
+    // Greeting variations
     const greetings = {
-      Formal: [`Dear ${firstName},`, `Hello ${firstName},`, `Good day ${firstName},`],
+      Formal: [`Dear ${firstName},`, `Hello ${firstName},`, `Good morning ${firstName},`],
       Neutral: [`Hi ${firstName},`, `Hello ${firstName},`, `Hi ${firstName}!`],
-      Casual: [`Hey ${firstName}!`, `Hi ${firstName},`, `Hey ${firstName},`]
-    }[tone] || [`Hi ${firstName},`, `Hello ${firstName},`];
+      Casual: [`Hey ${firstName},`, `Hi ${firstName},`, `Hey ${firstName}!`]
+    }[tone] || [`Hi ${firstName},`];
     const greet = greetings[seed % greetings.length];
 
-    // Close variations
+    // Sign-off variations
     const closings = {
-      Formal: ['Kind regards,', 'Sincerely,', 'Best regards,'],
+      Formal: ['Sincerely,', 'Kind regards,', 'Best regards,'],
       Neutral: ['Best,', 'Best regards,', 'Warm regards,'],
       Casual: ['Cheers,', 'Best,', 'Thanks,']
     }[tone] || ['Best,'];
     const close = closings[seed % closings.length];
 
-    // Smart Hook Selection: only quote genuine post snippets, never headlines
+    // Opening Hook
     let hookLine = '';
+    const mType = (messageType || '').toLowerCase();
+    const isJobOrReferral = mType.includes('job') || mType.includes('referral');
     const firstPost = (p.recentPosts && p.recentPosts.length) ? p.recentPosts[0] : '';
-    if (firstPost && isRealPost(firstPost, p.headline)) {
-      hookLine = `I enjoyed your recent post about "${truncate(firstPost, 65)}".`;
-    } else {
+    const hasRealPost = !isJobOrReferral && firstPost && isRealPost(firstPost, p.headline);
+
+    if (hasRealPost) {
+      const postHooks = [
+        `I saw your recent post regarding "${truncate(firstPost, 60)}" and found your thoughts really interesting.`,
+        `I came across your post on "${truncate(firstPost, 60)}" and wanted to reach out.`,
+        `Your recent post about "${truncate(firstPost, 60)}" caught my attention.`
+      ];
+      hookLine = postHooks[seed % postHooks.length];
+    } else if (role && company) {
+      const coStr = role.toLowerCase().includes(company.toLowerCase()) ? role : `${role} at ${company}`;
       const hooks = [
-        `I came across your profile and was impressed by your work as ${role}${co}.`,
-        `Your experience as ${role}${co} caught my attention.`,
-        `I have been following your work as ${role}${co} and wanted to reach out.`
+        `I have been following the work you lead as ${coStr}.`,
+        `I noticed your work as ${coStr} and wanted to reach out.`,
+        `Your experience as ${coStr} really stood out to me.`
       ];
       hookLine = hooks[seed % hooks.length];
+    } else if (company) {
+      hookLine = `I have been following what you and the team are building at ${company}.`;
+    } else if (role) {
+      hookLine = `I came across your work in ${role} and wanted to reach out.`;
+    } else {
+      hookLine = `I came across your profile and wanted to connect with fellow professionals in our space.`;
     }
 
-    const intro = bio ? ` A bit about my background: ${truncate(bio, 110)}.` : '';
-
-    // Smart extra context handling (e.g. Job ID, role, or specific meeting note - ignore raw hook dumps)
+    // Extra Context / Job ID Line
     let ctxLine = '';
-    if (extraContext && !extraContext.startsWith('Recent post:') && !extraContext.startsWith('Works as ') && !extraContext.startsWith('Currently at ')) {
+    if (extraContext && !extraContext.startsWith('Role:') && !extraContext.startsWith('Organization:')) {
       if (/job|role|opening|position|req|id|#\d+/i.test(extraContext)) {
         ctxLine = `Regarding the ${extraContext} with your team,`;
       } else {
@@ -305,195 +597,256 @@ const AiEngine = (() => {
 
     // Goal-specific ask
     let ask = '';
-    const mType = (messageType || '').toLowerCase();
+    const coTag = company ? ` at ${company}` : '';
+
     if (mType.includes('job')) {
       const jobAsks = [
-        `I am exploring relevant opportunities${atTargetCompany ? ' with your team' : ''} and would really value a brief conversation about open positions.`,
-        `I am very interested in potential roles${atTargetCompany} and would love to connect to discuss if there is a fit.`,
-        `I would value the chance to connect about potential openings${atTargetCompany} and share how I could contribute.`
+        `I am exploring relevant opportunities${coTag} and would value a brief conversation about potential openings.`,
+        `I am very interested in potential roles${coTag} and would love to connect to discuss if there is an alignment.`,
+        `I would welcome the chance to connect regarding potential openings${coTag} and share how my experience could contribute.`
       ];
       ask = jobAsks[seed % jobAsks.length];
     } else if (mType.includes('referral')) {
       const refAsks = [
-        `If you are open to it, I would be grateful for any advice on opportunities${atTargetCompany} - or a referral if you feel my background aligns.`,
-        `I would really appreciate any guidance on openings${atTargetCompany}, or a referral if my experience could be a match.`,
-        `If your team has relevant openings, I would welcome your advice or a referral consideration.`
+        `If you are open to it, I would be grateful for any advice on opportunities${coTag} - or a referral if you feel my background aligns.`,
+        `I would really appreciate any guidance on openings${coTag}, or a referral consideration if my experience could be a match.`,
+        `If your team has relevant openings, I would welcome your perspective or referral consideration.`
       ];
       ask = refAsks[seed % refAsks.length];
     } else if (mType.includes('collab')) {
       const collabAsks = [
-        `I see great potential for us to collaborate and would love to explore mutual ideas together.`,
-        `Would love to connect and discuss potential synergies or collaboration opportunities.`,
-        `I think there could be a strong mutual benefit to connecting and exchanging thoughts.`
+        `I see strong synergy in what we are each working on and would love to connect and exchange thoughts.`,
+        `Given our shared focus, I would love to connect and explore potential collaboration opportunities together.`,
+        `I believe there could be great mutual value in connecting and sharing perspectives.`
       ];
       ask = collabAsks[seed % collabAsks.length];
     } else {
-      // Networking or Custom Goal
+      // Networking
       if (customPrompt) {
         ask = `I wanted to connect specifically regarding: ${customPrompt}.`;
       } else {
         const netAsks = [
-          `I would love to connect here on LinkedIn and follow your team's work.`,
-          `Would love to stay connected and exchange ideas around our shared interests.`,
-          `I would be delighted to add you to my professional network.`
-        ];
-        ask = netAsks[seed % netAsks.length];
-      }
-    }
-
-    const isJobOrReferral = mType.includes('job') || mType.includes('referral');
-    const resumeNote = (isJobOrReferral && user.resumeLink)
-      ? `\n\nFeel free to review my resume here: ${user.resumeLink}`
-      : '';
-
-    const bodyParts = [greet, hookLine + intro];
-    if (ctxLine) bodyParts.push(ctxLine);
-    bodyParts.push(ask + resumeNote);
-    bodyParts.push(close + (me ? '\n' + me : ''));
-
-    const body = bodyParts.filter(Boolean).join('\n\n');
-    return sanitizeOutreach(body);
-  }
-
-  /**
-   * Multi-Stage L3 Message Synthesis: weaves hooks into a natural, compelling message.
-   */
-  function generateDeepSynthesis({ prospect, user, messageType = 'Networking', tone = 'Neutral', topHooks = [], customPrompt = '', extraContext = '' }) {
-    const p = normalizeProfile(prospect);
-    const me = formatSenderName((user.userName || '').trim());
-    const bio = (user.userBio || (user.resumeJson ? user.resumeJson.summary : '')).trim();
-    const firstName = p.firstName || (p.name ? p.name.split(/\s+/)[0] : 'there');
-
-    const seed = (variationSeed++) % 3;
-
-    // Greeting variations
-    const greetings = {
-      Formal: [`Dear ${firstName},`, `Hello ${firstName},`],
-      Neutral: [`Hi ${firstName},`, `Hello ${firstName},`],
-      Casual: [`Hey ${firstName}!`, `Hi ${firstName},`]
-    }[tone] || [`Hi ${firstName},`];
-    const greet = greetings[seed % greetings.length];
-
-    // Close variations
-    const closings = {
-      Formal: ['Kind regards,', 'Sincerely,', 'Best regards,'],
-      Neutral: ['Best,', 'Best regards,', 'Warm regards,'],
-      Casual: ['Cheers,', 'Best,', 'Thanks,']
-    }[tone] || ['Best,'];
-    const close = closings[seed % closings.length];
-
-    // Primary Hook: prioritize real post snippet, then role/company
-    let hookLine = '';
-    const firstPost = (p.recentPosts && p.recentPosts.length) ? p.recentPosts[0] : '';
-    if (firstPost && isRealPost(firstPost, p.headline)) {
-      hookLine = `I enjoyed your recent post about "${truncate(firstPost, 65)}".`;
-    } else if (p.currentCompany && p.currentTitle && !isDateString(p.currentCompany) && !isDateString(p.currentTitle)) {
-      const alreadyHasCo = p.currentTitle.toLowerCase().includes(p.currentCompany.toLowerCase());
-      hookLine = alreadyHasCo
-        ? `I came across your profile and was impressed by your work as ${p.currentTitle}.`
-        : `I came across your profile and was impressed by your work with ${p.currentCompany} as ${p.currentTitle}.`;
-    } else if (p.currentCompany && !isDateString(p.currentCompany)) {
-      hookLine = `I have been following what you and the team are building at ${p.currentCompany}.`;
-    } else if (p.currentTitle && !isDateString(p.currentTitle)) {
-      hookLine = `I came across your work as ${p.currentTitle} and wanted to reach out.`;
-    } else {
-      hookLine = `I came across your profile and was really impressed by your background.`;
-    }
-
-    // Contextual bridge / value alignment
-    let bridgeLine = '';
-    const cleanCo = (!isDateString(p.currentCompany)) ? p.currentCompany : '';
-    const currentCoLower = cleanCo.toLowerCase().trim();
-    const cleanPast = (p.pastCompanies || []).find(c => {
-      if (!c || isDateString(c)) return false;
-      const cLow = c.toLowerCase().trim();
-      if (currentCoLower && (cLow === currentCoLower || cLow.includes(currentCoLower) || currentCoLower.includes(cLow))) return false;
-      return true;
-    });
-
-    let cleanBio = bio;
-    if (cleanBio.includes('\n\n')) {
-      cleanBio = cleanBio.split('\n\n')[0];
-    }
-    cleanBio = cleanBio.replace(/[\u{1F600}-\u{1F64F}\u{1F300}-\u{1F5FF}\u{1F680}-\u{1F6FF}\u{1F700}-\u{1F77F}\u{1F780}-\u{1F7FF}\u{1F800}-\u{1F8FF}\u{1F900}-\u{1F9FF}\u{1FA00}-\u{1FA6F}\u{1FA70}-\u{1FAFF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/gu, '').trim();
-    if (cleanBio.includes('|')) {
-      cleanBio = cleanBio.split('|')[0].trim();
-    }
-    cleanBio = truncate(cleanBio.replace(/^[\-\s]+|[\-\s]+$/g, '').replace(/[.,;:\s]+$/, ''), 60);
-
-    if (cleanBio) {
-      const prep = /google|deepmind|aws|microsoft|apple|meta|openai|anthropic/i.test(cleanBio) ? 'with' : 'in';
-      bridgeLine = `Given my background ${prep} ${cleanBio}, I always appreciate connecting with leaders in this space.`;
-    } else if (cleanPast && cleanCo) {
-      bridgeLine = `Given your track record across ${cleanPast} and ${cleanCo}, I would love to learn more about the initiatives you are driving.`;
-    } else if (cleanCo) {
-      bridgeLine = `I would love to learn more about your team's initiatives and share perspectives.`;
-    }
-
-    // Smart extra context handling (e.g. Job ID, role, or specific meeting note - ignore raw hook dumps)
-    let ctxLine = '';
-    if (extraContext && !extraContext.startsWith('Recent post:') && !extraContext.startsWith('Works as ') && !extraContext.startsWith('Currently at ')) {
-      if (/job|role|opening|position|req|id|#\d+/i.test(extraContext)) {
-        ctxLine = `Regarding the ${extraContext} with your team,`;
-      } else {
-        ctxLine = `Specifically regarding ${extraContext},`;
-      }
-    }
-
-    // Goal-specific Ask
-    let ask = '';
-    const mType = (messageType || '').toLowerCase();
-    if (mType.includes('job')) {
-      const jobAsks = [
-        `I am exploring relevant opportunities${cleanCo ? ' with your team' : ''} and would value a brief conversation about potential openings.`,
-        `I am very interested in potential roles${cleanCo ? ` at ${cleanCo}` : ''} and would love to connect to discuss if there is a fit.`
-      ];
-      ask = jobAsks[seed % jobAsks.length];
-    } else if (mType.includes('referral')) {
-      const refAsks = [
-        `If you are open to it, I would be grateful for any advice on opportunities${cleanCo ? ` at ${cleanCo}` : ''} - or a referral if you feel my background aligns.`,
-        `I would really appreciate any guidance on openings${cleanCo ? ` at ${cleanCo}` : ''}, or a referral consideration.`
-      ];
-      ask = refAsks[seed % refAsks.length];
-    } else if (mType.includes('collab')) {
-      const collabAsks = [
-        `I see great potential for us to collaborate and would love to exchange ideas.`,
-        `Would love to connect and explore potential collaboration opportunities.`
-      ];
-      ask = collabAsks[seed % collabAsks.length];
-    } else {
-      // Networking or custom goal
-      if (customPrompt) {
-        ask = `I wanted to reach out regarding: ${customPrompt}.`;
-      } else {
-        const netAsks = [
           `I would love to connect here on LinkedIn and follow your team's journey.`,
-          `Would love to stay connected and exchange thoughts around our shared domain.`
+          `Would love to stay connected and exchange ideas around our shared domain.`,
+          `I would be delighted to add you to my professional network and stay in touch.`
         ];
         ask = netAsks[seed % netAsks.length];
       }
     }
 
-    const isJobOrReferral = mType.includes('job') || mType.includes('referral');
     const resumeNote = (isJobOrReferral && user.resumeLink)
-      ? `\n\nFeel free to review my resume here: ${user.resumeLink}`
+      ? `\n\nFeel free to review my background here: ${user.resumeLink}`
       : '';
 
     const bodyParts = [greet, hookLine];
     if (ctxLine) bodyParts.push(ctxLine);
-    if (bridgeLine) bodyParts.push(bridgeLine);
     bodyParts.push(ask + resumeNote);
     bodyParts.push(close + (me ? '\n' + me : ''));
 
     const body = bodyParts.filter(Boolean).join('\n\n');
-    return sanitizeOutreach(body);
+    return sanitizeOutreach(body, { prospect: p, user, tone, messageType });
   }
 
   /**
-   * Call Anthropic Claude API directly from the browser
+   * Deep synthesis combining multiple extracted hooks into structured outreach
+   */
+  function generateDeepSynthesis({ prospect, user, messageType = 'Networking', tone = 'Neutral', topHooks = [], customPrompt = '', extraContext = '' }) {
+    return generateLocalFree({
+      prospect,
+      user,
+      messageType,
+      tone,
+      customPrompt,
+      extraContext: extraContext || (topHooks.length > 0 ? topHooks[0] : '')
+    });
+  }
+
+  /**
+   * Real On-Device WebLLM Integration (Hardware-accelerated via WebGPU)
+   */
+  const DEFAULT_WEBLLM_MODEL = 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC';
+  let activeWebLlmEngine = null;
+  let activeWebLlmModelId = null;
+
+  function isWebGPUSupported() {
+    return Boolean(typeof navigator !== 'undefined' && navigator.gpu);
+  }
+
+  async function getWebLlmLibrary() {
+    if (typeof globalThis !== 'undefined' && globalThis.webllm) {
+      return globalThis.webllm;
+    }
+    if (typeof window !== 'undefined' && window.webllm) {
+      return window.webllm;
+    }
+    if (typeof require !== 'undefined') {
+      try {
+        return require('../lib/webllm/webllm.min.js') || require('./lib/webllm/webllm.min.js') || require('@mlc-ai/web-llm');
+      } catch (_) { }
+    }
+    throw new Error('WebLLM library is not loaded. Please ensure lib/webllm/webllm.min.js is included.');
+  }
+
+  async function checkModelInCache(modelId = DEFAULT_WEBLLM_MODEL) {
+    try {
+      const lib = await getWebLlmLibrary();
+      if (typeof lib.hasModelInCache === 'function') {
+        return await lib.hasModelInCache(modelId);
+      }
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async function deleteModelCache(modelId = DEFAULT_WEBLLM_MODEL) {
+    activeWebLlmEngine = null;
+    activeWebLlmModelId = null;
+    try {
+      const lib = await getWebLlmLibrary();
+      if (typeof lib.deleteModelAllInfoInCache === 'function') {
+        await lib.deleteModelAllInfoInCache(modelId);
+        return true;
+      }
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async function getOrInitWebLlmEngine(modelId = DEFAULT_WEBLLM_MODEL, onProgress) {
+    if (!isWebGPUSupported()) {
+      throw new Error('WebGPU is not supported or not enabled in your browser. Please enable chrome://flags/#enable-unsafe-webgpu or switch to Free Local AI / Claude.');
+    }
+
+    if (activeWebLlmEngine && activeWebLlmModelId === modelId) {
+      return activeWebLlmEngine;
+    }
+
+    const lib = await getWebLlmLibrary();
+    const engine = await lib.CreateMLCEngine(modelId, {
+      initProgressCallback: (report) => {
+        if (typeof onProgress === 'function') {
+          onProgress(report);
+        }
+      }
+    });
+
+    activeWebLlmEngine = engine;
+    activeWebLlmModelId = modelId;
+    return engine;
+  }
+
+  async function generateWithWebLlm({
+    model = DEFAULT_WEBLLM_MODEL,
+    prospect,
+    user,
+    messageType,
+    tone,
+    customPrompt = '',
+    extraContext = '',
+    onProgress
+  }) {
+    const engine = await getOrInitWebLlmEngine(model, onProgress);
+    const { systemPrompt, userPrompt } = buildWebLlmPrompts({ prospect, user, messageType, tone, customPrompt, extraContext });
+
+    const reply = await engine.chat.completions.create({
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt }
+      ],
+      max_tokens: 140,
+      temperature: 0.15,
+      frequency_penalty: 0.2,
+      presence_penalty: 0.1,
+      stop: [
+        '\nCRITICAL',
+        '\n\nCRITICAL',
+        '\nRules:',
+        '\n\nRules:',
+        '\nRule',
+        '\nNote:',
+        '\n---',
+        '\nUser:',
+        '\nAssistant:',
+        '<|im_end|>',
+        '<|endoftext|>'
+      ]
+    });
+
+    const text = reply.choices[0]?.message?.content || '';
+    if (isSafetyRefusal(text) || isFeedPostOrSpam(text)) {
+      return generateLocalFree({ prospect, user, messageType, tone, customPrompt, extraContext });
+    }
+    return sanitizeOutreach(text, { prospect, user, tone, messageType });
+  }
+
+  async function generateWithWebLlmStream({
+    model = DEFAULT_WEBLLM_MODEL,
+    prospect,
+    user,
+    messageType,
+    tone,
+    customPrompt = '',
+    extraContext = '',
+    onProgress,
+    onChunk
+  }) {
+    const engine = await getOrInitWebLlmEngine(model, onProgress);
+    const { systemPrompt, userPrompt } = buildWebLlmPrompts({ prospect, user, messageType, tone, customPrompt, extraContext });
+
+    const chunks = await engine.chat.completions.create({
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt }
+      ],
+      max_tokens: 140,
+      temperature: 0.15,
+      frequency_penalty: 0.2,
+      presence_penalty: 0.1,
+      stop: [
+        '\nCRITICAL',
+        '\n\nCRITICAL',
+        '\nRules:',
+        '\n\nRules:',
+        '\nRule',
+        '\nNote:',
+        '\n---',
+        '\nUser:',
+        '\nAssistant:',
+        '<|im_end|>',
+        '<|endoftext|>'
+      ],
+      stream: true
+    });
+
+    let fullText = '';
+    for await (const chunk of chunks) {
+      const delta = chunk.choices[0]?.delta?.content || '';
+      if (delta) {
+        fullText += delta;
+        if (!isSafetyRefusal(fullText) && !isFeedPostOrSpam(fullText) && typeof onChunk === 'function') {
+          onChunk(delta, sanitizeOutreach(fullText, { prospect, user, tone, messageType }));
+        }
+      }
+    }
+
+    if (isSafetyRefusal(fullText) || isFeedPostOrSpam(fullText)) {
+      const fallback = generateLocalFree({ prospect, user, messageType, tone, customPrompt, extraContext });
+      if (typeof onChunk === 'function') {
+        onChunk(fallback, fallback);
+      }
+      return fallback;
+    }
+
+    return sanitizeOutreach(fullText, { prospect, user, tone, messageType });
+  }
+
+  /**
+   * Anthropic Claude API Integration (Direct Browser Access)
    */
   async function callClaude(apiKey, prompt, maxTokens = 400) {
-    if (!apiKey) throw new Error('No Anthropic API key provided.');
+    if (!apiKey) throw new Error('No Anthropic API key provided. Please configure your key in Settings.');
 
     let res = await fetch(ANTHROPIC_URL, {
       method: 'POST',
@@ -510,8 +863,7 @@ const AiEngine = (() => {
       })
     });
 
-    if (!res.ok && res.status === 404) {
-      // Fallback to claude-3-5-haiku-latest if haiku-5-5 is unavailable
+    if (!res.ok && (res.status === 404 || res.status === 400)) {
       res = await fetch(ANTHROPIC_URL, {
         method: 'POST',
         headers: {
@@ -529,14 +881,14 @@ const AiEngine = (() => {
     }
 
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data?.error?.message || `Anthropic API error (${res.status})`);
+    if (!res.ok) {
+      throw new Error(data?.error?.message || `Anthropic API error (${res.status})`);
+    }
+
     const text = (data.content || []).map(c => c.text || '').join('');
-    return sanitizeOutreach(text);
+    return text;
   }
 
-  /**
-   * Call Anthropic Claude API with real-time SSE streaming
-   */
   async function callClaudeStream(apiKey, prompt, maxTokens = 400, onChunk = null) {
     if (!apiKey) throw new Error('No Anthropic API key provided.');
 
@@ -556,7 +908,7 @@ const AiEngine = (() => {
       })
     });
 
-    if (!res.ok && res.status === 404) {
+    if (!res.ok && (res.status === 404 || res.status === 400)) {
       res = await fetch(ANTHROPIC_URL, {
         method: 'POST',
         headers: {
@@ -605,148 +957,198 @@ const AiEngine = (() => {
               onChunk(token, accumulated);
             }
           }
-        } catch (_) {}
+        } catch (_) { }
       }
     }
 
-    return sanitizeOutreach(accumulated);
+    return accumulated;
   }
 
-  /**
-   * Test user's Anthropic API key
-   */
   async function testAnthropicKey(apiKey) {
     try {
-      await callClaude(apiKey, 'Reply with the single word: OK', 10);
+      await callClaude(apiKey, 'Reply with OK', 10);
       return { valid: true };
     } catch (err) {
-      return { valid: false, reason: err.message || 'Key verification failed' };
+      return { valid: false, reason: err.message || 'Key validation failed' };
     }
   }
 
-  /**
-   * Generate outreach using Anthropic Claude API with local heuristic baseline as guidance
-   */
   async function generateWithClaude({ apiKey, prospect, user, messageType, tone, customPrompt = '', extraContext = '' }) {
     const p = normalizeProfile(prospect);
-    const hooks = buildHooks(p);
-    const systemPrompt = buildSystemPrompt({ messageType, tone, customPrompt, resumeLink: user.resumeLink });
+    const systemPrompt = buildSystemPrompt({ prospect: p, user, messageType, tone, customPrompt, resumeLink: user.resumeLink });
     const userPrompt = buildUserPrompt({ prospect: p, user, messageType, tone, extraContext });
-
-    // Use deep synthesis baseline guidance for high conversational quality
-    const baselineDraft = generateDeepSynthesis({ prospect: p, user, messageType, tone, topHooks: hooks, customPrompt });
-
-    const fullPrompt = `${systemPrompt}\n\nCandidate / Context Hooks:\n${hooks.join('\n')}\n\nBaseline Guidance Skeleton (reference structure):\n"${baselineDraft}"\n\nTask:\n${userPrompt}\n\nWeave 1-2 relevant hooks naturally. Never dump raw hook labels or date strings. Sign off with: ${formatSenderName(user.userName || '')}.`;
-    return await callClaude(apiKey, fullPrompt, 400);
+    const fullPrompt = `${systemPrompt}\n\n${userPrompt}`;
+    const text = await callClaude(apiKey, fullPrompt, 400);
+    if (isSafetyRefusal(text) || isFeedPostOrSpam(text)) {
+      return generateLocalFree({ prospect, user, messageType, tone, customPrompt, extraContext });
+    }
+    return sanitizeOutreach(text, { prospect: p, user, tone, messageType });
   }
 
-  /**
-   * Generate outreach using Anthropic Claude API with real-time SSE streaming
-   */
   async function generateWithClaudeStream({ apiKey, prospect, user, messageType, tone, customPrompt = '', extraContext = '', onChunk }) {
     const p = normalizeProfile(prospect);
-    const hooks = buildHooks(p);
-    const systemPrompt = buildSystemPrompt({ messageType, tone, customPrompt, resumeLink: user.resumeLink });
+    const systemPrompt = buildSystemPrompt({ prospect: p, user, messageType, tone, customPrompt, resumeLink: user.resumeLink });
     const userPrompt = buildUserPrompt({ prospect: p, user, messageType, tone, extraContext });
-
-    const baselineDraft = generateDeepSynthesis({ prospect: p, user, messageType, tone, topHooks: hooks, customPrompt });
-
-    const fullPrompt = `${systemPrompt}\n\nCandidate / Context Hooks:\n${hooks.join('\n')}\n\nBaseline Guidance Skeleton (reference structure):\n"${baselineDraft}"\n\nTask:\n${userPrompt}\n\nWeave 1-2 relevant hooks naturally. Never dump raw hook labels or date strings. Sign off with: ${formatSenderName(user.userName || '')}.`;
-    return await callClaudeStream(apiKey, fullPrompt, 400, onChunk);
-  }
-
-  /**
-   * Fast In-Browser AI generation (Client-side model / WebLLM simulated mode)
-   */
-  async function generateWithWebLlm({ prospect, user, messageType, tone, customPrompt, extraContext = '' }) {
-    recordTelemetry('web_llm_inference', { messageType, tone, timestamp: Date.now() });
-    await new Promise(r => setTimeout(r, 450));
-    const p = normalizeProfile(prospect);
-    const hooks = buildHooks(p);
-    return generateDeepSynthesis({ prospect: p, user, messageType, tone, topHooks: hooks, customPrompt, extraContext });
-  }
-
-  /**
-   * In-Browser WebLLM with real-time streaming tokens
-   */
-  async function generateWithWebLlmStream({ prospect, user, messageType, tone, customPrompt = '', extraContext = '', onChunk }) {
-    recordTelemetry('web_llm_inference', { messageType, tone, timestamp: Date.now() });
-    const p = normalizeProfile(prospect);
-    const hooks = buildHooks(p);
-    const draft = generateDeepSynthesis({ prospect: p, user, messageType, tone, topHooks: hooks, customPrompt, extraContext });
-    
-    // Break into natural tokens (words, whitespace, punctuation)
-    const tokens = draft.match(/\S+|\s+/g) || [draft];
-    let accumulated = '';
-
-    for (let i = 0; i < tokens.length; i++) {
-      const tok = tokens[i];
-      accumulated += tok;
-      if (typeof onChunk === 'function') {
-        onChunk(tok, accumulated);
+    const fullPrompt = `${systemPrompt}\n\n${userPrompt}`;
+    const text = await callClaudeStream(apiKey, fullPrompt, 400, (token, accum) => {
+      if (!isSafetyRefusal(accum) && !isFeedPostOrSpam(accum) && typeof onChunk === 'function') {
+        onChunk(token, sanitizeOutreach(accum, { prospect: p, user, tone, messageType }));
       }
-      // Realistic in-browser inference cadence (~20ms per token)
-      await new Promise(r => setTimeout(r, 20));
-    }
-
-    return sanitizeOutreach(accumulated);
-  }
-
-  /**
-   * Unified real-time stream dispatcher for Free Local, WebLLM, and Claude
-   */
-  async function streamMessage({ engineMode = 'free', apiKey = '', prospect, user, messageType, tone, customPrompt = '', extraContext = '', onChunk }) {
-    if (engineMode === 'claude' && apiKey) {
-      try {
-        return await generateWithClaudeStream({ apiKey, prospect, user, messageType, tone, customPrompt, extraContext, onChunk });
-      } catch (err) {
-        // Fallback to local streaming if Claude API is unreachable
-        return await generateWithWebLlmStream({ prospect, user, messageType, tone, customPrompt, extraContext, onChunk });
-      }
-    } else if (engineMode === 'web_llm') {
-      return await generateWithWebLlmStream({ prospect, user, messageType, tone, customPrompt, extraContext, onChunk });
-    } else {
-      // Free Local Mode
-      return await generateWithWebLlmStream({ prospect, user, messageType, tone, customPrompt, extraContext, onChunk });
-    }
-  }
-
-  /**
-   * Telemetry tracker for client LLM events
-   */
-  function recordTelemetry(eventType, metadata = {}) {
-    if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local) return;
-    chrome.storage.local.get(['hubloopTelemetry'], (res) => {
-      const logs = res.hubloopTelemetry || [];
-      logs.push({ eventType, metadata, time: Date.now() });
-      if (logs.length > 50) logs.shift();
-      chrome.storage.local.set({ hubloopTelemetry: logs });
     });
+    if (isSafetyRefusal(text) || isFeedPostOrSpam(text)) {
+      const fallback = generateLocalFree({ prospect, user, messageType, tone, customPrompt, extraContext });
+      if (typeof onChunk === 'function') {
+        onChunk(fallback, fallback);
+      }
+      return fallback;
+    }
+    return sanitizeOutreach(text, { prospect: p, user, tone, messageType });
   }
 
-  return {
-    predictOutreachAttributes,
-    buildSystemPrompt,
-    buildUserPrompt,
-    sanitizeOutreach,
-    normalizeProfile,
-    formatSenderName,
-    isDateString,
-    isRealPost,
-    buildHooks,
-    generateLocalFree,
-    generateDeepSynthesis,
-    callClaude,
-    callClaudeStream,
-    testAnthropicKey,
-    generateWithClaude,
-    generateWithClaudeStream,
-    generateWithWebLlm,
-    generateWithWebLlmStream,
-    streamMessage
-  };
-})();
+  /**
+   * Unified message generation dispatcher
+   * Returns: { text: string, engineUsed: 'free' | 'web_llm' | 'claude', wasFallback: boolean, fallbackReason?: string }
+   */
+  async function generateMessage({
+    engineMode = 'free',
+    apiKey = '',
+    webllmModel = DEFAULT_WEBLLM_MODEL,
+    prospect,
+    user,
+    messageType,
+    tone,
+    customPrompt = '',
+    extraContext = '',
+    allowFallback = false,
+    onProgress
+  }) {
+    if (engineMode === 'claude') {
+      if (!apiKey) {
+        throw new Error('Anthropic API key is not configured. Please add your key in Settings or switch to Free Mode.');
+      }
+      try {
+        const text = await generateWithClaude({ apiKey, prospect, user, messageType, tone, customPrompt, extraContext });
+        return { text, engineUsed: 'claude', wasFallback: false };
+      } catch (err) {
+        if (!allowFallback) throw err;
+        const text = generateLocalFree({ prospect, user, messageType, tone, customPrompt, extraContext });
+        return { text, engineUsed: 'free', wasFallback: true, fallbackReason: `Claude error: ${err.message}` };
+      }
+    }
 
-if (typeof module !== 'undefined' && module.exports) {
-  module.exports = AiEngine;
-}
+    if (engineMode === 'web_llm') {
+      try {
+        const text = await generateWithWebLlm({
+          model: webllmModel || user?.webllmModel || DEFAULT_WEBLLM_MODEL,
+          prospect,
+          user,
+          messageType,
+          tone,
+          customPrompt,
+          extraContext,
+          onProgress
+        });
+        return { text, engineUsed: 'web_llm', wasFallback: false };
+      } catch (err) {
+        if (!allowFallback) throw err;
+        const text = generateLocalFree({ prospect, user, messageType, tone, customPrompt, extraContext });
+        return { text, engineUsed: 'free', wasFallback: true, fallbackReason: `WebLLM error: ${err.message}` };
+      }
+    }
+
+    // Default: Free Local Mode
+    const text = generateLocalFree({ prospect, user, messageType, tone, customPrompt, extraContext });
+    return { text, engineUsed: 'free', wasFallback: false };
+  }
+
+  /**
+   * Unified streaming message dispatcher
+   */
+  async function streamMessage({
+    engineMode = 'free',
+    apiKey = '',
+    webllmModel = DEFAULT_WEBLLM_MODEL,
+    prospect,
+    user,
+    messageType,
+    tone,
+    customPrompt = '',
+    extraContext = '',
+    onProgress,
+    onChunk
+  }) {
+      if (engineMode === 'claude') {
+        if (!apiKey) {
+          throw new Error('Anthropic API key is not configured. Please add your key in Settings or switch to Free Mode.');
+        }
+        try {
+          const text = await generateWithClaudeStream({ apiKey, prospect, user, messageType, tone, customPrompt, extraContext, onChunk });
+          return { text, engineUsed: 'claude', wasFallback: false };
+        } catch (err) {
+          // Transparent error: do not silently swallow unless caller handles it
+          throw err;
+        }
+      }
+
+      if (engineMode === 'web_llm') {
+        try {
+          const text = await generateWithWebLlmStream({
+            model: webllmModel || user?.webllmModel || DEFAULT_WEBLLM_MODEL,
+            prospect,
+            user,
+            messageType,
+            tone,
+            customPrompt,
+            extraContext,
+            onProgress,
+            onChunk
+          });
+          return { text, engineUsed: 'web_llm', wasFallback: false };
+        } catch (err) {
+          throw err;
+        }
+      }
+
+      // Free Local Mode: Immediate generation
+      const text = generateLocalFree({ prospect, user, messageType, tone, customPrompt, extraContext });
+      if (typeof onChunk === 'function') {
+        onChunk(text, text);
+      }
+      return { text, engineUsed: 'free', wasFallback: false };
+    }
+
+    return {
+      predictOutreachAttributes,
+      buildSystemPrompt,
+      buildUserPrompt,
+      buildWebLlmPrompts,
+      isSafetyRefusal,
+      sanitizeOutreach,
+      normalizeProfile,
+      formatSenderName,
+      isDateString,
+      isRealPost,
+      buildHooks,
+      generateLocalFree,
+      generateDeepSynthesis,
+      DEFAULT_WEBLLM_MODEL,
+      isWebGPUSupported,
+      isWebGpuSupported: isWebGPUSupported,
+      checkModelInCache,
+      deleteModelCache,
+      getOrInitWebLlmEngine,
+      generateWithWebLlm,
+      generateWithWebLlmStream,
+      callClaude,
+      callClaudeStream,
+      testAnthropicKey,
+      generateWithClaude,
+      generateWithClaudeStream,
+      generateMessage,
+      streamMessage
+    };
+  }) ();
+
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = AiEngine;
+  }

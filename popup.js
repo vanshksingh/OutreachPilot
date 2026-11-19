@@ -1,17 +1,18 @@
 'use strict';
 
-// popup.js: Hubloop modern flat & pastel UI controller with smart tone inference and iterative context input.
-// Strict rule: Zero em dashes in code, strings, or generated content.
+/**
+ * Hubloop Outreach AI - Popup Controller
+ * Manages outreach generation, profile sync approval, resume review, and extension settings.
+ */
 
 let currentProfile = null;
 let isGenerating = false;
-let currentMode = 'simple';
 let deepProfileJSON = null;
 let deepEnrichmentJSON = null;
 let isEnriching = false;
 let loaderInterval = null;
-let pendingResume = null;
-let currentInferredTone = 'Neutral';
+let selectedTone = 'Neutral';
+let recommendedTone = 'Neutral';
 
 const DEFAULT_GOALS = [
   { id: 'networking', label: 'Networking', enabled: true, placeholder: 'General networking, staying connected, mutual interests' },
@@ -39,10 +40,12 @@ const OUTREACH_FACTS = [
   'Specific, low-friction questions convert twice as well as broad open-ended asks.'
 ];
 
-// --- Boot ---------------------------------------------------------------------
+// ─── Boot ─────────────────────────────────────────────────────────────────────
+
 document.addEventListener('DOMContentLoaded', async () => {
   initModals();
   initGoalRow();
+  initToneSelector();
   initPromptInputRow();
   initProfileEvents();
   initSettingsEvents();
@@ -53,7 +56,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   syncPopupHeight(false);
 });
 
-// --- Dynamic Popup Window Resizing ---
+// ─── Dynamic Window Height Resizing ───────────────────────────────────────────
+
 function syncPopupHeight(isModalOpen = false) {
   const modalActive = isModalOpen || document.body.classList.contains('modal-open');
   if (modalActive) {
@@ -71,7 +75,7 @@ function syncPopupHeight(isModalOpen = false) {
         const headerH = header ? header.offsetHeight : 36;
         const workspaceH = workspace ? workspace.scrollHeight : 0;
         const naturalH = headerH + workspaceH;
-        const targetH = Math.min(600, Math.max(85, naturalH));
+        const targetH = Math.min(600, Math.max(90, naturalH));
         document.documentElement.style.height = `${targetH}px`;
         document.body.style.height = `${targetH}px`;
       }
@@ -79,19 +83,20 @@ function syncPopupHeight(isModalOpen = false) {
   }
 }
 
-// --- Modals (Recent, Profile, Settings) ----------------------------------------
+// ─── Modals (Recent, Profile, Settings) ────────────────────────────────────────
+
 function initModals() {
   const recentModal = document.getElementById('recent-modal');
   const profileModal = document.getElementById('profile-modal');
   const settingsModal = document.getElementById('settings-modal');
 
-  function clearModalResizeClasses() {
+  function clearModalClasses() {
     document.body.classList.remove('modal-open', 'view-recent', 'view-profile', 'view-settings');
     document.documentElement.classList.remove('modal-open', 'view-recent', 'view-profile', 'view-settings');
   }
 
   document.getElementById('recent-toggle-btn').addEventListener('click', () => {
-    clearModalResizeClasses();
+    clearModalClasses();
     document.body.classList.add('modal-open', 'view-recent');
     document.documentElement.classList.add('modal-open', 'view-recent');
     recentModal.classList.remove('hidden');
@@ -101,12 +106,12 @@ function initModals() {
 
   document.getElementById('close-recent-modal').addEventListener('click', () => {
     recentModal.classList.add('hidden');
-    clearModalResizeClasses();
+    clearModalClasses();
     syncPopupHeight(false);
   });
 
   document.getElementById('profile-toggle-btn').addEventListener('click', () => {
-    clearModalResizeClasses();
+    clearModalClasses();
     document.body.classList.add('modal-open', 'view-profile');
     document.documentElement.classList.add('modal-open', 'view-profile');
     profileModal.classList.remove('hidden');
@@ -116,12 +121,12 @@ function initModals() {
 
   document.getElementById('close-profile-modal').addEventListener('click', () => {
     profileModal.classList.add('hidden');
-    clearModalResizeClasses();
+    clearModalClasses();
     syncPopupHeight(false);
   });
 
   document.getElementById('settings-toggle-btn').addEventListener('click', () => {
-    clearModalResizeClasses();
+    clearModalClasses();
     document.body.classList.add('modal-open', 'view-settings');
     document.documentElement.classList.add('modal-open', 'view-settings');
     settingsModal.classList.remove('hidden');
@@ -131,7 +136,7 @@ function initModals() {
 
   document.getElementById('close-settings-modal').addEventListener('click', () => {
     settingsModal.classList.add('hidden');
-    clearModalResizeClasses();
+    clearModalClasses();
     syncPopupHeight(false);
   });
 
@@ -141,7 +146,8 @@ function initModals() {
   });
 }
 
-// ─── Goal Modes System (Defaults + Up to 4 Custom, Equal Width, Toggleable) ───
+// ─── Goal Modes System ────────────────────────────────────────────────────────
+
 function initGoalRow() {
   const container = document.getElementById('type-chips');
   if (!container) return;
@@ -152,8 +158,6 @@ function initGoalRow() {
     container.querySelectorAll('.goal-btn').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     saveGoalsConfig();
-
-    // Automatically generate fresh outreach when switching to any goal
     handleQuickGenerate();
   });
 }
@@ -243,7 +247,6 @@ function renderGoalsManager() {
 
   listEl.innerHTML = '';
 
-  // Render Defaults (read-only label, toggleable on/off)
   (goalsConfig.defaults || []).forEach(goal => {
     const card = document.createElement('div');
     card.className = 'goal-manage-card';
@@ -270,7 +273,6 @@ function renderGoalsManager() {
     listEl.appendChild(card);
   });
 
-  // Render Custom Goals (editable label max 10 chars, prompt, toggleable, deletable)
   (goalsConfig.custom || []).forEach((goal, idx) => {
     const card = document.createElement('div');
     card.className = 'goal-manage-card custom-card';
@@ -322,9 +324,7 @@ function renderGoalsManager() {
 
     delBtn.addEventListener('click', () => {
       goalsConfig.custom.splice(idx, 1);
-      if (activeGoalId === goal.id) {
-        activeGoalId = 'networking';
-      }
+      if (activeGoalId === goal.id) activeGoalId = 'networking';
       saveGoalsConfig();
       renderGoalsManager();
       renderFrontGoals();
@@ -355,7 +355,19 @@ async function handleAddCustomGoal() {
   renderFrontGoals();
 }
 
-// ─── Prompt Input Row (Context / Job ID + Start Button) ────────────────────────
+// ─── Tone Management (Auto-inferred by active goal & context) ────────────────
+
+function initToneSelector() {
+  // Tone is auto-inferred by AI model / goal selection
+}
+
+function updateToneDisplay(recommended) {
+  recommendedTone = recommended || 'Neutral';
+  selectedTone = recommendedTone;
+}
+
+// ─── Prompt Input Row ─────────────────────────────────────────────────────────
+
 function initPromptInputRow() {
   const startBtn = document.getElementById('start-btn');
   const contextInput = document.getElementById('extra-context-input');
@@ -366,32 +378,16 @@ function initPromptInputRow() {
   });
 }
 
-// --- Main Actions -------------------------------------------------------------
 function initMainActions() {
   document.getElementById('enrich-btn').addEventListener('click', handleEnrich);
   document.getElementById('deep-generate-btn').addEventListener('click', handleDeepGenerate);
   document.getElementById('copy-btn').addEventListener('click', handleCopy);
   const msgEl = document.getElementById('generated-message');
   msgEl.addEventListener('input', updateCharCount);
-
-  if (window.ResizeObserver) {
-    const ro = new ResizeObserver(() => {
-      if (!document.body.classList.contains('modal-open') && !document.getElementById('message-section').classList.contains('hidden')) {
-        const header = document.querySelector('.app-header');
-        const workspace = document.querySelector('.main-workspace');
-        const headerH = header ? header.offsetHeight : 36;
-        const workspaceH = workspace ? workspace.scrollHeight : 0;
-        const naturalH = headerH + workspaceH;
-        const targetH = Math.min(600, Math.max(85, naturalH));
-        document.documentElement.style.height = `${targetH}px`;
-        document.body.style.height = `${targetH}px`;
-      }
-    });
-    ro.observe(msgEl);
-  }
 }
 
-// ─── Page Check & Context Prediction ──────────────────────────────────────────
+// ─── Page Check & Auto-Activation ─────────────────────────────────────────────
+
 async function checkCurrentPageAndAutoActivate() {
   try {
     const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -410,80 +406,49 @@ async function checkCurrentPageAndAutoActivate() {
 
     const settings = await loadStoredSettings();
     const mode = settings.activationMode || 'click';
-    const isAutoMode = (mode === 'click' || mode === 'always_on' || mode === 'auto');
+    const isAutoMode = (mode === 'click');
 
-    // Immediately start loader animation and rotating insights when opening into auto-mode
     if (isAutoMode && isProfilePage) {
       startLoaderAnimation();
     }
 
-    // Scrape active profile
     const profile = await sendToBackground({ action: 'scrapeProfile' });
     currentProfile = profile;
 
-    // Cross-check if active profile matches user's saved LinkedIn URL or is user's profile
-    if ((settings.userLinkedinUrl && profile.profileUrl) || profile.profileUrl?.includes('vansh-kumar-singh')) {
-      const savedClean = (settings.userLinkedinUrl || '').split('?')[0].replace(/\/+$/, '').toLowerCase();
-      const currentClean = (profile.profileUrl || '').split('?')[0].replace(/\/+$/, '').toLowerCase();
-      if ((savedClean && currentClean && savedClean === currentClean) || currentClean.includes('vansh-kumar-singh')) {
+    // Cross-check if active profile matches user's saved LinkedIn profile URL
+    if (settings.userLinkedinUrl && profile.profileUrl) {
+      const savedClean = settings.userLinkedinUrl.split('?')[0].replace(/\/+$/, '').toLowerCase();
+      const currentClean = profile.profileUrl.split('?')[0].replace(/\/+$/, '').toLowerCase();
+      if (savedClean && currentClean && savedClean === currentClean) {
         profile.isOwnProfile = true;
         profile.connectionStatus = 'self';
       }
     }
 
-    // If own profile, trigger background hash diff check and auto-sync
+    // If own profile, trigger background diff check
     if (profile.isOwnProfile || profile.connectionStatus === 'self') {
       try {
         await sendToBackground({ action: 'ownProfileDetected', data: profile });
         await checkProfileSyncNotice();
-
-        const currentH = (profile.headline || '').trim();
-        const currentA = (profile.about || '').trim();
-        let detectedBio = (currentH && currentA)
-          ? (currentA.toLowerCase().includes(currentH.toLowerCase()) ? currentA : `${currentH}\n\n${currentA}`)
-          : (currentH || currentA || '');
-        if (!detectedBio && profile.currentTitle) {
-          detectedBio = profile.currentCompany ? `${profile.currentTitle} at ${profile.currentCompany}` : profile.currentTitle;
-        }
-
-        const bioInput = document.getElementById('user-bio');
-        const nameInput = document.getElementById('user-name');
-        const urlInput = document.getElementById('user-linkedin-url');
-        const resumeInput = document.getElementById('resume-link');
-
-        const updates = {
-          selfProfileData: profile
-        };
-        if (detectedBio) {
-          updates.userBio = detectedBio;
-          if (bioInput) bioInput.value = detectedBio;
-        }
-        if (profile.name) {
-          updates.userName = profile.name;
-          if (nameInput) nameInput.value = profile.name;
-        }
-        if (profile.profileUrl) {
-          updates.userLinkedinUrl = profile.profileUrl;
-          if (urlInput) urlInput.value = profile.profileUrl;
-          const linkEl = document.getElementById('open-user-linkedin-link');
-          if (linkEl) {
-            linkEl.href = profile.profileUrl;
-            linkEl.classList.remove('hidden');
-          }
-        }
-        await new Promise(r => chrome.storage.local.set(updates, r));
       } catch (_) { }
     }
 
-    // Render connection / relationship notice
     renderConnectionNotice(profile);
 
-    // Predict smart goal & tone automatically
+    // Predict outreach attributes & recommend tone/goal
     const predictions = AiEngine.predictOutreachAttributes(profile);
     setActiveGoal(predictions.messageType);
-    currentInferredTone = predictions.tone || 'Neutral';
+    updateToneDisplay(predictions.tone);
 
-    // Auto-generate gating: skip if viewing own profile, already connected (1st degree), or invitation pending
+    if (predictions.recommendDeep) {
+      const enrichBtn = document.getElementById('enrich-btn');
+      if (enrichBtn) {
+        enrichBtn.classList.add('pulse');
+        enrichBtn.title = 'Deep synthesis recommended for senior leader profile';
+      }
+    }
+
+    // Auto-generation gating
     if (isAutoMode) {
       if (profile.isOwnProfile || profile.connectionStatus === 'self') {
         stopLoaderAnimation();
@@ -502,11 +467,9 @@ async function checkCurrentPageAndAutoActivate() {
     }
   } catch (err) {
     stopLoaderAnimation();
-    // If not on LinkedIn, page-warning stays visible
   }
 }
 
-// ─── Connection & Profile Status Notice ───────────────────────────────────────
 function renderConnectionNotice(profile) {
   const startBtn = document.getElementById('start-btn');
   if (!profile) return;
@@ -525,6 +488,7 @@ function renderConnectionNotice(profile) {
 }
 
 // ─── Quick Generation Flow ────────────────────────────────────────────────────
+
 async function handleQuickGenerate() {
   if (isGenerating) return;
 
@@ -551,7 +515,7 @@ async function handleQuickGenerate() {
     const settings = await loadStoredSettings();
     const activeGoalData = getActiveGoalData();
     const messageType = activeGoalData.label;
-    const tone = currentInferredTone;
+    const tone = selectedTone || 'Neutral';
     let customPrompt = document.getElementById('custom-prompt')?.value.trim() || '';
     if (activeGoalData.prompt) {
       customPrompt = customPrompt
@@ -560,28 +524,40 @@ async function handleQuickGenerate() {
     }
     const extraContext = document.getElementById('extra-context-input')?.value.trim() || '';
 
-    // Clear extra context input field on generate
+    // Clear context input field on generate
     const ctxInput = document.getElementById('extra-context-input');
     if (ctxInput) ctxInput.value = '';
 
     const engineMode = settings.engineMode || 'free';
-    const apiKey = (settings.userApiKey || settings.licenseKey || '').trim();
+    const apiKey = (settings.userApiKey || '').trim();
+    let webllmModel = (document.getElementById('webllm-model-select')?.value || settings.webllmModel || AiEngine.DEFAULT_WEBLLM_MODEL).trim();
+    if (webllmModel.includes('Llama-3.2')) {
+      webllmModel = 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC';
+    }
 
     let startedStreaming = false;
     const section = document.getElementById('message-section');
     const textarea = document.getElementById('generated-message');
     const charCount = document.getElementById('char-count');
 
-    const fullMessage = await AiEngine.streamMessage({
+    const result = await AiEngine.streamMessage({
       engineMode,
       apiKey,
+      webllmModel,
       prospect: currentProfile,
       user: settings,
       messageType,
       tone,
       customPrompt,
       extraContext,
+      onProgress: (report) => {
+        const cue = document.getElementById('loader-cue');
+        if (cue && report?.text) {
+          cue.textContent = report.text;
+        }
+      },
       onChunk: (token, accumulated) => {
+        if (engineMode === 'free') return; // Smooth typewriter animation handled in renderMessage
         if (!startedStreaming) {
           startedStreaming = true;
           stopLoaderAnimation();
@@ -601,12 +577,18 @@ async function handleQuickGenerate() {
     });
 
     stopLoaderAnimation();
-    const cleanFinal = AiEngine.sanitizeOutreach(fullMessage);
-    section.classList.remove('hidden');
-    document.body.classList.add('has-message');
-    document.documentElement.classList.add('has-message');
-    textarea.value = cleanFinal;
-    charCount.textContent = `${cleanFinal.length} chars`;
+    const sanitizedResult = AiEngine.sanitizeOutreach(result.text || result, { prospect: currentProfile, user: settings, tone, messageType });
+    if (!startedStreaming || engineMode === 'free') {
+      renderMessage(sanitizedResult, result.engineUsed || engineMode);
+    } else {
+      section.classList.remove('hidden');
+      document.body.classList.add('has-message');
+      document.documentElement.classList.add('has-message');
+      textarea.value = sanitizedResult;
+      charCount.textContent = `${sanitizedResult.length} chars`;
+      syncPopupHeight(false);
+    }
+
     syncPopupHeight(false);
 
     await Cache.addContact({
@@ -614,7 +596,7 @@ async function handleQuickGenerate() {
       name: currentProfile.name || 'Unknown',
       headline: currentProfile.headline || '',
       company: currentProfile.currentCompany || '',
-      message: cleanFinal,
+      message: sanitizedResult,
       timestamp: Date.now()
     });
   } catch (err) {
@@ -626,7 +608,8 @@ async function handleQuickGenerate() {
   }
 }
 
-// ─── Deep Mode Multi-Stage Pipeline (Now post-quick mode) ──────────────────────
+// ─── Deep Mode Synthesis Flow ─────────────────────────────────────────────────
+
 async function handleEnrich() {
   if (isEnriching) return;
 
@@ -638,8 +621,8 @@ async function handleEnrich() {
   clearCurrentStatus();
 
   isEnriching = true;
-  setLayerStatus(1, 'running', 'Scraping profile...');
-  showCurrentStatus('Running multi-stage profile enrichment...');
+  setLayerStatus(1, 'running', 'Normalizing profile...');
+  showCurrentStatus('Extracting multi-stage profile context...');
 
   try {
     if (!currentProfile) {
@@ -651,14 +634,13 @@ async function handleEnrich() {
       return;
     }
 
-    setLayerStatus(1, 'running', 'Parsing DOM...');
     chrome.runtime.sendMessage({ type: 'RUN_ENRICH', payload: { rawProfileData: currentProfile } }, (response) => {
       isEnriching = false;
 
       if (chrome.runtime.lastError || !response || response.status === 'error') {
         setLayerStatus(1, 'error', 'Error');
         setLayerStatus(2, 'error', 'Error');
-        showCurrentStatus('Enrichment failed. Check connection.', 'error');
+        showCurrentStatus('Enrichment failed.', 'error');
         return;
       }
 
@@ -685,7 +667,7 @@ async function handleDeepGenerate() {
   showCurrentStatus('Synthesizing deep outreach draft...');
 
   const messageType = getActiveGoal();
-  const tone = currentInferredTone;
+  const tone = selectedTone || 'Neutral';
   const customPrompt = document.getElementById('custom-prompt')?.value.trim() || '';
 
   chrome.runtime.sendMessage(
@@ -700,7 +682,7 @@ async function handleDeepGenerate() {
       }
 
       setLayerStatus(3, 'done', 'Done');
-      renderMessage(response.generatedMessage);
+      renderMessage(response.generatedMessage, response.engineUsed);
       clearCurrentStatus();
 
       await Cache.addContact({
@@ -731,9 +713,7 @@ function renderHooks(enrichmentJSON) {
   const panel = document.getElementById('hooks-panel');
   const list = document.getElementById('hooks-list');
   list.innerHTML = '';
-  const hooks = enrichmentJSON.topHooks?.length
-    ? enrichmentJSON.topHooks
-    : (enrichmentJSON.companyNews || []).map(n => n.relevance || n.headline).filter(Boolean);
+  const hooks = enrichmentJSON.topHooks || [];
   if (!hooks.length) return;
 
   hooks.slice(0, 3).forEach(hook => {
@@ -745,7 +725,8 @@ function renderHooks(enrichmentJSON) {
   panel.classList.remove('hidden');
 }
 
-// --- Hubloop Loader with Random Outreach Insights -----------------------------
+// ─── Loader Animation ─────────────────────────────────────────────────────────
+
 function startLoaderAnimation() {
   const loader = document.getElementById('hubloop-loader');
   const cueText = document.getElementById('loader-cue');
@@ -780,11 +761,6 @@ function startLoaderAnimation() {
 function stopLoaderAnimation() {
   clearInterval(loaderInterval);
   document.getElementById('hubloop-loader').classList.add('hidden');
-  const cueText = document.getElementById('loader-cue');
-  if (cueText) {
-    cueText.classList.remove('fade-out');
-    cueText.classList.add('fade-in');
-  }
   const startBtn = document.getElementById('start-btn');
   const startSpinner = document.getElementById('start-spinner');
   const sendIcon = startBtn ? startBtn.querySelector('.send-icon') : null;
@@ -794,22 +770,13 @@ function stopLoaderAnimation() {
   if (startSpinner) startSpinner.classList.add('hidden');
 }
 
-// --- Profile & Resume Auto-Sync System ----------------------------------------
-let autoSaveProfileTimer = null;
-function scheduleAutoSaveProfile() {
-  clearTimeout(autoSaveProfileTimer);
-  autoSaveProfileTimer = setTimeout(async () => {
-    await chrome.storage.local.set({
-      userLinkedinUrl: document.getElementById('user-linkedin-url')?.value.trim() || '',
-      userName: document.getElementById('user-name')?.value.trim() || '',
-      userBio: document.getElementById('user-bio')?.value.trim() || '',
-      resumeLink: document.getElementById('resume-link')?.value.trim() || ''
-    });
-  }, 300);
-}
+// ─── Profile & Resume Management ──────────────────────────────────────────────
+
+let pendingDiffEdits = {};
 
 function initProfileEvents() {
   document.getElementById('sync-self-profile-btn')?.addEventListener('click', handleSyncSelfProfile);
+
   document.getElementById('user-linkedin-url')?.addEventListener('input', (e) => {
     const val = e.target.value.trim();
     const linkEl = document.getElementById('open-user-linkedin-link');
@@ -821,24 +788,18 @@ function initProfileEvents() {
         linkEl.classList.add('hidden');
       }
     }
-    scheduleAutoSaveProfile();
   });
-  document.getElementById('user-name')?.addEventListener('input', scheduleAutoSaveProfile);
-  document.getElementById('user-bio')?.addEventListener('input', scheduleAutoSaveProfile);
-  document.getElementById('resume-link')?.addEventListener('input', scheduleAutoSaveProfile);
 
   document.getElementById('save-profile-btn').addEventListener('click', handleSaveProfile);
-  document.getElementById('approve-diff-btn').addEventListener('click', handleApproveDiff);
-  document.getElementById('edit-diff-btn').addEventListener('click', () => {
-    document.getElementById('user-name').focus();
-  });
-  document.getElementById('reject-diff-btn').addEventListener('click', handleRejectDiff);
-  document.getElementById('toggle-json-raw').addEventListener('click', () => {
-    const rawEditor = document.getElementById('raw-json-editor');
-    rawEditor.classList.toggle('hidden');
-  });
+  document.getElementById('approve-all-diffs-btn')?.addEventListener('click', handleApproveAllDiffs);
+  document.getElementById('reject-all-diffs-btn')?.addEventListener('click', handleRejectAllDiffs);
 
-  // Client-side PDF Upload
+  // Resume View Tabs
+  document.getElementById('tab-fields-btn')?.addEventListener('click', () => switchResumeTab('fields'));
+  document.getElementById('tab-rawtext-btn')?.addEventListener('click', () => switchResumeTab('rawtext'));
+  document.getElementById('tab-json-btn')?.addEventListener('click', () => switchResumeTab('json'));
+
+  // PDF Upload Area
   const dropArea = document.getElementById('file-upload-area');
   const fileInput = document.getElementById('resume-upload');
 
@@ -855,6 +816,23 @@ function initProfileEvents() {
   });
 }
 
+function switchResumeTab(tabName) {
+  const fields = document.getElementById('parsed-fields');
+  const rawText = document.getElementById('raw-extracted-text');
+  const rawJson = document.getElementById('raw-json-editor');
+  const tabFields = document.getElementById('tab-fields-btn');
+  const tabRaw = document.getElementById('tab-rawtext-btn');
+  const tabJson = document.getElementById('tab-json-btn');
+
+  tabFields.classList.toggle('active', tabName === 'fields');
+  tabRaw.classList.toggle('active', tabName === 'rawtext');
+  tabJson.classList.toggle('active', tabName === 'json');
+
+  fields.classList.toggle('hidden', tabName !== 'fields');
+  rawText.classList.toggle('hidden', tabName !== 'rawtext');
+  rawJson.classList.toggle('hidden', tabName !== 'json');
+}
+
 async function handleSyncSelfProfile() {
   const syncBtn = document.getElementById('sync-self-profile-btn');
   const origHtml = syncBtn ? syncBtn.innerHTML : '';
@@ -867,7 +845,7 @@ async function handleSyncSelfProfile() {
     const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
     const currentTab = tabs[0];
     if (!currentTab?.url || !currentTab.url.includes('linkedin.com/in/')) {
-      showStatusBanner('self-sync-status', 'Please open your own LinkedIn profile in Chrome and click Sync.', 'error');
+      showStatusBanner('self-sync-status', 'Please open your own LinkedIn profile tab and click Sync.', 'error');
       return;
     }
 
@@ -877,68 +855,44 @@ async function handleSyncSelfProfile() {
       return;
     }
 
-    // Mark as user's own profile and link
     res.isOwnProfile = true;
     res.connectionStatus = 'self';
 
-    // 1. Full Name
-    if (res.name) {
-      const nameInput = document.getElementById('user-name');
-      if (nameInput) nameInput.value = res.name;
+    // Pre-fill user details immediately if fields are empty
+    const nameInput = document.getElementById('user-name');
+    const bioInput = document.getElementById('user-bio');
+    const urlInput = document.getElementById('user-linkedin-url');
+
+    const scrapedName = (res.name || '').trim();
+    let scrapedBio = (res.headline || res.about || '').trim();
+    if (isFeedPostOrSpam(scrapedBio)) {
+      scrapedBio = '';
+    }
+    const scrapedUrl = (res.profileUrl || currentTab.url || '').trim();
+
+    const immediateUpdates = {};
+    if (scrapedName && (!nameInput?.value || !nameInput.value.trim())) {
+      if (nameInput) nameInput.value = scrapedName;
+      immediateUpdates.userName = scrapedName;
+    }
+    if (scrapedBio && (!bioInput?.value || !bioInput.value.trim())) {
+      if (bioInput) bioInput.value = scrapedBio;
+      immediateUpdates.userBio = scrapedBio;
+    }
+    if (scrapedUrl && (!urlInput?.value || !urlInput.value.trim())) {
+      if (urlInput) urlInput.value = scrapedUrl;
+      immediateUpdates.userLinkedinUrl = scrapedUrl;
+    }
+    if (Object.keys(immediateUpdates).length > 0) {
+      await new Promise(r => chrome.storage.local.set(immediateUpdates, r));
     }
 
-    // 2. Professional Headline & Bio
-    let fullBio = '';
-    const h = (res.headline || '').trim();
-    const a = (res.about || '').trim();
-    if (h && a) {
-      if (a.toLowerCase().includes(h.toLowerCase())) {
-        fullBio = a;
-      } else {
-        fullBio = `${h}\n\n${a}`;
-      }
-    } else {
-      fullBio = h || a || '';
-    }
-    if (!fullBio && res.currentTitle) {
-      fullBio = res.currentCompany ? `${res.currentTitle} at ${res.currentCompany}` : res.currentTitle;
-    }
-    if (fullBio) {
-      const bioInput = document.getElementById('user-bio');
-      if (bioInput) bioInput.value = fullBio;
-    }
+    // Send to background diff engine without silent overwrite of existing
+    await sendToBackground({ action: 'ownProfileDetected', data: res });
+    await renderProfileModalData();
+    await checkProfileSyncNotice();
 
-    // 3. LinkedIn Profile URL
-    const targetUrl = res.profileUrl || currentTab.url.split('?')[0];
-    if (targetUrl) {
-      const urlInput = document.getElementById('user-linkedin-url');
-      if (urlInput) urlInput.value = targetUrl;
-      const linkEl = document.getElementById('open-user-linkedin-link');
-      if (linkEl) {
-        linkEl.href = targetUrl;
-        linkEl.classList.remove('hidden');
-      }
-    }
-
-    // 4. Resume Link (from LinkedIn if present, else leave empty)
-    const resumeInput = document.getElementById('resume-link');
-    if (resumeInput) {
-      if (res.resumeLink) {
-        resumeInput.value = res.resumeLink;
-      } else {
-        resumeInput.value = '';
-      }
-    }
-
-    await new Promise(r => chrome.storage.local.set({
-      userName: document.getElementById('user-name')?.value.trim() || res.name || '',
-      userBio: document.getElementById('user-bio')?.value.trim() || fullBio || '',
-      userLinkedinUrl: document.getElementById('user-linkedin-url')?.value.trim() || targetUrl,
-      resumeLink: document.getElementById('resume-link')?.value.trim() || '',
-      selfProfileData: res
-    }, r));
-
-    showStatusBanner('self-sync-status', 'Profile, headline, and links synced from your LinkedIn profile!', 'success');
+    showStatusBanner('self-sync-status', 'Profile synced and updated!', 'success');
   } catch (err) {
     showStatusBanner('self-sync-status', err.message || 'Sync failed.', 'error');
   } finally {
@@ -949,13 +903,56 @@ async function handleSyncSelfProfile() {
   }
 }
 
+function isFeedPostOrSpam(text) {
+  if (!text || typeof text !== 'string') return false;
+  const s = text.toLowerCase();
+  // Check for hashtags commonly in social/job posts (or multiple hashtags)
+  if (/#\w+/.test(text) && (s.includes('#hiring') || s.includes('#freshers') || s.includes('#job') || s.includes('#ai') || s.includes('#career') || s.includes('#opportunity') || s.includes('#manpower') || s.includes('#recruitment') || s.includes('#vacancy'))) return true;
+  if ((text.match(/#\w+/g) || []).length >= 2) return true;
+
+  // Check for job advertisement markers
+  if (/stipend\s*:/i.test(s) || /eligible\s+batches/i.test(s) || /who\s+can\s+apply\??/i.test(s)) return true;
+  if (/we['’]re\s+hiring|we\s+are\s+hiring|freshers\s+hiring|hiring\s+alert|job\s+alert/i.test(s)) return true;
+  if (/kick-start\s+your\s+career|kickstart\s+your\s+career/i.test(s)) return true;
+  if (/interested\s+candidates\s+can\s+(share|email|send|apply)/i.test(s)) return true;
+  if (/share\s+(your\s+)?(updated\s+)?(resume|resumes|cv)|send\s+(your\s+)?(updated\s+)?(resume|cv)/i.test(s)) return true;
+  if (/tag\s+(them|someone)|share\s+this\s+opportunity/i.test(s)) return true;
+  if (/know\s+someone\s+who\s+fits/i.test(s)) return true;
+
+  // Real estate & rental spam
+  if (/\b(flat|flats|apartment|apartments|house|houses|rent|renting|rental|broker|brokerage|without broker|bhk|pg|roommate|roommates)\b/i.test(s) && /\b(rent|sale|deposit|bhk|broker)\b/i.test(s)) return true;
+
+  // Post formatting with bullet emojis + recruitment keywords
+  if (/[📍🎓💰📅⏳🌟📩🚀👉🔥]/.test(text) && (s.includes('hiring') || s.includes('internship') || s.includes('batch') || s.includes('stipend') || s.includes('career') || s.includes('apply') || s.includes('opportunity') || s.includes('freshers'))) return true;
+
+  // Post engagement calls
+  if (/like\s+and\s+comment|repost\s+this|view\s+full\s+post|comment\s+below/i.test(s)) return true;
+
+  return false;
+}
+
 async function checkProfileSyncNotice() {
   const stored = await new Promise(r => chrome.storage.local.get(['pendingProfileUpdate'], r));
   const dot = document.getElementById('profile-dot');
-  if (stored.pendingProfileUpdate && stored.pendingProfileUpdate.diffs?.length > 0) {
-    dot.classList.remove('hidden');
+  let diffs = (stored.pendingProfileUpdate?.diffs || []).filter(d => !isFeedPostOrSpam(d.fullNewVal || d.newVal));
+
+  // Purge any stored diffs that contain feed posts or spam
+  if (stored.pendingProfileUpdate && diffs.length !== stored.pendingProfileUpdate.diffs?.length) {
+    if (diffs.length === 0) {
+      await new Promise(r => chrome.storage.local.remove('pendingProfileUpdate', r));
+    } else {
+      stored.pendingProfileUpdate.diffs = diffs;
+      await new Promise(r => chrome.storage.local.set({ pendingProfileUpdate: stored.pendingProfileUpdate }, r));
+    }
+  }
+
+  const count = diffs.length;
+  if (count > 0) {
+    dot?.classList.remove('hidden');
+    if (dot) dot.textContent = count > 1 ? String(count) : '';
   } else {
-    dot.classList.add('hidden');
+    dot?.classList.add('hidden');
+    if (dot) dot.textContent = '';
   }
 }
 
@@ -966,140 +963,194 @@ async function renderProfileModalData() {
   const urlInput = document.getElementById('user-linkedin-url');
   const resumeInput = document.getElementById('resume-link');
 
-  if (s.userName && nameInput) nameInput.value = s.userName;
-  if (s.userBio && bioInput) bioInput.value = s.userBio;
-  if (s.userLinkedinUrl && urlInput) {
-    urlInput.value = s.userLinkedinUrl;
+  // Purge any stored spam across all storage profile keys
+  const purgeKeys = {};
+  if (s.userBio && isFeedPostOrSpam(s.userBio)) {
+    s.userBio = '';
+    purgeKeys.userBio = '';
+  }
+  if (s.approvedProfile) {
+    let changed = false;
+    if (isFeedPostOrSpam(s.approvedProfile.headline)) { s.approvedProfile.headline = ''; changed = true; }
+    if (isFeedPostOrSpam(s.approvedProfile.about)) { s.approvedProfile.about = ''; changed = true; }
+    if (changed) purgeKeys.approvedProfile = s.approvedProfile;
+  }
+  if (s.selfProfileData) {
+    let changed = false;
+    if (isFeedPostOrSpam(s.selfProfileData.headline)) { s.selfProfileData.headline = ''; changed = true; }
+    if (isFeedPostOrSpam(s.selfProfileData.about)) { s.selfProfileData.about = ''; changed = true; }
+    if (changed) purgeKeys.selfProfileData = s.selfProfileData;
+  }
+  if (s.observedProfile) {
+    let changed = false;
+    if (isFeedPostOrSpam(s.observedProfile.headline)) { s.observedProfile.headline = ''; changed = true; }
+    if (isFeedPostOrSpam(s.observedProfile.about)) { s.observedProfile.about = ''; changed = true; }
+    if (changed) purgeKeys.observedProfile = s.observedProfile;
+  }
+  if (Object.keys(purgeKeys).length > 0) {
+    chrome.storage.local.set(purgeKeys);
+  }
+
+  // Fallbacks: if userName or userBio are not explicitly stored, fall back across approvedProfile, selfProfileData, observedProfile, or resumeJson
+  const effectiveName = s.userName || s.approvedProfile?.name || s.selfProfileData?.name || s.observedProfile?.name || s.resumeJson?.name || '';
+  let effectiveBio = s.userBio || '';
+  if (!effectiveBio || isFeedPostOrSpam(effectiveBio)) {
+    const rawFallback = s.approvedProfile?.headline || s.approvedProfile?.about || s.selfProfileData?.headline || s.selfProfileData?.about || s.observedProfile?.headline || s.observedProfile?.about || s.resumeJson?.summary || '';
+    effectiveBio = isFeedPostOrSpam(rawFallback) ? '' : rawFallback;
+  }
+  const effectiveUrl = s.userLinkedinUrl || s.selfProfileData?.profileUrl || s.observedProfile?.profileUrl || '';
+
+  if (nameInput) nameInput.value = effectiveName;
+  if (bioInput) bioInput.value = effectiveBio;
+  if (urlInput) {
+    urlInput.value = effectiveUrl;
     const linkEl = document.getElementById('open-user-linkedin-link');
     if (linkEl) {
-      linkEl.href = s.userLinkedinUrl;
-      linkEl.classList.remove('hidden');
+      linkEl.href = effectiveUrl || '#';
+      linkEl.classList.toggle('hidden', !effectiveUrl);
     }
   }
-  if (s.resumeLink && !s.resumeLink.includes('linkedin.com') && resumeInput) {
-    resumeInput.value = s.resumeLink;
-  } else if (resumeInput) {
-    resumeInput.value = '';
+  if (resumeInput) {
+    resumeInput.value = s.resumeLink || '';
   }
 
-  // Auto-fill from candidate profile ONLY if candidate is the user's OWN profile
-  const candidate = (currentProfile && (currentProfile.isOwnProfile || currentProfile.connectionStatus === 'self'))
-    ? currentProfile
-    : (s.selfProfileData || null);
-
-  if (candidate) {
-    const candH = (candidate.headline || '').trim();
-    const candA = (candidate.about || '').trim();
-    let candBio = (candH && candA)
-      ? (candA.toLowerCase().includes(candH.toLowerCase()) ? candA : `${candH}\n\n${candA}`)
-      : (candH || candA || '');
-    if (!candBio && candidate.currentTitle) {
-      candBio = candidate.currentCompany ? `${candidate.currentTitle} at ${candidate.currentCompany}` : candidate.currentTitle;
-    }
-
-    // Always overwrite from own profile data (source of truth)
-    if (candBio && bioInput) {
-      bioInput.value = candBio;
-      chrome.storage.local.set({ userBio: candBio });
-    }
-    if (candidate.name && nameInput) {
-      nameInput.value = candidate.name;
-      chrome.storage.local.set({ userName: candidate.name });
-    }
-    if (candidate.profileUrl && urlInput) {
-      urlInput.value = candidate.profileUrl;
-      chrome.storage.local.set({ userLinkedinUrl: candidate.profileUrl });
-      const linkEl = document.getElementById('open-user-linkedin-link');
-      if (linkEl) {
-        linkEl.href = candidate.profileUrl;
-        linkEl.classList.remove('hidden');
-      }
-    }
-  } else if (bioInput && !bioInput.value) {
-    const defaultUser = {
-      userName: 'VANSH KUMAR SINGH',
-      userLinkedinUrl: 'https://www.linkedin.com/in/vansh-kumar-singh-711924204/',
-      userBio: '🌌 Google DeepMind - GSoC \'25 | 🏆 8x Hackathon Champion | ☁️ 2x AWS | 🎓 B.Tech (Hons) CSE w/s in IoT & Intelligent Systems \'26 | 💡 Holder of 6 Patents\n\nI am a passionate tech enthusiast contributed to Google DeepMind as a Google Summer of Code (GSoC) 2025 Contributor. My work focuses on cutting-edge projects involving Artificial Intelligence (AI), Large Language Models (LLM), and Retrieval-Augmented Generation (RAG).Completed B.Tech in IoT & Intelligent Systems (2026), I have hands-on experience in AI-driven projects, custom ROM development, and open-source contributions. As an 8x Hackathon Champion and holder of 6 patents, I am dedicated to leveraging technology to solve complex challenges.'
-    };
-    bioInput.value = defaultUser.userBio;
-    if (nameInput && !nameInput.value) nameInput.value = defaultUser.userName;
-    if (urlInput && !urlInput.value) {
-      urlInput.value = defaultUser.userLinkedinUrl;
-      const linkEl = document.getElementById('open-user-linkedin-link');
-      if (linkEl) {
-        linkEl.href = defaultUser.userLinkedinUrl;
-        linkEl.classList.remove('hidden');
-      }
-    }
-    chrome.storage.local.set(defaultUser);
+  // Restore uploaded resume file state
+  if (s.resumeFileName) {
+    const fileLabel = document.getElementById('file-label');
+    const dropArea = document.getElementById('file-upload-area');
+    if (fileLabel) fileLabel.textContent = s.resumeFileName;
+    if (dropArea) dropArea.classList.add('has-file');
   }
 
   if (s.resumeJson) {
     renderStructuredResumeFields(s.resumeJson);
   }
 
-  // Check pending diffs
+  // Render Pending Diffs with Per-Change Approval and Inline Editing
+  await renderPendingDiffs();
+}
+
+async function renderPendingDiffs() {
   const stored = await new Promise(r => chrome.storage.local.get(['pendingProfileUpdate'], r));
   const diffCard = document.getElementById('diff-alert-card');
   const diffList = document.getElementById('diff-items-list');
+  const countBadge = document.getElementById('diff-count-badge');
 
-  if (stored.pendingProfileUpdate && stored.pendingProfileUpdate.diffs?.length > 0) {
-    diffList.innerHTML = '';
-    stored.pendingProfileUpdate.diffs.forEach(diff => {
-      const row = document.createElement('div');
-      row.className = 'diff-item-row';
-      row.innerHTML = `<span class="diff-item-tag">${esc(diff.label)}:</span> <span class="diff-item-val">${esc(diff.newVal)}</span>`;
-      diffList.appendChild(row);
-    });
-    diffCard.classList.remove('hidden');
-  } else {
+  const diffs = (stored.pendingProfileUpdate?.diffs || []).filter(d => !isFeedPostOrSpam(d.fullNewVal || d.newVal));
+  if (diffs.length === 0) {
     diffCard.classList.add('hidden');
+    return;
   }
+
+  diffCard.classList.remove('hidden');
+  countBadge.textContent = `${diffs.length} Change${diffs.length > 1 ? 's' : ''} Detected`;
+  diffList.innerHTML = '';
+
+  diffs.forEach(diff => {
+    const row = document.createElement('div');
+    row.className = 'diff-item-row';
+    row.dataset.id = diff.id;
+
+    row.innerHTML = `
+      <div class="diff-item-main">
+        <div class="diff-item-details">
+          <span class="diff-item-tag">${esc(diff.label)}:</span>
+          <span class="diff-item-val" id="val-${esc(diff.id)}">${esc(diff.newVal)}</span>
+        </div>
+        <div class="diff-item-actions">
+          <button type="button" class="btn-diff-action approve" data-id="${esc(diff.id)}">Approve</button>
+          <button type="button" class="btn-diff-action edit" data-id="${esc(diff.id)}">Edit</button>
+          <button type="button" class="btn-diff-action reject" data-id="${esc(diff.id)}">Dismiss</button>
+        </div>
+      </div>
+      <div class="diff-edit-wrap hidden" id="edit-wrap-${esc(diff.id)}">
+        <input type="text" class="diff-edit-input" id="input-${esc(diff.id)}" value="${esc(diff.fullNewVal || diff.newVal)}" />
+        <button type="button" class="btn-diff-action approve" id="save-edit-${esc(diff.id)}">Apply</button>
+      </div>
+    `;
+
+    // Per-change Approve
+    row.querySelector('.btn-diff-action.approve').addEventListener('click', async () => {
+      const customVal = pendingDiffEdits[diff.id] || null;
+      await new Promise(resolve => {
+        chrome.runtime.sendMessage({
+          type: 'APPROVE_CHANGE',
+          payload: { changeId: diff.id, customNewVal: customVal }
+        }, resolve);
+      });
+      await renderProfileModalData();
+      await checkProfileSyncNotice();
+    });
+
+    // Per-change Edit
+    row.querySelector('.btn-diff-action.edit').addEventListener('click', () => {
+      const editWrap = row.querySelector(`#edit-wrap-${diff.id}`);
+      editWrap.classList.toggle('hidden');
+      const input = editWrap.querySelector('input');
+      input.focus();
+    });
+
+    // Apply edited value
+    row.querySelector(`#save-edit-${diff.id}`).addEventListener('click', async () => {
+      const input = row.querySelector(`#input-${diff.id}`);
+      const editedVal = input.value.trim();
+      pendingDiffEdits[diff.id] = editedVal;
+      row.querySelector(`#val-${diff.id}`).textContent = editedVal;
+      row.querySelector(`#edit-wrap-${diff.id}`).classList.add('hidden');
+
+      await new Promise(resolve => {
+        chrome.runtime.sendMessage({
+          type: 'APPROVE_CHANGE',
+          payload: { changeId: diff.id, customNewVal: editedVal }
+        }, resolve);
+      });
+      await renderProfileModalData();
+      await checkProfileSyncNotice();
+    });
+
+    // Per-change Dismiss
+    row.querySelector('.btn-diff-action.reject').addEventListener('click', async () => {
+      await new Promise(resolve => {
+        chrome.runtime.sendMessage({
+          type: 'REJECT_CHANGE',
+          payload: { changeId: diff.id }
+        }, resolve);
+      });
+      await renderProfileModalData();
+      await checkProfileSyncNotice();
+    });
+
+    diffList.appendChild(row);
+  });
 }
 
-async function handleApproveDiff() {
-  const stored = await new Promise(r => chrome.storage.local.get(['pendingProfileUpdate', 'resumeJson'], r));
-  if (!stored.pendingProfileUpdate) return;
-
-  const update = stored.pendingProfileUpdate;
-  const newProfile = update.newProfile;
-
-  const nh = (newProfile.headline || '').trim();
-  const na = (newProfile.about || '').trim();
-  let approvedBio = (nh && na) ? (na.includes(nh) ? na : `${nh}\n\n${na}`) : (nh || na || document.getElementById('user-bio').value);
-
-  const payload = {
-    userName: newProfile.name || document.getElementById('user-name').value,
-    userBio: approvedBio,
-    savedProfileHash: update.newHash,
-    pendingProfileUpdate: null
-  };
-  if (newProfile.profileUrl) {
-    payload.userLinkedinUrl = newProfile.profileUrl;
-  }
-
-  await new Promise(r => chrome.storage.local.set(payload, r));
-  chrome.action.setBadgeText({ text: '' });
-  document.getElementById('profile-dot').classList.add('hidden');
-  document.getElementById('diff-alert-card').classList.add('hidden');
-  document.getElementById('user-name').value = payload.userName;
-  document.getElementById('user-bio').value = payload.userBio;
-  if (newProfile.profileUrl && document.getElementById('user-linkedin-url')) {
-    document.getElementById('user-linkedin-url').value = newProfile.profileUrl;
-    const linkEl = document.getElementById('open-user-linkedin-link');
-    if (linkEl) {
-      linkEl.href = newProfile.profileUrl;
-      linkEl.classList.remove('hidden');
-    }
-  }
-  showStatusBanner('profile-save-status', 'Profile updates approved & synced!', 'success');
+async function handleApproveAllDiffs() {
+  await new Promise(resolve => {
+    chrome.runtime.sendMessage({
+      type: 'APPROVE_ALL_CHANGES',
+      payload: { edits: pendingDiffEdits }
+    }, resolve);
+  });
+  pendingDiffEdits = {};
+  await renderProfileModalData();
+  await checkProfileSyncNotice();
+  showStatusBanner('profile-save-status', 'All changes approved and synced!', 'success');
 }
 
-async function handleRejectDiff() {
-  await new Promise(r => chrome.storage.local.set({ pendingProfileUpdate: null }, r));
-  chrome.action.setBadgeText({ text: '' });
-  document.getElementById('profile-dot').classList.add('hidden');
-  document.getElementById('diff-alert-card').classList.add('hidden');
+async function handleRejectAllDiffs() {
+  const stored = await new Promise(r => chrome.storage.local.get(['pendingProfileUpdate'], r));
+  const diffs = stored.pendingProfileUpdate?.diffs || [];
+  for (const diff of diffs) {
+    await new Promise(resolve => {
+      chrome.runtime.sendMessage({
+        type: 'REJECT_CHANGE',
+        payload: { changeId: diff.id }
+      }, resolve);
+    });
+  }
+  pendingDiffEdits = {};
+  await renderProfileModalData();
+  await checkProfileSyncNotice();
 }
 
 async function handleSaveProfile() {
@@ -1108,25 +1159,41 @@ async function handleSaveProfile() {
   const userBio = document.getElementById('user-bio').value.trim();
   const resumeLink = document.getElementById('resume-link').value.trim();
   const rawJsonText = document.getElementById('raw-json-editor').value.trim();
+  const errorBanner = document.getElementById('json-error-banner');
 
   let parsedJson = null;
   if (rawJsonText) {
-    try { parsedJson = JSON.parse(rawJsonText); } catch (_) { }
+    try {
+      parsedJson = JSON.parse(rawJsonText);
+      errorBanner.classList.add('hidden');
+    } catch (jsonErr) {
+      errorBanner.textContent = `Invalid JSON syntax: ${jsonErr.message}`;
+      errorBanner.classList.remove('hidden');
+      return;
+    }
   }
 
   const payload = { userLinkedinUrl, userName, userBio, resumeLink };
   if (parsedJson) payload.resumeJson = parsedJson;
-  if (pendingResume) {
-    payload.resumeBase64 = pendingResume.base64;
-    payload.resumeFileName = pendingResume.fileName;
-    pendingResume = null;
+
+  const stored = await new Promise(r => chrome.storage.local.get(['approvedProfile'], r));
+  const approvedProfile = stored.approvedProfile || {};
+  if (userName) approvedProfile.name = userName;
+  if (userBio) {
+    approvedProfile.headline = userBio;
+    approvedProfile.about = userBio;
   }
+  if (payload.resumeJson?.experience) approvedProfile.experienceEntries = payload.resumeJson.experience;
+  if (payload.resumeJson?.education) approvedProfile.educationEntries = payload.resumeJson.education;
+  if (payload.resumeJson?.skills) approvedProfile.skills = payload.resumeJson.skills;
+  payload.approvedProfile = approvedProfile;
 
   await new Promise(r => chrome.storage.local.set(payload, r));
-  showStatusBanner('profile-save-status', 'Profile saved successfully.', 'success');
+  showStatusBanner('profile-save-status', 'Profile & resume saved successfully.', 'success');
 }
 
-// ─── Client-side PDF Processing ───────────────────────────────────────────────
+// ─── PDF Resume Processing ────────────────────────────────────────────────────
+
 async function processPdfResumeFile(file) {
   const statusEl = document.getElementById('resume-status');
   const fileLabel = document.getElementById('file-label');
@@ -1147,29 +1214,31 @@ async function processPdfResumeFile(file) {
     const arrayBuffer = await file.arrayBuffer();
     const resumeJson = await PdfResumeParser.parsePdf(arrayBuffer);
 
-    if (resumeJson.name && !document.getElementById('user-name').value) {
-      document.getElementById('user-name').value = resumeJson.name;
+    const nameInput = document.getElementById('user-name');
+    const bioInput = document.getElementById('user-bio');
+
+    if (resumeJson.name && (!nameInput.value || !nameInput.value.trim())) {
+      nameInput.value = resumeJson.name;
     }
-    if (resumeJson.summary && !document.getElementById('user-bio').value) {
-      document.getElementById('user-bio').value = resumeJson.summary;
+    if (resumeJson.summary && (!bioInput.value || !bioInput.value.trim())) {
+      bioInput.value = resumeJson.summary;
     }
 
     renderStructuredResumeFields(resumeJson);
 
-    // Also read base64 for complete compatibility with Ark Abroad standard
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const base64 = e.target.result.split(',')[1];
-      pendingResume = { base64, fileName: file.name };
-      chrome.storage.local.set({ resumeBase64: base64, resumeFileName: file.name });
+    // Save structured resume, filename, and user name/bio
+    const toStore = {
+      resumeJson,
+      resumeFileName: file.name
     };
-    reader.readAsDataURL(file);
+    if (nameInput.value.trim()) toStore.userName = nameInput.value.trim();
+    if (bioInput.value.trim()) toStore.userBio = bioInput.value.trim();
 
-    await new Promise(r => chrome.storage.local.set({ resumeJson, resumeFileName: file.name }, r));
+    await new Promise(r => chrome.storage.local.set(toStore, r));
 
     fileLabel.textContent = file.name;
     dropArea.classList.add('has-file');
-    statusEl.textContent = `Extracted ${resumeJson.experience.length} roles and ${resumeJson.skills.length} skills!`;
+    statusEl.textContent = `Extracted ${resumeJson.experience.length} roles, ${resumeJson.education.length} schools, and ${resumeJson.skills.length} skills!`;
     statusEl.className = 'resume-status success';
   } catch (err) {
     statusEl.textContent = err.message || 'Error parsing PDF text.';
@@ -1180,17 +1249,24 @@ async function processPdfResumeFile(file) {
 function renderStructuredResumeFields(resumeJson) {
   const section = document.getElementById('resume-json-section');
   const fields = document.getElementById('parsed-fields');
+  const rawText = document.getElementById('raw-extracted-text');
   const rawEditor = document.getElementById('raw-json-editor');
 
   fields.innerHTML = '';
   section.classList.remove('hidden');
+
+  if (resumeJson.rawExtractedText) {
+    rawText.value = resumeJson.rawExtractedText;
+  }
   rawEditor.value = JSON.stringify(resumeJson, null, 2);
 
   if (resumeJson.experience?.length) {
-    resumeJson.experience.slice(0, 3).forEach(exp => {
+    resumeJson.experience.forEach(exp => {
       const item = document.createElement('div');
       item.className = 'parsed-item';
-      item.innerHTML = `<strong>${esc(exp.title || 'Role')}</strong>${exp.company ? ` at ${esc(exp.company)}` : ''} <span style="color:var(--text-3)">${esc(exp.duration || '')}</span>`;
+      const cleanTitle = (exp.title || 'Role').replace(/\.pdf\b/gi, '').trim();
+      const cleanCompany = (exp.company || '').replace(/\.pdf\b/gi, '').trim();
+      item.innerHTML = `<strong>${esc(cleanTitle)}</strong>${cleanCompany ? ` at ${esc(cleanCompany)}` : ''} <span style="color:var(--text-3)">${esc(exp.duration || '')}</span>`;
       fields.appendChild(item);
     });
   }
@@ -1198,12 +1274,13 @@ function renderStructuredResumeFields(resumeJson) {
   if (resumeJson.skills?.length) {
     const skillItem = document.createElement('div');
     skillItem.className = 'parsed-item';
-    skillItem.innerHTML = `<strong>Skills:</strong> ${esc(resumeJson.skills.slice(0, 8).join(', '))}`;
+    skillItem.innerHTML = `<strong>Skills:</strong> ${esc(resumeJson.skills.join(', '))}`;
     fields.appendChild(skillItem);
   }
 }
 
-// ─── Settings Modal & Theme Selection ─────────────────────────────────────────
+// ─── Settings Modal & Themes ──────────────────────────────────────────────────
+
 let currentTheme = 'pastel';
 let currentEngineMode = 'free';
 
@@ -1215,7 +1292,7 @@ function updateHeaderStatusBadge(engineMode) {
     badge.className = 'engine-status-badge mode-claude';
   } else if (engineMode === 'web_llm') {
     badge.textContent = 'WebLLM';
-    badge.className = 'engine-status-badge mode-free';
+    badge.className = 'engine-status-badge mode-webllm';
   } else {
     badge.textContent = 'Free AI';
     badge.className = 'engine-status-badge mode-free';
@@ -1224,22 +1301,27 @@ function updateHeaderStatusBadge(engineMode) {
 
 function updateEngineSettingsVisibility(engineMode) {
   const isNeuralEngine = (engineMode === 'web_llm' || engineMode === 'claude');
+  const claudeBox = document.getElementById('claude-config-box');
+  const webllmBox = document.getElementById('webllm-config-box');
   const promptInputWrap = document.getElementById('persona-input-wrap');
   const freeNotice = document.getElementById('free-mode-custom-notice');
-  const claudeBox = document.getElementById('claude-config-box');
-  const addCustomGoalBtn = document.getElementById('add-custom-goal-btn');
   const promptRow = document.getElementById('prompt-input-row');
 
-  // In Free Local AI: hide front prompt input row (generation is triggered instantly by goal buttons)
+  // Only show the text input and send button in webllm and claude versions
   if (promptRow) {
     promptRow.classList.toggle('hidden', !isNeuralEngine);
     syncPopupHeight(false);
   }
 
   if (claudeBox) claudeBox.classList.toggle('hidden', engineMode !== 'claude');
+  if (webllmBox) {
+    webllmBox.classList.toggle('hidden', engineMode !== 'web_llm');
+    if (engineMode === 'web_llm') {
+      checkWebLlmModelStatus();
+    }
+  }
   if (promptInputWrap) promptInputWrap.classList.toggle('hidden', !isNeuralEngine);
   if (freeNotice) freeNotice.classList.toggle('hidden', isNeuralEngine);
-  if (addCustomGoalBtn) addCustomGoalBtn.classList.toggle('hidden', !isNeuralEngine);
 }
 
 let autoSaveTimer = null;
@@ -1257,6 +1339,7 @@ async function autoSaveSettings() {
   const activationMode = document.getElementById('activation-mode')?.value || 'click';
   const customPrompt = (document.getElementById('custom-prompt')?.value || '').trim();
   const userApiKey = (document.getElementById('api-key')?.value || '').trim();
+  const webllmModel = (document.getElementById('webllm-model-select')?.value || AiEngine.DEFAULT_WEBLLM_MODEL).trim();
 
   applyTheme(appTheme);
   updateHeaderStatusBadge(engineMode);
@@ -1268,6 +1351,7 @@ async function autoSaveSettings() {
     activationMode,
     customPrompt,
     userApiKey,
+    webllmModel,
     goalsConfig,
     activeGoalId
   }, r));
@@ -1284,26 +1368,30 @@ function initSettingsEvents() {
   document.getElementById('custom-prompt')?.addEventListener('input', scheduleAutoSave);
   document.getElementById('activation-mode')?.addEventListener('change', autoSaveSettings);
 
-  // Activation mode segmented group
-  const activationGroup = document.getElementById('activation-mode-group');
-  if (activationGroup) {
-    activationGroup.addEventListener('click', (e) => {
-      const btn = e.target.closest('.activation-card-btn');
-      if (!btn) return;
-      activationGroup.querySelectorAll('.activation-card-btn').forEach(b => b.classList.remove('active'));
-      btn.classList.add('active');
-      const val = btn.dataset.value || btn.dataset.mode;
-      const hiddenInput = document.getElementById('activation-mode');
-      if (hiddenInput && val) {
-        hiddenInput.value = val;
+  // WebLLM Model selection & Download events
+  document.getElementById('webllm-model-select')?.addEventListener('change', () => {
+    checkWebLlmModelStatus();
+    scheduleAutoSave();
+  });
+  document.getElementById('webllm-download-btn')?.addEventListener('click', handleDownloadWebLlmModel);
+  document.getElementById('webllm-clear-btn')?.addEventListener('click', handleClearWebLlmCache);
+
+  // Activation mode toggle switch (click = ON / manual = OFF)
+  const activationToggle = document.getElementById('activation-mode-toggle');
+  const hiddenActivationInput = document.getElementById('activation-mode');
+  const activationDesc = document.getElementById('activation-mode-desc');
+  if (activationToggle) {
+    activationToggle.addEventListener('change', () => {
+      const isAuto = activationToggle.checked;
+      const val = isAuto ? 'click' : 'manual';
+      if (hiddenActivationInput) hiddenActivationInput.value = val;
+      if (activationDesc) {
+        activationDesc.textContent = isAuto
+          ? 'Auto-draft when extension opens on a profile'
+          : 'Manual only — generate when you click a goal chip';
       }
       autoSaveSettings();
     });
-  }
-
-  const addCustomGoalBtn = document.getElementById('add-custom-goal-btn');
-  if (addCustomGoalBtn) {
-    addCustomGoalBtn.addEventListener('click', handleAddCustomGoal);
   }
 
   // Theme button group
@@ -1335,26 +1423,26 @@ function initSettingsEvents() {
     });
   }
 
-  // SaaS Auth demo buttons
-  document.getElementById('sign-in-linkedin-btn')?.addEventListener('click', () => {
-    const email = 'linkedin-user@hubloop.ai';
-    document.getElementById('demo-user-name').textContent = email;
-    chrome.storage.local.set({ demoUserName: email });
-    showStatusBanner('settings-save-status', 'Connected via LinkedIn auth.', 'success');
+  // Storage management
+  document.getElementById('clear-cache-btn')?.addEventListener('click', async () => {
+    await Cache.clearContacts();
+    showStatusBanner('settings-save-status', 'Recent contacts cache cleared.', 'success');
   });
 
-  document.getElementById('sign-in-google-btn')?.addEventListener('click', () => {
-    const email = 'google-user@hubloop.ai';
-    document.getElementById('demo-user-name').textContent = email;
-    chrome.storage.local.set({ demoUserName: email });
-    showStatusBanner('settings-save-status', 'Connected via Google auth.', 'success');
-  });
-
-  document.getElementById('logout-btn')?.addEventListener('click', () => {
-    const email = 'guest@hubloop.ai';
-    document.getElementById('demo-user-name').textContent = email;
-    chrome.storage.local.set({ demoUserName: email });
-    showStatusBanner('settings-save-status', 'Logged out.', 'success');
+  document.getElementById('reset-profile-btn')?.addEventListener('click', async () => {
+    if (confirm('Are you sure you want to reset your saved profile and resume context?')) {
+      await new Promise(r => chrome.storage.local.remove([
+        'userName', 'userBio', 'userLinkedinUrl', 'resumeJson', 'approvedProfile',
+        'savedProfileHash', 'pendingProfileUpdate', 'dismissedChanges'
+      ], r));
+      document.getElementById('user-name').value = '';
+      document.getElementById('user-bio').value = '';
+      document.getElementById('user-linkedin-url').value = '';
+      document.getElementById('resume-json-section').classList.add('hidden');
+      document.getElementById('diff-alert-card').classList.add('hidden');
+      chrome.action.setBadgeText({ text: '' });
+      showStatusBanner('settings-save-status', 'Stored profile context reset.', 'success');
+    }
   });
 }
 
@@ -1386,7 +1474,7 @@ async function handleValidateApiKey() {
   el.classList.remove('hidden');
 
   if (result && result.valid) {
-    el.textContent = 'Key verified. Claude AI connected!';
+    el.textContent = 'Key verified. Claude connected!';
     el.className = 'key-validation-status valid';
     await new Promise(r => chrome.storage.local.set({ userApiKey: apiKey }, r));
     updateHeaderStatusBadge('claude');
@@ -1396,7 +1484,130 @@ async function handleValidateApiKey() {
   }
 }
 
+async function checkWebLlmModelStatus() {
+  const select = document.getElementById('webllm-model-select');
+  const badge = document.getElementById('webllm-cache-badge');
+  const text = document.getElementById('webllm-progress-text');
+  const downloadBtn = document.getElementById('webllm-download-btn');
+  if (!select || !badge) return;
+
+  const modelId = select.value || (typeof AiEngine !== 'undefined' ? AiEngine.DEFAULT_WEBLLM_MODEL : 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC');
+
+  if (typeof AiEngine === 'undefined' || !AiEngine.isWebGpuSupported()) {
+    badge.textContent = 'WebGPU Unavailable';
+    badge.style.color = '#ef4444';
+    if (text) text.textContent = 'WebGPU is not enabled or supported in this browser. Please use Chrome with hardware acceleration.';
+    if (downloadBtn) downloadBtn.disabled = true;
+    return;
+  }
+
+  badge.textContent = 'Checking...';
+  badge.style.color = 'var(--text-2)';
+
+  try {
+    const isCached = await AiEngine.checkModelInCache(modelId);
+    if (isCached) {
+      badge.textContent = 'Cached & Ready';
+      badge.style.color = '#10b981';
+      if (text) text.textContent = `Model ${modelId.split('-')[0]} is cached in your browser. Inference will execute instantly with zero download delay.`;
+      if (downloadBtn) {
+        downloadBtn.textContent = 'Re-Load / Verify Model';
+        downloadBtn.disabled = false;
+      }
+    } else {
+      badge.textContent = 'Not Downloaded';
+      badge.style.color = 'var(--text-3)';
+      if (text) text.textContent = 'Ready. This model will auto-download on first generation or can be pre-downloaded below.';
+      if (downloadBtn) {
+        downloadBtn.textContent = 'Download / Load Model';
+        downloadBtn.disabled = false;
+      }
+    }
+  } catch (err) {
+    badge.textContent = 'Ready';
+    badge.style.color = 'var(--text-2)';
+  }
+}
+
+async function handleDownloadWebLlmModel() {
+  const select = document.getElementById('webllm-model-select');
+  const badge = document.getElementById('webllm-cache-badge');
+  const text = document.getElementById('webllm-progress-text');
+  const barWrap = document.getElementById('webllm-progress-bar-wrap');
+  const bar = document.getElementById('webllm-progress-bar');
+  const btn = document.getElementById('webllm-download-btn');
+  if (!select) return;
+
+  const modelId = select.value || (typeof AiEngine !== 'undefined' ? AiEngine.DEFAULT_WEBLLM_MODEL : 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC');
+
+  if (barWrap) barWrap.classList.remove('hidden');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Downloading...';
+  }
+  if (badge) {
+    badge.textContent = 'Downloading';
+    badge.style.color = '#f59e0b';
+  }
+
+  try {
+    await AiEngine.getOrInitWebLlmEngine(modelId, (report) => {
+      if (report && text) {
+        text.textContent = report.text || 'Loading model weights...';
+      }
+      if (report && typeof report.progress === 'number' && bar) {
+        const pct = Math.round(report.progress * 100);
+        bar.style.width = `${pct}%`;
+      }
+    });
+
+    if (badge) {
+      badge.textContent = 'Cached & Ready';
+      badge.style.color = '#10b981';
+    }
+    if (text) {
+      text.textContent = `Model ${modelId.split('-')[0]} successfully loaded and ready for in-browser inference!`;
+    }
+    if (btn) {
+      btn.textContent = 'Model Loaded & Active';
+      btn.disabled = false;
+    }
+    setTimeout(() => {
+      if (barWrap) barWrap.classList.add('hidden');
+    }, 2000);
+  } catch (err) {
+    if (badge) {
+      badge.textContent = 'Download Failed';
+      badge.style.color = '#ef4444';
+    }
+    if (text) {
+      text.textContent = `Error loading model: ${err.message || err}`;
+    }
+    if (btn) {
+      btn.textContent = 'Retry Download';
+      btn.disabled = false;
+    }
+  }
+}
+
+async function handleClearWebLlmCache() {
+  const select = document.getElementById('webllm-model-select');
+  const modelId = select?.value || (typeof AiEngine !== 'undefined' ? AiEngine.DEFAULT_WEBLLM_MODEL : 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC');
+  const text = document.getElementById('webllm-progress-text');
+
+  if (confirm(`Remove cached model weights for ${modelId} from browser storage?`)) {
+    try {
+      await AiEngine.deleteModelCache(modelId);
+      if (text) text.textContent = 'Model cache deleted successfully.';
+      await checkWebLlmModelStatus();
+    } catch (err) {
+      if (text) text.textContent = `Error clearing cache: ${err.message}`;
+    }
+  }
+}
+
 // ─── Recent Contacts Rendering ────────────────────────────────────────────────
+
 async function renderRecentContacts() {
   const contacts = await Cache.getContacts();
   const listEl = document.getElementById('recent-list');
@@ -1470,24 +1681,22 @@ function buildContactCard(contact, idx) {
 // ─── UI Helpers & Stream Writing Animation ──────────────────────────────────
 let streamInterval = null;
 
-function renderMessage(text) {
+function renderMessage(text, engineUsed = 'free') {
   const section = document.getElementById('message-section');
   const textarea = document.getElementById('generated-message');
   const charCount = document.getElementById('char-count');
-  const cleanText = AiEngine.sanitizeOutreach(text);
+  const provTag = document.getElementById('engine-provenance-tag');
+  const cleanText = AiEngine.sanitizeOutreach(text, { prospect: currentProfile, tone: currentInferredTone });
 
-  // Clear any existing stream timer
   if (streamInterval) {
     clearInterval(streamInterval);
     streamInterval = null;
   }
 
-  // Ensure loader is completely stopped and hidden before showing message section
   stopLoaderAnimation();
 
   section.classList.remove('hidden');
   section.classList.remove('message-card-enter');
-  // Trigger DOM reflow so enter animation fires reliably
   void section.offsetWidth;
   section.classList.add('message-card-enter');
   document.body.classList.add('has-message');
@@ -1496,12 +1705,12 @@ function renderMessage(text) {
 
   // Animated streaming typewriter effect for all modes
   textarea.value = '';
-  charCount.textContent = '0 chars';
+  if (charCount) charCount.textContent = '0 chars';
 
   const totalLength = cleanText.length;
   let currentIndex = 0;
 
-  // Dynamically calculate chunk size so total typing animation runs smoothly in ~450ms-650ms
+  // Dynamically calculate chunk size so total typing animation runs smoothly in ~380ms-650ms
   const stepMs = 16;
   const targetDuration = Math.min(650, Math.max(380, totalLength * 2.2));
   const totalSteps = Math.max(1, Math.floor(targetDuration / stepMs));
@@ -1510,29 +1719,25 @@ function renderMessage(text) {
   streamInterval = setInterval(() => {
     currentIndex = Math.min(totalLength, currentIndex + charsPerStep);
     textarea.value = cleanText.slice(0, currentIndex);
-    charCount.textContent = `${currentIndex} chars`;
+    if (charCount) charCount.textContent = `${currentIndex} chars`;
     textarea.scrollTop = textarea.scrollHeight;
 
     if (currentIndex >= totalLength) {
       clearInterval(streamInterval);
       streamInterval = null;
       textarea.value = cleanText;
-      charCount.textContent = `${totalLength} chars`;
+      if (charCount) charCount.textContent = `${totalLength} chars`;
+      syncPopupHeight(false);
     }
   }, stepMs);
 
-  // If user focuses or types into the textarea or clicks copy, instantly complete stream
-  const finishInstantly = () => {
-    if (streamInterval) {
-      clearInterval(streamInterval);
-      streamInterval = null;
-      textarea.value = cleanText;
-      charCount.textContent = `${totalLength} chars`;
-    }
-  };
+  if (provTag) {
+    provTag.textContent = engineUsed === 'claude' ? 'Claude 3.5 Haiku' : (engineUsed === 'web_llm' ? 'WebLLM Local' : 'Free Heuristic');
+  }
+}
 
-  textarea.addEventListener('focus', finishInstantly, { once: true });
-  textarea.addEventListener('keydown', finishInstantly, { once: true });
+function cleanFinal(text) {
+  return AiEngine.sanitizeOutreach(text);
 }
 
 function hideMessage() {
@@ -1542,7 +1747,6 @@ function hideMessage() {
   }
   const section = document.getElementById('message-section');
   section.classList.add('hidden');
-  section.classList.remove('message-card-enter');
   document.body.classList.remove('has-message');
   document.documentElement.classList.remove('has-message');
   syncPopupHeight(false);
@@ -1555,10 +1759,6 @@ function updateCharCount() {
 
 async function handleCopy() {
   const textarea = document.getElementById('generated-message');
-  if (streamInterval) {
-    clearInterval(streamInterval);
-    streamInterval = null;
-  }
   const text = textarea ? textarea.value : '';
   if (!text) return;
 
@@ -1574,14 +1774,12 @@ async function handleCopy() {
     const copySvg = btn.querySelector('.copy-svg');
     const checkSvg = btn.querySelector('.check-svg');
     const textSpan = btn.querySelector('#copy-btn-text');
-    const tooltip = btn.querySelector('.copy-tooltip');
 
     btn.classList.add('copied');
     btn.title = 'Copied!';
     if (copySvg) copySvg.classList.add('hidden');
     if (checkSvg) checkSvg.classList.remove('hidden');
     if (textSpan) textSpan.textContent = 'Copied!';
-    if (tooltip) tooltip.textContent = 'Copied!';
 
     setTimeout(() => {
       btn.classList.remove('copied');
@@ -1589,7 +1787,6 @@ async function handleCopy() {
       if (copySvg) copySvg.classList.remove('hidden');
       if (checkSvg) checkSvg.classList.add('hidden');
       if (textSpan) textSpan.textContent = 'Copy';
-      if (tooltip) tooltip.textContent = 'Copy to clipboard';
     }, 1800);
   }
 }
@@ -1609,6 +1806,7 @@ function clearCurrentStatus() {
 
 function showStatusBanner(elementId, msg, type = '') {
   const el = document.getElementById(elementId);
+  if (!el) return;
   el.textContent = msg;
   el.className = `status-bar${type ? ' status-' + type : ''}`;
   el.classList.remove('hidden');
@@ -1649,57 +1847,38 @@ async function loadStoredState() {
   if (s.userApiKey && document.getElementById('api-key')) {
     document.getElementById('api-key').value = s.userApiKey;
   }
-  const activationMode = s.activationMode || 'click';
-  if (document.getElementById('activation-mode')) {
-    document.getElementById('activation-mode').value = activationMode;
+  if (s.webllmModel && document.getElementById('webllm-model-select')) {
+    if (s.webllmModel.includes('Llama-3.2')) {
+      s.webllmModel = 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC';
+      chrome.storage.local.set({ webllmModel: s.webllmModel });
+    }
+    document.getElementById('webllm-model-select').value = s.webllmModel;
   }
-  document.querySelectorAll('#activation-mode-group .activation-card-btn').forEach(b => {
-    const val = b.dataset.value || b.dataset.mode;
-    b.classList.toggle('active', val === activationMode);
-  });
+  checkWebLlmModelStatus();
+
+  const activationMode = s.activationMode === 'manual' ? 'manual' : 'click';
+  const activationToggle = document.getElementById('activation-mode-toggle');
+  const hiddenActivationInput = document.getElementById('activation-mode');
+  const activationDesc = document.getElementById('activation-mode-desc');
+  if (hiddenActivationInput) {
+    hiddenActivationInput.value = activationMode;
+  }
+  if (activationToggle) {
+    activationToggle.checked = (activationMode === 'click');
+  }
+  if (activationDesc) {
+    activationDesc.textContent = (activationMode === 'click')
+      ? 'Auto-draft when extension opens on a profile'
+      : 'Manual only — generate when you click a goal chip';
+  }
+
   if (s.customPrompt) document.getElementById('custom-prompt').value = s.customPrompt;
   if (s.userName) document.getElementById('user-name').value = s.userName;
+  if (s.userBio && isFeedPostOrSpam(s.userBio)) {
+    s.userBio = '';
+    chrome.storage.local.set({ userBio: '' });
+  }
   if (s.userBio) document.getElementById('user-bio').value = s.userBio;
-  if (!s.userBio && s.selfProfileData) {
-    const candH = (s.selfProfileData.headline || '').trim();
-    const candA = (s.selfProfileData.about || '').trim();
-    let candBio = (candH && candA)
-      ? (candA.toLowerCase().includes(candH.toLowerCase()) ? candA : `${candH}\n\n${candA}`)
-      : (candH || candA || '');
-    if (!candBio && s.selfProfileData.currentTitle) {
-      candBio = s.selfProfileData.currentCompany ? `${s.selfProfileData.currentTitle} at ${s.selfProfileData.currentCompany}` : s.selfProfileData.currentTitle;
-    }
-    if (candBio && document.getElementById('user-bio')) {
-      document.getElementById('user-bio').value = candBio;
-      chrome.storage.local.set({ userBio: candBio });
-    }
-  } else if (!s.userBio && !s.selfProfileData) {
-    const defaultUser = {
-      userName: 'VANSH KUMAR SINGH',
-      userLinkedinUrl: 'https://www.linkedin.com/in/vansh-kumar-singh-711924204/',
-      userBio: '🌌 Google DeepMind - GSoC \'25 | 🏆 8x Hackathon Champion | ☁️ 2x AWS | 🎓 B.Tech (Hons) CSE w/s in IoT & Intelligent Systems \'26 | 💡 Holder of 6 Patents\n\nI am a passionate tech enthusiast contributed to Google DeepMind as a Google Summer of Code (GSoC) 2025 Contributor. My work focuses on cutting-edge projects involving Artificial Intelligence (AI), Large Language Models (LLM), and Retrieval-Augmented Generation (RAG).Completed B.Tech in IoT & Intelligent Systems (2026), I have hands-on experience in AI-driven projects, custom ROM development, and open-source contributions. As an 8x Hackathon Champion and holder of 6 patents, I am dedicated to leveraging technology to solve complex challenges.'
-    };
-    if (document.getElementById('user-bio')) {
-      document.getElementById('user-bio').value = defaultUser.userBio;
-    }
-    if (!s.userName && document.getElementById('user-name')) {
-      document.getElementById('user-name').value = defaultUser.userName;
-    }
-    if (!s.userLinkedinUrl) {
-      const urlInput = document.getElementById('user-linkedin-url');
-      if (urlInput) urlInput.value = defaultUser.userLinkedinUrl;
-      const linkEl = document.getElementById('open-user-linkedin-link');
-      if (linkEl) {
-        linkEl.href = defaultUser.userLinkedinUrl;
-        linkEl.classList.remove('hidden');
-      }
-    }
-    chrome.storage.local.set(defaultUser);
-  }
-  if (!s.userName && s.selfProfileData?.name && document.getElementById('user-name')) {
-    document.getElementById('user-name').value = s.selfProfileData.name;
-    chrome.storage.local.set({ userName: s.selfProfileData.name });
-  }
   if (s.userLinkedinUrl) {
     const urlInput = document.getElementById('user-linkedin-url');
     if (urlInput) urlInput.value = s.userLinkedinUrl;
@@ -1708,35 +1887,16 @@ async function loadStoredState() {
       linkEl.href = s.userLinkedinUrl;
       linkEl.classList.remove('hidden');
     }
-  } else if (s.selfProfileData?.profileUrl) {
-    const urlInput = document.getElementById('user-linkedin-url');
-    if (urlInput) urlInput.value = s.selfProfileData.profileUrl;
-    const linkEl = document.getElementById('open-user-linkedin-link');
-    if (linkEl) {
-      linkEl.href = s.selfProfileData.profileUrl;
-      linkEl.classList.remove('hidden');
-    }
-    chrome.storage.local.set({ userLinkedinUrl: s.selfProfileData.profileUrl });
   }
-  if (s.resumeLink && !s.resumeLink.includes('linkedin.com')) {
-    if (document.getElementById('resume-link')) document.getElementById('resume-link').value = s.resumeLink;
-  } else {
-    chrome.storage.local.remove('resumeLink');
-    if (document.getElementById('resume-link')) document.getElementById('resume-link').value = '';
-  }
-
-  if (s.demoUserName && document.getElementById('demo-user-name')) {
-    document.getElementById('demo-user-name').textContent = s.demoUserName;
+  if (s.resumeLink && document.getElementById('resume-link')) {
+    document.getElementById('resume-link').value = s.resumeLink;
   }
 
   const storedGoals = await new Promise(r => chrome.storage.local.get(['goalsConfig', 'activeGoalId'], r));
   if (storedGoals.goalsConfig && Array.isArray(storedGoals.goalsConfig.defaults)) {
-    // Preserve default goal objects while restoring enabled states
     DEFAULT_GOALS.forEach(defGoal => {
       const match = storedGoals.goalsConfig.defaults.find(g => g.id === defGoal.id);
-      if (match) {
-        defGoal.enabled = match.enabled !== false;
-      }
+      if (match) defGoal.enabled = match.enabled !== false;
     });
     goalsConfig.defaults = JSON.parse(JSON.stringify(DEFAULT_GOALS));
     goalsConfig.custom = Array.isArray(storedGoals.goalsConfig.custom) ? storedGoals.goalsConfig.custom : [];
@@ -1753,8 +1913,9 @@ function loadStoredSettings() {
   return new Promise(resolve => {
     chrome.storage.local.get([
       'appTheme', 'engineMode', 'activationMode', 'customPrompt',
-      'userApiKey', 'licenseKey', 'userLinkedinUrl', 'userName', 'userBio', 'resumeLink', 'resumeJson', 'resumeBase64', 'resumeFileName',
-      'savedProfileHash', 'selfProfileData', 'demoUserName'
+      'userApiKey', 'webllmModel',
+      'userLinkedinUrl', 'userName', 'userBio', 'resumeLink', 'resumeJson',
+      'savedProfileHash', 'selfProfileData', 'approvedProfile', 'dismissedChanges'
     ], resolve);
   });
 }

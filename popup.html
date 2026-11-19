@@ -35,7 +35,7 @@
           </svg>
         </button>
 
-        <!-- Profile & Resume Icon Button with Notification Dot -->
+        <!-- Profile & Resume Icon Button with Notification Badge -->
         <button class="icon-btn" id="profile-toggle-btn" title="Your Profile &amp; Resume">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
             stroke-linecap="round" stroke-linejoin="round">
@@ -70,7 +70,7 @@
         Navigate to a LinkedIn profile or message to generate outreach.
       </div>
 
-      <!-- Single-Line Equal Width Goal Buttons (Tone is auto-inferred by model) -->
+      <!-- Outreach Goal Chips -->
       <div class="goal-row" id="type-chips">
         <button class="goal-btn active" data-value="Networking" title="Networking connection">Networking</button>
         <button class="goal-btn" data-value="Job" title="Job Opportunity">Job Opp</button>
@@ -78,7 +78,7 @@
         <button class="goal-btn" data-value="Collaboration" title="Project or business collaboration">Collab</button>
       </div>
 
-      <!-- Hubloop Animated Loader with Brand Logo & Random Outreach Insights -->
+      <!-- Hubloop Animated Loader -->
       <div class="hubloop-loader-card hidden" id="hubloop-loader">
         <div class="loader-logo-wrap">
           <svg class="loader-spinning-logo" width="34" height="34" viewBox="0 0 24 24" fill="none">
@@ -89,15 +89,14 @@
         </div>
         <div class="loader-fact-pill">Did you know?</div>
         <div class="loader-fact-wrap">
-          <div class="loader-cue-text" id="loader-cue">Personalized messages get 3x higher reply rates on LinkedIn.
-          </div>
+          <div class="loader-cue-text" id="loader-cue">Personalized messages get 3x higher reply rates on LinkedIn.</div>
         </div>
       </div>
 
       <!-- Status Bar -->
       <div class="status-bar hidden" id="status-message"></div>
 
-      <!-- Generated Outreach Message Section (Material Surface Card) -->
+      <!-- Generated Outreach Message Section -->
       <div class="message-section hidden" id="message-section">
         <div class="message-toolbar">
           <div class="message-title-group">
@@ -105,7 +104,7 @@
             <span class="char-count" id="char-count">0 chars</span>
           </div>
           <div class="message-toolbar-actions">
-            <button type="button" id="enrich-btn" class="deep-mode-btn" title="Deep 3-Layer Research Mode">
+            <button type="button" id="enrich-btn" class="deep-mode-btn" title="Multi-Stage Synthesis">
               <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <circle cx="11" cy="11" r="8" />
                 <path d="m21 21-4.35-4.35" />
@@ -131,14 +130,14 @@
           placeholder="Outreach draft will appear here..."></textarea>
       </div>
 
-      <!-- 3-Layer Deep Pipeline Status (Appears only when Deep Mode is triggered) -->
+      <!-- Multi-Stage Pipeline Status (Appears when Deep Mode is triggered) -->
       <div class="pipeline-panel hidden" id="deep-mode-ui">
-        <div class="pipeline-header">Multi-Stage AI Enrichment</div>
+        <div class="pipeline-header">Multi-Stage Profile Synthesis</div>
         <div class="layer-row">
           <div class="layer-badge l1">L1</div>
           <div class="layer-info">
-            <div class="layer-title">Profile Parser</div>
-            <div class="layer-desc">Structures LinkedIn DOM into normalized JSON</div>
+            <div class="layer-title">Profile Normalizer</div>
+            <div class="layer-desc">Structures LinkedIn DOM into standardized career context</div>
           </div>
           <div class="layer-status-wrap">
             <div class="status-dot" id="l1-dot"></div>
@@ -148,8 +147,8 @@
         <div class="layer-row">
           <div class="layer-badge l2">L2</div>
           <div class="layer-info">
-            <div class="layer-title">Web Enrichment</div>
-            <div class="layer-desc">Searches company news, recent posts &amp; public work</div>
+            <div class="layer-title">Context &amp; Hook Mining</div>
+            <div class="layer-desc">Analyzes role trajectory, shared domains &amp; post snippets</div>
           </div>
           <div class="layer-status-wrap">
             <div class="status-dot" id="l2-dot"></div>
@@ -159,8 +158,8 @@
         <div class="layer-row">
           <div class="layer-badge l3">L3</div>
           <div class="layer-info">
-            <div class="layer-title">Message Synthesis</div>
-            <div class="layer-desc">Synthesizes hooks and background into tailored draft</div>
+            <div class="layer-title">Strategic Synthesis</div>
+            <div class="layer-desc">Synthesizes extracted hooks and context into tailored outreach</div>
           </div>
           <div class="layer-status-wrap">
             <div class="status-dot" id="l3-dot"></div>
@@ -172,7 +171,7 @@
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
             </svg>
-            <span>Top Hooks Identified</span>
+            <span>Top Context Hooks Identified</span>
           </div>
           <div id="hooks-list"></div>
         </div>
@@ -182,7 +181,7 @@
         </button>
       </div>
 
-      <!-- Unified Prompt Input Row Docked at the Bottom -->
+      <!-- Unified Prompt Input Row (ALWAYS VISIBLE in all modes) -->
       <div class="prompt-input-row" id="prompt-input-row">
         <input type="text" id="extra-context-input" class="context-input"
           placeholder="Add custom context, role or Job ID (optional)..." autocomplete="off" />
@@ -232,7 +231,7 @@
       </div>
     </div>
 
-    <!-- ── PROFILE & RESUME SLIDE-IN MODAL ──────────────────────────────────── -->
+    <!-- ── PROFILE & RESUME MODAL ──────────────────────────────────────────── -->
     <div class="modal-overlay hidden" id="profile-modal">
       <div class="modal-card">
         <div class="modal-header">
@@ -258,19 +257,17 @@
         <div class="modal-body">
           <div class="status-bar hidden" id="self-sync-status"></div>
 
-          <!-- Pending Profile Diff Alert Card (Shown when changes are detected) -->
+          <!-- Pending Profile Diff Alert Card (Per-Change Approval and Editing) -->
           <div class="diff-alert-card hidden" id="diff-alert-card">
             <div class="diff-card-header">
-              <span class="diff-badge">Changes Detected</span>
-              <span class="diff-card-title">Approve Profile &amp; Resume Updates?</span>
+              <span class="diff-badge" id="diff-count-badge">Changes Detected</span>
+              <span class="diff-card-title">Pending Profile Updates</span>
             </div>
-            <p class="diff-card-desc">We noticed updates on your LinkedIn profile. Review and confirm changes to sync
-              your outreach context.</p>
+            <p class="diff-card-desc">Review and selectively approve updates detected from your LinkedIn profile.</p>
             <div class="diff-items-list" id="diff-items-list"></div>
-            <div class="diff-actions">
-              <button class="btn btn-sm btn-primary" id="approve-diff-btn">Approve Changes</button>
-              <button class="btn btn-sm btn-secondary" id="edit-diff-btn">Edit</button>
-              <button class="btn btn-sm btn-ghost" id="reject-diff-btn">Dismiss</button>
+            <div class="diff-global-actions">
+              <button class="btn btn-sm btn-primary" id="approve-all-diffs-btn">Approve All</button>
+              <button class="btn btn-sm btn-ghost" id="reject-all-diffs-btn">Dismiss All</button>
             </div>
           </div>
 
@@ -297,14 +294,13 @@
 
           <div class="field-group full">
             <label class="field-label" for="user-bio">Professional Headline &amp; Bio</label>
-            <textarea id="user-bio" class="field-textarea" rows="5"
+            <textarea id="user-bio" class="field-textarea" rows="4"
               placeholder="e.g. Full-Stack AI Engineer specializing in distributed LLM architectures."></textarea>
           </div>
 
-          <!-- Resume / Portfolio Link for Job & Referral -->
+          <!-- Resume Link -->
           <div class="field-group full">
-            <label class="field-label" for="resume-link">Your Resume or Portfolio Link (Included in Job &amp;
-              Referral)</label>
+            <label class="field-label" for="resume-link">Your Resume or Portfolio Link</label>
             <input id="resume-link" type="url" class="field-input"
               placeholder="https://drive.google.com/... or https://yourportfolio.com" autocomplete="off" />
           </div>
@@ -326,11 +322,17 @@
           <!-- Structured Resume JSON View / Editor -->
           <div class="resume-json-section hidden" id="resume-json-section">
             <div class="json-header">
-              <span class="json-title">Parsed Career Experience</span>
-              <button class="btn-link" id="toggle-json-raw">View Raw JSON</button>
+              <span class="json-title">Parsed Career Context</span>
+              <div class="json-view-tabs">
+                <button type="button" class="tab-btn active" id="tab-fields-btn">Summary</button>
+                <button type="button" class="tab-btn" id="tab-rawtext-btn">Extracted Text</button>
+                <button type="button" class="tab-btn" id="tab-json-btn">Raw JSON</button>
+              </div>
             </div>
             <div class="parsed-fields" id="parsed-fields"></div>
-            <textarea id="raw-json-editor" class="json-textarea hidden" rows="5"></textarea>
+            <textarea id="raw-extracted-text" class="json-textarea hidden" rows="6" readonly></textarea>
+            <textarea id="raw-json-editor" class="json-textarea hidden" rows="6" spellcheck="false"></textarea>
+            <div class="json-error-banner hidden" id="json-error-banner"></div>
           </div>
 
           <button id="save-profile-btn" class="btn btn-primary btn-full">Save Profile &amp; Resume</button>
@@ -339,7 +341,7 @@
       </div>
     </div>
 
-    <!-- ── SETTINGS SLIDE-IN MODAL ─────────────────────────────────────────── -->
+    <!-- ── SETTINGS MODAL ──────────────────────────────────────────────────── -->
     <div class="modal-overlay hidden" id="settings-modal">
       <div class="modal-card">
         <div class="modal-header">
@@ -359,7 +361,7 @@
 
         <div class="modal-body">
 
-          <!-- 1. AI Engine Selection (Primary Setting) -->
+          <!-- 1. AI Generation Engine Selection -->
           <div class="settings-group">
             <div class="group-title">AI Generation Engine</div>
             <div class="engine-cards-group" id="engine-btn-group">
@@ -368,35 +370,72 @@
                   <span class="engine-name">Free Local AI</span>
                   <span class="engine-badge-pill">Rule-Based Heuristic</span>
                 </div>
-                <div class="engine-desc">Instant deterministic slot synthesis from DOM data. 0 MB, zero server cost,
-                  100% private.</div>
+                <div class="engine-desc">Instant, deterministic slot synthesis from profile context. 0 MB download, zero server cost, 100% private.</div>
               </button>
 
               <button type="button" class="engine-card-btn" data-engine="web_llm">
                 <div class="engine-card-top">
                   <span class="engine-name">Browser WebLLM</span>
-                  <span class="engine-badge-pill">On-Device Micro-Model</span>
+                  <span class="engine-badge-pill">On-Device WebGPU</span>
                 </div>
-                <div class="engine-desc">Client-side WebGPU neural model (135M-500M params). Local inference on your
-                  device, zero server cost.</div>
+                <div class="engine-desc">Hardware-accelerated neural model inside Chrome. Auto-downloads and runs 100% locally on your GPU.</div>
               </button>
 
               <button type="button" class="engine-card-btn" data-engine="claude">
                 <div class="engine-card-top">
                   <span class="engine-name">Anthropic Claude</span>
-                  <span class="engine-badge-pill">Cloud Haiku API</span>
+                  <span class="engine-badge-pill">Cloud API</span>
                 </div>
-                <div class="engine-desc">Deep 3-layer semantic synthesis via Claude API using your personal Anthropic
-                  API key.</div>
+                <div class="engine-desc">Deep semantic synthesis via Claude 3.5 Haiku using your personal Anthropic API key (BYOK).</div>
               </button>
             </div>
           </div>
 
-          <!-- Anthropic API Key Section (Shown when Claude selected) -->
+          <!-- WebLLM In-Browser Model Setup (Shown when WebLLM selected) -->
+          <div class="settings-group hidden" id="webllm-config-box">
+            <div class="group-title">Browser WebLLM (On-Device WebGPU)</div>
+            <div class="settings-field-hint">
+              Runs in-browser neural models via WebGPU. Model downloads once and caches permanently in browser storage.
+            </div>
+
+            <div class="field-group full" style="margin-bottom: 8px;">
+              <label class="field-label" for="webllm-model-select">Select On-Device Model</label>
+              <div class="select-wrapper">
+                <select id="webllm-model-select" class="field-select">
+                  <option value="Qwen2.5-0.5B-Instruct-q4f16_1-MLC">Qwen 2.5 0.5B Instruct (Fast &amp; Lightweight, ~350 MB download)</option>
+                  <option value="Qwen2.5-1.5B-Instruct-q4f16_1-MLC" selected>Qwen 2.5 1.5B Instruct (Recommended, ~980 MB download)</option>
+                  <option value="Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC">Qwen 2.5 Coder 1.5B Instruct (Tech / SWE, ~980 MB download)</option>
+                  <option value="Qwen2.5-3B-Instruct-q4f16_1-MLC">Qwen 2.5 3B Instruct (Best Quality, ~1.8 GB download)</option>
+                </select>
+                <svg class="select-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="6 9 12 15 18 9"></polyline>
+                </svg>
+              </div>
+            </div>
+
+            <div class="webllm-status-card" id="webllm-status-card" style="background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px 10px; margin-bottom: 8px;">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                <span style="font-size: 10px; font-weight: 600; text-transform: uppercase; color: var(--text-3);">Model Status</span>
+                <span class="webllm-badge" id="webllm-cache-badge" style="font-size: 9.5px; font-weight: 600; padding: 1px 6px; border-radius: 4px; background: var(--surface); color: var(--text-2); border: 1px solid var(--border);">Checking...</span>
+              </div>
+              <div class="webllm-progress-text" id="webllm-progress-text" style="font-size: 10.5px; color: var(--text-2); line-height: 1.35; margin-bottom: 6px;">
+                Ready. Models will auto-download on first generation or can be pre-downloaded below.
+              </div>
+              <div class="webllm-progress-bar-wrap hidden" id="webllm-progress-bar-wrap" style="height: 5px; width: 100%; background: var(--surface); border-radius: 3px; overflow: hidden; margin-bottom: 6px;">
+                <div id="webllm-progress-bar" style="height: 100%; width: 0%; background: var(--primary); transition: width 0.2s ease;"></div>
+              </div>
+              <div style="display: flex; gap: 6px;">
+                <button type="button" class="btn btn-sm btn-primary" id="webllm-download-btn" style="flex: 1;">Download / Load Model</button>
+                <button type="button" class="btn btn-sm btn-ghost" id="webllm-clear-btn" style="color: var(--text-3); font-size: 10px;">Clear Cache</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Anthropic API Key Box (Shown when Claude selected) -->
           <div class="settings-group hidden" id="claude-config-box">
-            <div class="group-title">Anthropic API Key (Optional)</div>
+            <div class="group-title">Anthropic API Key (BYOK)</div>
             <div class="license-key-desc" style="font-size: 10px; color: var(--text-3); margin-bottom: 5px;">
-              No license key required. Leave empty to use Free Local Mode, or add your Anthropic key for Claude.
+              Bring Your Own Key. Stored securely on your device in local browser storage.
             </div>
             <div class="license-key-input-wrap">
               <input id="api-key" type="password" class="license-key-input" placeholder="sk-ant-api03-..."
@@ -406,27 +445,24 @@
             <div class="key-validation-status hidden" id="key-validation-status"></div>
           </div>
 
-          <!-- 2. Activation Mode Segmented Cards -->
+          <!-- 2. Activation Trigger -->
           <div class="settings-group">
-            <div class="group-title">Activation Trigger</div>
-            <div class="activation-segmented-grid" id="activation-mode-group">
-              <button type="button" class="activation-card-btn active" data-value="click">
-                <div class="activation-card-title">On-Click</div>
-                <div class="activation-card-desc">Drafts automatically when extension opens on a profile</div>
-              </button>
-              <button type="button" class="activation-card-btn" data-value="always_on">
-                <div class="activation-card-title">Always-On</div>
-                <div class="activation-card-desc">Contextual auto-draft in messaging or profile visit</div>
-              </button>
-              <button type="button" class="activation-card-btn" data-value="manual">
-                <div class="activation-card-title">Manual</div>
-                <div class="activation-card-desc">Generates only when you click a goal chip or send</div>
-              </button>
+            <div class="group-header-row" style="display: flex; justify-content: space-between; align-items: center;">
+              <div>
+                <div class="group-title" style="margin-bottom: 2px;">Activation Trigger</div>
+                <div class="settings-field-hint" id="activation-mode-desc">
+                  Auto-draft when extension opens on a profile
+                </div>
+              </div>
+              <label class="switch" style="margin-left: 12px;" title="Toggle between On-Click auto-draft and Manual generation">
+                <input type="checkbox" id="activation-mode-toggle" checked />
+                <span class="switch-slider"></span>
+              </label>
             </div>
             <input type="hidden" id="activation-mode" value="click" />
           </div>
 
-          <!-- 3. Color Palette Highlighted Buttons (6 Themes) -->
+          <!-- 3. Color Palette Themes -->
           <div class="settings-group">
             <div class="group-title">Color Palette</div>
             <div class="theme-options-grid" id="theme-btn-group">
@@ -439,7 +475,7 @@
             </div>
           </div>
 
-          <!-- 4. Goal Modes Manager (Turn Defaults On/Off, Add Up to 4 Custom) -->
+          <!-- 4. Goal Modes Manager -->
           <div class="settings-group">
             <div class="group-header-row">
               <div class="group-title">Goal Modes (Active on Front)</div>
@@ -467,46 +503,19 @@
             </div>
           </div>
 
-          <div class="status-bar hidden" id="settings-save-status"></div>
-
-          <!-- 5. SaaS Demo Account & Access (Placed at the bottom) -->
-          <div class="settings-group auth-demo-box">
-            <div class="group-title">Account &amp; Access</div>
-            <div class="auth-card">
-              <div class="user-info-row">
-                <div class="user-avatar-demo">AD</div>
-                <div class="user-meta-demo">
-                  <div class="user-demo-name" id="demo-user-name">admin@hubloop.ai</div>
-                  <div class="tier-pill-demo">Pro Tier Active</div>
-                </div>
-              </div>
-              <div class="auth-buttons-row">
-                <button type="button" class="auth-btn-oauth" id="sign-in-linkedin-btn">
-                  <svg class="oauth-icon" width="14" height="14" viewBox="0 0 24 24" fill="#0A66C2">
-                    <path
-                      d="M19 3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14m-.5 15.5v-5.3a3.26 3.26 0 0 0-3.26-3.26c-.85 0-1.84.52-2.28 1.3v-1.11h-2.79v8.37h2.79v-4.93c0-.77.62-1.4 1.39-1.4a1.4 1.4 0 0 1 1.4 1.4v4.93h2.75M6.46 8.76a1.64 1.64 0 1 0 0-3.28 1.64 1.64 0 0 0 0 3.28m1.4 9.74v-8.37H5.06v8.37h2.8z" />
-                  </svg>
-                  <span>Sign in with LinkedIn</span>
-                </button>
-                <button type="button" class="auth-btn-oauth" id="sign-in-google-btn">
-                  <svg class="oauth-icon" width="14" height="14" viewBox="0 0 24 24">
-                    <path fill="#4285F4"
-                      d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z" />
-                    <path fill="#34A853"
-                      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.15C3.26 21.36 7.33 24 12 24z" />
-                    <path fill="#FBBC05"
-                      d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.58H1.25C.45 8.18 0 9.99 0 12s.45 3.82 1.25 5.42l4.03-3.15z" />
-                    <path fill="#EA4335"
-                      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.33 0 3.26 2.64 1.25 6.58l4.03 3.15c.95-2.83 3.6-4.98 6.72-4.98z" />
-                  </svg>
-                  <span>Sign in with Google</span>
-                </button>
-              </div>
-              <div class="logout-row">
-                <button class="btn-logout" id="logout-btn">Log out from account</button>
-              </div>
+          <!-- 6. Data & Cache Management -->
+          <div class="settings-group">
+            <div class="group-title">Storage &amp; Privacy</div>
+            <div class="settings-field-hint">
+              All profile data and API keys reside strictly on your device in Chrome local storage.
+            </div>
+            <div style="display: flex; gap: 8px; margin-top: 8px;">
+              <button type="button" class="btn btn-sm btn-secondary" id="clear-cache-btn" style="flex: 1;">Clear Recent Cache</button>
+              <button type="button" class="btn btn-sm btn-ghost" id="reset-profile-btn" style="flex: 1; color: var(--danger, #ef4444);">Reset Stored Profile</button>
             </div>
           </div>
+
+          <div class="status-bar hidden" id="settings-save-status"></div>
 
         </div>
       </div>
@@ -515,6 +524,8 @@
   </div>
 
   <!-- Scripts loaded in correct dependency order -->
+  <script src="lib/pdfjs/pdf.min.js"></script>
+  <script src="lib/webllm/webllm.min.js"></script>
   <script src="utils/cache.js"></script>
   <script src="utils/profileSync.js"></script>
   <script src="utils/pdfParser.js"></script>
