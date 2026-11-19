@@ -1,0 +1,525 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="pastel">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hubloop Outreach AI</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+
+<body>
+  <div class="app">
+
+    <!-- ── Header ──────────────────────────────────────────────────────────── -->
+    <header class="app-header">
+      <div class="header-brand">
+        <div class="brand-logo-wrap">
+          <svg class="brand-logo" width="20" height="20" viewBox="0 0 24 24" fill="none">
+            <circle cx="9" cy="12" r="6" stroke="var(--primary)" stroke-width="2.5" stroke-linecap="round" />
+            <circle cx="15" cy="12" r="6" stroke="var(--primary-subtle)" stroke-width="2.5" stroke-linecap="round"
+              stroke-dasharray="28 4" />
+          </svg>
+        </div>
+        <span class="brand-title">Hubloop</span>
+        <span class="engine-status-badge" id="engine-status-badge">Free Mode</span>
+      </div>
+
+      <div class="header-actions">
+        <!-- Recent Drafts Icon Button -->
+        <button class="icon-btn" id="recent-toggle-btn" title="Recent Drafts">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10"></circle>
+            <polyline points="12 6 12 12 16 14"></polyline>
+          </svg>
+        </button>
+
+        <!-- Profile & Resume Icon Button with Notification Dot -->
+        <button class="icon-btn" id="profile-toggle-btn" title="Your Profile &amp; Resume">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+            <circle cx="12" cy="7" r="4"></circle>
+          </svg>
+          <span class="notification-dot hidden" id="profile-dot"></span>
+        </button>
+
+        <!-- Settings Icon Button -->
+        <button class="icon-btn" id="settings-toggle-btn" title="Settings &amp; Model Engine">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path
+              d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z">
+            </path>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- ── MAIN OUTREACH WORKSPACE ─────────────────────────────────────────── -->
+    <main class="main-workspace" id="main-workspace">
+
+      <!-- Navigation Warning -->
+      <div class="alert alert-info hidden" id="page-warning">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="10" />
+          <path d="M12 8v4M12 16h.01" />
+        </svg>
+        Navigate to a LinkedIn profile or message to generate outreach.
+      </div>
+
+      <!-- Single-Line Equal Width Goal Buttons (Tone is auto-inferred by model) -->
+      <div class="goal-row" id="type-chips">
+        <button class="goal-btn active" data-value="Networking" title="Networking connection">Networking</button>
+        <button class="goal-btn" data-value="Job" title="Job Opportunity">Job Opp</button>
+        <button class="goal-btn" data-value="Referral" title="Referral request with resume link">Referral</button>
+        <button class="goal-btn" data-value="Collaboration" title="Project or business collaboration">Collab</button>
+      </div>
+
+      <!-- Hubloop Animated Loader with Brand Logo & Random Outreach Insights -->
+      <div class="hubloop-loader-card hidden" id="hubloop-loader">
+        <div class="loader-logo-wrap">
+          <svg class="loader-spinning-logo" width="34" height="34" viewBox="0 0 24 24" fill="none">
+            <circle cx="9" cy="12" r="6" stroke="var(--primary)" stroke-width="2.5" stroke-linecap="round" />
+            <circle cx="15" cy="12" r="6" stroke="var(--primary-subtle)" stroke-width="2.5" stroke-linecap="round"
+              stroke-dasharray="28 4" />
+          </svg>
+        </div>
+        <div class="loader-fact-pill">Did you know?</div>
+        <div class="loader-fact-wrap">
+          <div class="loader-cue-text" id="loader-cue">Personalized messages get 3x higher reply rates on LinkedIn.
+          </div>
+        </div>
+      </div>
+
+      <!-- Status Bar -->
+      <div class="status-bar hidden" id="status-message"></div>
+
+      <!-- Generated Outreach Message Section (Material Surface Card) -->
+      <div class="message-section hidden" id="message-section">
+        <div class="message-toolbar">
+          <div class="message-title-group">
+            <span class="message-title-label">Generated Outreach</span>
+            <span class="char-count" id="char-count">0 chars</span>
+          </div>
+          <div class="message-toolbar-actions">
+            <button type="button" id="enrich-btn" class="deep-mode-btn" title="Deep 3-Layer Research Mode">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="11" cy="11" r="8" />
+                <path d="m21 21-4.35-4.35" />
+                <path d="M11 8v6M8 11h6" />
+              </svg>
+              <span>Deep Mode</span>
+            </button>
+            <button type="button" id="copy-btn" class="copy-btn" title="Copy to clipboard">
+              <svg class="copy-svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                stroke-width="2">
+                <rect x="9" y="9" width="13" height="13" rx="2" />
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+              </svg>
+              <svg class="check-svg hidden" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                stroke-width="2.5">
+                <polyline points="20 6 9 17 4 12" />
+              </svg>
+              <span id="copy-btn-text">Copy</span>
+            </button>
+          </div>
+        </div>
+        <textarea id="generated-message" class="message-textarea" rows="7" spellcheck="true"
+          placeholder="Outreach draft will appear here..."></textarea>
+      </div>
+
+      <!-- 3-Layer Deep Pipeline Status (Appears only when Deep Mode is triggered) -->
+      <div class="pipeline-panel hidden" id="deep-mode-ui">
+        <div class="pipeline-header">Multi-Stage AI Enrichment</div>
+        <div class="layer-row">
+          <div class="layer-badge l1">L1</div>
+          <div class="layer-info">
+            <div class="layer-title">Profile Parser</div>
+            <div class="layer-desc">Structures LinkedIn DOM into normalized JSON</div>
+          </div>
+          <div class="layer-status-wrap">
+            <div class="status-dot" id="l1-dot"></div>
+            <span class="layer-status-text" id="l1-text">Ready</span>
+          </div>
+        </div>
+        <div class="layer-row">
+          <div class="layer-badge l2">L2</div>
+          <div class="layer-info">
+            <div class="layer-title">Web Enrichment</div>
+            <div class="layer-desc">Searches company news, recent posts &amp; public work</div>
+          </div>
+          <div class="layer-status-wrap">
+            <div class="status-dot" id="l2-dot"></div>
+            <span class="layer-status-text" id="l2-text">Ready</span>
+          </div>
+        </div>
+        <div class="layer-row">
+          <div class="layer-badge l3">L3</div>
+          <div class="layer-info">
+            <div class="layer-title">Message Synthesis</div>
+            <div class="layer-desc">Synthesizes hooks and background into tailored draft</div>
+          </div>
+          <div class="layer-status-wrap">
+            <div class="status-dot" id="l3-dot"></div>
+            <span class="layer-status-text" id="l3-text">Waiting</span>
+          </div>
+        </div>
+        <div class="hooks-panel hidden" id="hooks-panel">
+          <div class="hooks-label">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+            </svg>
+            <span>Top Hooks Identified</span>
+          </div>
+          <div id="hooks-list"></div>
+        </div>
+        <button id="deep-generate-btn" class="btn btn-primary btn-full" disabled>
+          <span id="deep-gen-label">Write Deep Message</span>
+          <span id="deep-gen-spinner" class="spinner hidden"></span>
+        </button>
+      </div>
+
+      <!-- Unified Prompt Input Row Docked at the Bottom -->
+      <div class="prompt-input-row" id="prompt-input-row">
+        <input type="text" id="extra-context-input" class="context-input"
+          placeholder="Add custom context, role or Job ID (optional)..." autocomplete="off" />
+        <button type="button" id="start-btn" class="btn-send-icon" title="Generate Outreach"
+          aria-label="Generate Outreach">
+          <svg class="send-icon" width="15" height="15" viewBox="0 0 24 24" fill="none">
+            <circle cx="9" cy="12" r="6" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" />
+            <circle cx="15" cy="12" r="6" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"
+              stroke-dasharray="28 4" />
+          </svg>
+          <span id="start-spinner" class="spinner hidden"></span>
+        </button>
+      </div>
+
+    </main>
+
+    <!-- ── RECENT DRAFTS MODAL ─────────────────────────────────────────────── -->
+    <div class="modal-overlay hidden" id="recent-modal">
+      <div class="modal-card">
+        <div class="modal-header">
+          <div class="modal-title-wrap">
+            <span class="modal-title">Recent Drafts</span>
+            <span class="modal-badge">History</span>
+          </div>
+          <div class="modal-actions-right">
+            <button type="button" class="btn btn-sm btn-ghost" id="clear-recent-btn">Clear All</button>
+            <button type="button" class="modal-back-btn" id="close-recent-modal" title="Go Back">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                <path d="M19 12H5M12 19l-7-7 7-7" />
+              </svg>
+              <span>Back</span>
+            </button>
+          </div>
+        </div>
+        <div class="modal-body">
+          <div id="recent-list"></div>
+          <div class="empty-state" id="no-recent">
+            <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+              <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+              <circle cx="9" cy="7" r="4" />
+              <path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
+            </svg>
+            <p>No recent contacts yet.</p>
+            <p class="empty-hint">Draft outreach on any LinkedIn profile to see history here.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── PROFILE & RESUME SLIDE-IN MODAL ──────────────────────────────────── -->
+    <div class="modal-overlay hidden" id="profile-modal">
+      <div class="modal-card">
+        <div class="modal-header">
+          <div class="modal-title-wrap">
+            <span class="modal-title">Your Profile &amp; Resume</span>
+          </div>
+          <div class="modal-actions-right">
+            <button type="button" class="modal-sync-btn" id="sync-self-profile-btn" title="Sync from LinkedIn">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67" />
+              </svg>
+              <span>Sync</span>
+            </button>
+            <button type="button" class="modal-back-btn" id="close-profile-modal" title="Go Back">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                <path d="M19 12H5M12 19l-7-7 7-7" />
+              </svg>
+              <span>Back</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="modal-body">
+          <div class="status-bar hidden" id="self-sync-status"></div>
+
+          <!-- Pending Profile Diff Alert Card (Shown when changes are detected) -->
+          <div class="diff-alert-card hidden" id="diff-alert-card">
+            <div class="diff-card-header">
+              <span class="diff-badge">Changes Detected</span>
+              <span class="diff-card-title">Approve Profile &amp; Resume Updates?</span>
+            </div>
+            <p class="diff-card-desc">We noticed updates on your LinkedIn profile. Review and confirm changes to sync
+              your outreach context.</p>
+            <div class="diff-items-list" id="diff-items-list"></div>
+            <div class="diff-actions">
+              <button class="btn btn-sm btn-primary" id="approve-diff-btn">Approve Changes</button>
+              <button class="btn btn-sm btn-secondary" id="edit-diff-btn">Edit</button>
+              <button class="btn btn-sm btn-ghost" id="reject-diff-btn">Dismiss</button>
+            </div>
+          </div>
+
+          <!-- User's LinkedIn Profile Link -->
+          <div class="field-group full">
+            <div class="field-label-row">
+              <label class="field-label" for="user-linkedin-url">Your LinkedIn Profile URL</label>
+              <a id="open-user-linkedin-link" href="#" target="_blank" class="field-link-tag hidden">
+                <span>Open Profile</span>
+                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14L21 3" />
+                </svg>
+              </a>
+            </div>
+            <input id="user-linkedin-url" type="url" class="field-input"
+              placeholder="https://www.linkedin.com/in/your-handle" autocomplete="off" />
+          </div>
+
+          <!-- User Details Form -->
+          <div class="field-group full">
+            <label class="field-label" for="user-name">Your Full Name</label>
+            <input id="user-name" type="text" class="field-input" placeholder="e.g. Alex Rivera" autocomplete="off" />
+          </div>
+
+          <div class="field-group full">
+            <label class="field-label" for="user-bio">Professional Headline &amp; Bio</label>
+            <textarea id="user-bio" class="field-textarea" rows="5"
+              placeholder="e.g. Full-Stack AI Engineer specializing in distributed LLM architectures."></textarea>
+          </div>
+
+          <!-- Resume / Portfolio Link for Job & Referral -->
+          <div class="field-group full">
+            <label class="field-label" for="resume-link">Your Resume or Portfolio Link (Included in Job &amp;
+              Referral)</label>
+            <input id="resume-link" type="url" class="field-input"
+              placeholder="https://drive.google.com/... or https://yourportfolio.com" autocomplete="off" />
+          </div>
+
+          <!-- Client-side PDF Upload & Extraction -->
+          <div class="field-group full">
+            <label class="field-label">Your Resume (PDF Document)</label>
+            <div class="file-upload-area" id="file-upload-area">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6z" />
+                <path d="M14 2v6h6M12 18v-6M9 15l3-3 3 3" />
+              </svg>
+              <span id="file-label">Upload Resume PDF for on-device parsing</span>
+              <input id="resume-upload" type="file" accept=".pdf" class="file-input" />
+            </div>
+            <div class="resume-status hidden" id="resume-status"></div>
+          </div>
+
+          <!-- Structured Resume JSON View / Editor -->
+          <div class="resume-json-section hidden" id="resume-json-section">
+            <div class="json-header">
+              <span class="json-title">Parsed Career Experience</span>
+              <button class="btn-link" id="toggle-json-raw">View Raw JSON</button>
+            </div>
+            <div class="parsed-fields" id="parsed-fields"></div>
+            <textarea id="raw-json-editor" class="json-textarea hidden" rows="5"></textarea>
+          </div>
+
+          <button id="save-profile-btn" class="btn btn-primary btn-full">Save Profile &amp; Resume</button>
+          <div class="status-bar hidden" id="profile-save-status"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── SETTINGS SLIDE-IN MODAL ─────────────────────────────────────────── -->
+    <div class="modal-overlay hidden" id="settings-modal">
+      <div class="modal-card">
+        <div class="modal-header">
+          <div class="modal-title-wrap">
+            <span class="modal-title">Extension Settings</span>
+            <span class="modal-badge">v3.1.0</span>
+          </div>
+          <div class="modal-actions-right">
+            <button type="button" class="modal-back-btn" id="close-settings-modal" title="Go Back">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                <path d="M19 12H5M12 19l-7-7 7-7" />
+              </svg>
+              <span>Back</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="modal-body">
+
+          <!-- 1. AI Engine Selection (Primary Setting) -->
+          <div class="settings-group">
+            <div class="group-title">AI Generation Engine</div>
+            <div class="engine-cards-group" id="engine-btn-group">
+              <button type="button" class="engine-card-btn active" data-engine="free">
+                <div class="engine-card-top">
+                  <span class="engine-name">Free Local AI</span>
+                  <span class="engine-badge-pill">Rule-Based Heuristic</span>
+                </div>
+                <div class="engine-desc">Instant deterministic slot synthesis from DOM data. 0 MB, zero server cost,
+                  100% private.</div>
+              </button>
+
+              <button type="button" class="engine-card-btn" data-engine="web_llm">
+                <div class="engine-card-top">
+                  <span class="engine-name">Browser WebLLM</span>
+                  <span class="engine-badge-pill">On-Device Micro-Model</span>
+                </div>
+                <div class="engine-desc">Client-side WebGPU neural model (135M-500M params). Local inference on your
+                  device, zero server cost.</div>
+              </button>
+
+              <button type="button" class="engine-card-btn" data-engine="claude">
+                <div class="engine-card-top">
+                  <span class="engine-name">Anthropic Claude</span>
+                  <span class="engine-badge-pill">Cloud Haiku API</span>
+                </div>
+                <div class="engine-desc">Deep 3-layer semantic synthesis via Claude API using your personal Anthropic
+                  API key.</div>
+              </button>
+            </div>
+          </div>
+
+          <!-- Anthropic API Key Section (Shown when Claude selected) -->
+          <div class="settings-group hidden" id="claude-config-box">
+            <div class="group-title">Anthropic API Key (Optional)</div>
+            <div class="license-key-desc" style="font-size: 10px; color: var(--text-3); margin-bottom: 5px;">
+              No license key required. Leave empty to use Free Local Mode, or add your Anthropic key for Claude.
+            </div>
+            <div class="license-key-input-wrap">
+              <input id="api-key" type="password" class="license-key-input" placeholder="sk-ant-api03-..."
+                autocomplete="off" spellcheck="false" />
+              <button class="validate-btn" id="validate-btn">Test Key</button>
+            </div>
+            <div class="key-validation-status hidden" id="key-validation-status"></div>
+          </div>
+
+          <!-- 2. Activation Mode Segmented Cards -->
+          <div class="settings-group">
+            <div class="group-title">Activation Trigger</div>
+            <div class="activation-segmented-grid" id="activation-mode-group">
+              <button type="button" class="activation-card-btn active" data-value="click">
+                <div class="activation-card-title">On-Click</div>
+                <div class="activation-card-desc">Drafts automatically when extension opens on a profile</div>
+              </button>
+              <button type="button" class="activation-card-btn" data-value="always_on">
+                <div class="activation-card-title">Always-On</div>
+                <div class="activation-card-desc">Contextual auto-draft in messaging or profile visit</div>
+              </button>
+              <button type="button" class="activation-card-btn" data-value="manual">
+                <div class="activation-card-title">Manual</div>
+                <div class="activation-card-desc">Generates only when you click a goal chip or send</div>
+              </button>
+            </div>
+            <input type="hidden" id="activation-mode" value="click" />
+          </div>
+
+          <!-- 3. Color Palette Highlighted Buttons (6 Themes) -->
+          <div class="settings-group">
+            <div class="group-title">Color Palette</div>
+            <div class="theme-options-grid" id="theme-btn-group">
+              <button type="button" class="theme-btn active" data-theme="pastel">Soft Pastel</button>
+              <button type="button" class="theme-btn" data-theme="slate">Dark Slate</button>
+              <button type="button" class="theme-btn" data-theme="sand">Warm Paper</button>
+              <button type="button" class="theme-btn" data-theme="sage">Calm Sage</button>
+              <button type="button" class="theme-btn" data-theme="lavender">Lavender</button>
+              <button type="button" class="theme-btn" data-theme="nordic">Nordic Frost</button>
+            </div>
+          </div>
+
+          <!-- 4. Goal Modes Manager (Turn Defaults On/Off, Add Up to 4 Custom) -->
+          <div class="settings-group">
+            <div class="group-header-row">
+              <div class="group-title">Goal Modes (Active on Front)</div>
+              <span class="quota-badge" id="custom-goals-count">0 / 4 Custom</span>
+            </div>
+            <div class="goals-manager-list" id="goals-manager-list"></div>
+            <button type="button" class="btn btn-sm btn-subtle btn-full" id="add-custom-goal-btn">
+              + Add Custom Goal (Max 10 chars)
+            </button>
+          </div>
+
+          <!-- 5. Global Persona Directive (Neural AI Only) -->
+          <div class="settings-group" id="persona-directive-group">
+            <div class="group-title">Global Persona Directive</div>
+            <div class="settings-field-hint">
+              Persistent background rule applied across messages. Available on Browser WebLLM and Anthropic Claude.
+            </div>
+            <div class="field-group full" id="persona-input-wrap">
+              <input id="custom-prompt" type="text" class="field-input"
+                placeholder="e.g. Keep under 75 words; mention I am based in London" />
+            </div>
+            <div class="settings-notice" id="free-mode-custom-notice">
+              Free Local AI uses curated deterministic heuristics. Switch to <strong>Browser WebLLM</strong> or
+              <strong>Anthropic Claude</strong> above to enable custom prompt directives and open-ended styling.
+            </div>
+          </div>
+
+          <div class="status-bar hidden" id="settings-save-status"></div>
+
+          <!-- 5. SaaS Demo Account & Access (Placed at the bottom) -->
+          <div class="settings-group auth-demo-box">
+            <div class="group-title">Account &amp; Access</div>
+            <div class="auth-card">
+              <div class="user-info-row">
+                <div class="user-avatar-demo">AD</div>
+                <div class="user-meta-demo">
+                  <div class="user-demo-name" id="demo-user-name">admin@hubloop.ai</div>
+                  <div class="tier-pill-demo">Pro Tier Active</div>
+                </div>
+              </div>
+              <div class="auth-buttons-row">
+                <button type="button" class="auth-btn-oauth" id="sign-in-linkedin-btn">
+                  <svg class="oauth-icon" width="14" height="14" viewBox="0 0 24 24" fill="#0A66C2">
+                    <path
+                      d="M19 3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14m-.5 15.5v-5.3a3.26 3.26 0 0 0-3.26-3.26c-.85 0-1.84.52-2.28 1.3v-1.11h-2.79v8.37h2.79v-4.93c0-.77.62-1.4 1.39-1.4a1.4 1.4 0 0 1 1.4 1.4v4.93h2.75M6.46 8.76a1.64 1.64 0 1 0 0-3.28 1.64 1.64 0 0 0 0 3.28m1.4 9.74v-8.37H5.06v8.37h2.8z" />
+                  </svg>
+                  <span>Sign in with LinkedIn</span>
+                </button>
+                <button type="button" class="auth-btn-oauth" id="sign-in-google-btn">
+                  <svg class="oauth-icon" width="14" height="14" viewBox="0 0 24 24">
+                    <path fill="#4285F4"
+                      d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z" />
+                    <path fill="#34A853"
+                      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.15C3.26 21.36 7.33 24 12 24z" />
+                    <path fill="#FBBC05"
+                      d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.58H1.25C.45 8.18 0 9.99 0 12s.45 3.82 1.25 5.42l4.03-3.15z" />
+                    <path fill="#EA4335"
+                      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.33 0 3.26 2.64 1.25 6.58l4.03 3.15c.95-2.83 3.6-4.98 6.72-4.98z" />
+                  </svg>
+                  <span>Sign in with Google</span>
+                </button>
+              </div>
+              <div class="logout-row">
+                <button class="btn-logout" id="logout-btn">Log out from account</button>
+              </div>
+            </div>
+          </div>
+
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Scripts loaded in correct dependency order -->
+  <script src="utils/cache.js"></script>
+  <script src="utils/profileSync.js"></script>
+  <script src="utils/pdfParser.js"></script>
+  <script src="utils/aiEngine.js"></script>
+  <script src="popup.js"></script>
+</body>
+
+</html>
