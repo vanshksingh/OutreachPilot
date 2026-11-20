@@ -1273,7 +1273,6 @@ async function handleSaveProfile() {
 
   // Serialize profile save through background queue to avoid race conditions
   let bgResponse = null;
-  let bgUnreachable = false;
   try {
     bgResponse = await new Promise((resolve, reject) => {
       chrome.runtime.sendMessage({
@@ -1281,21 +1280,17 @@ async function handleSaveProfile() {
         payload
       }, res => {
         if (chrome.runtime.lastError) {
-          bgUnreachable = true;
-          reject(new Error(chrome.runtime.lastError.message));
+          reject(new Error('Background service unreachable. Please retry.'));
         } else if (!res) {
-          bgUnreachable = true;
-          reject(new Error('No response from background service.'));
+          reject(new Error('No response from background service. Please retry.'));
         } else {
           resolve(res);
         }
       });
     });
   } catch (err) {
-    if (!bgUnreachable) {
-      showStatusBanner('profile-save-status', err.message || 'Profile save failed.', 'error');
-      return;
-    }
+    showStatusBanner('profile-save-status', err.message || 'Background service unavailable. Please retry.', 'error');
+    return;
   }
 
   if (bgResponse) {
@@ -1305,24 +1300,6 @@ async function handleSaveProfile() {
       showStatusBanner('profile-save-status', bgResponse.error || 'Failed to save profile.', 'error');
     }
     return;
-  }
-
-  // Fallback ONLY when background is genuinely unreachable
-  if (bgUnreachable) {
-    try {
-      if (typeof ProfileSync !== 'undefined' && ProfileSync.calculateProfessionalFingerprint) {
-        payload.savedProfileHash = await ProfileSync.calculateProfessionalFingerprint(approvedProfile);
-      }
-      await new Promise((resolve, reject) => {
-        chrome.storage.local.set(payload, () => {
-          if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
-          else resolve();
-        });
-      });
-      showStatusBanner('profile-save-status', 'Profile & resume saved successfully.', 'success');
-    } catch (fallbackErr) {
-      showStatusBanner('profile-save-status', 'Save failed: ' + (fallbackErr.message || 'background unreachable'), 'error');
-    }
   }
 }
 
@@ -1383,7 +1360,6 @@ async function processPdfResumeFile(file) {
 
     // Serialize resume save through background queue to avoid race conditions
     let bgResponse = null;
-    let bgUnreachable = false;
     try {
       bgResponse = await new Promise((resolve, reject) => {
         chrome.runtime.sendMessage({
@@ -1391,24 +1367,20 @@ async function processPdfResumeFile(file) {
           payload: toStore
         }, res => {
           if (chrome.runtime.lastError) {
-            bgUnreachable = true;
-            reject(new Error(chrome.runtime.lastError.message));
+            reject(new Error('Background service unreachable. Please retry.'));
           } else if (!res) {
-            bgUnreachable = true;
-            reject(new Error('No response from background service.'));
+            reject(new Error('No response from background service. Please retry.'));
           } else {
             resolve(res);
           }
         });
       });
     } catch (err) {
-      if (!bgUnreachable) {
-        if (statusEl) {
-          statusEl.textContent = err.message || 'Failed to save resume.';
-          statusEl.className = 'resume-status error';
-        }
-        return;
+      if (statusEl) {
+        statusEl.textContent = err.message || 'Background service unavailable. Please retry.';
+        statusEl.className = 'resume-status error';
       }
+      return;
     }
 
     if (bgResponse) {
@@ -1426,32 +1398,6 @@ async function processPdfResumeFile(file) {
         }
       }
       return;
-    }
-
-    // Fallback ONLY when background is genuinely unreachable
-    if (bgUnreachable) {
-      try {
-        if (typeof ProfileSync !== 'undefined' && ProfileSync.calculateProfessionalFingerprint) {
-          toStore.savedProfileHash = await ProfileSync.calculateProfessionalFingerprint(approvedProfile);
-        }
-        await new Promise((resolve, reject) => {
-          chrome.storage.local.set(toStore, () => {
-            if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
-            else resolve();
-          });
-        });
-        if (fileLabel) fileLabel.textContent = file.name;
-        if (dropArea) dropArea.classList.add('has-file');
-        if (statusEl) {
-          statusEl.textContent = `Extracted ${(resumeJson.experience || []).length} roles, ${(resumeJson.education || []).length} schools, and ${(resumeJson.skills || []).length} skills!`;
-          statusEl.className = 'resume-status success';
-        }
-      } catch (fallbackErr) {
-        if (statusEl) {
-          statusEl.textContent = 'Save failed: ' + (fallbackErr.message || 'background unreachable');
-          statusEl.className = 'resume-status error';
-        }
-      }
     }
   } catch (err) {
     if (statusEl) {

@@ -779,11 +779,28 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
       'processPdfResumeFile must display error text on background failure'
     );
 
-    // 4. Direct storage fallback must be strictly gated by bgUnreachable
+    // 4. Neither save function has a direct-storage fallback
+    assert.doesNotMatch(
+      popupCode,
+      /chrome\.storage\.local\.set\(\s*(payload|toStore)/,
+      'popup.js must NEVER write profile or resume data directly to storage'
+    );
+    assert.doesNotMatch(
+      popupCode,
+      /bgUnreachable/,
+      'popup.js must not retain bgUnreachable fallback paths for profile or resume saves'
+    );
+
+    // 5. Background unreachable or no response prompts user to retry
     assert.match(
       popupCode,
-      /if\s*\(\s*bgUnreachable\s*\)/,
-      'Direct storage fallback must only execute when background service worker is genuinely unreachable'
+      /Background service unreachable\. Please retry\./,
+      'popup.js must ask user to retry when background service is unreachable'
+    );
+    assert.match(
+      popupCode,
+      /No response from background service\. Please retry\./,
+      'popup.js must ask user to retry when background service returns no response'
     );
   });
 
