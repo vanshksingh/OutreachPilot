@@ -114,7 +114,6 @@ const ProfileSync = (() => {
     let s = cleanLower(title);
     s = s.replace(/\b(sr|snr)\b\.?/gi, 'senior')
          .replace(/\b(jr)\b\.?/gi, 'junior')
-         .replace(/\b(lead|staff|principal)\b/gi, '')
          .replace(/[^\w\s]/g, ' ')
          .replace(/\s+/g, ' ')
          .trim();
@@ -136,6 +135,26 @@ const ProfileSync = (() => {
     return intersection.length >= Math.min(tokens1.length, tokens2.length) && intersection.length >= 2;
   }
 
+  function areDurationsCompatible(d1, d2) {
+    if (!d1 || !d2) return true;
+    const s1 = cleanLower(d1);
+    const s2 = cleanLower(d2);
+    if (s1 === s2) return true;
+
+    const isCurrent1 = s1.includes('present') || s1.includes('current');
+    const isCurrent2 = s2.includes('present') || s2.includes('current');
+    if (isCurrent1 && isCurrent2) return true;
+
+    const years1 = s1.match(/\b(19\d\d|20\d\d)\b/g);
+    const years2 = s2.match(/\b(19\d\d|20\d\d)\b/g);
+    if (years1 && years2) {
+      const set2 = new Set(years2);
+      if (years1.some(y => set2.has(y))) return true;
+      return false;
+    }
+    return true;
+  }
+
   function isExperienceMatch(exp1, exp2) {
     if (!exp1 || !exp2) return false;
     const coMatch = areCompaniesMatching(exp1.company, exp2.company);
@@ -143,19 +162,80 @@ const ProfileSync = (() => {
     return coMatch && titleMatch;
   }
 
+  /**
+   * Dual representation normalizer for education entries (scraper strings & resume objects)
+   */
+  function normalizeEducation(entry) {
+    if (!entry) return { institution: '', degree: '', year: '', raw: '' };
+    if (typeof entry === 'object' && entry !== null) {
+      const inst = clean(entry.institution || entry.school || '');
+      const deg = clean(entry.degree || '');
+      const yr = clean(entry.year || '');
+      const raw = [inst, deg].filter(Boolean).join(' - ') || inst;
+      return { institution: inst, degree: deg, year: yr, raw };
+    }
+    const raw = clean(entry);
+    let institution = '';
+    let degree = '';
+
+    if (raw.includes(' - ')) {
+      const parts = raw.split(/\s+-\s+/);
+      institution = clean(parts[0]);
+      degree = clean(parts.slice(1).join(' - '));
+    } else if (/\bat\b/i.test(raw)) {
+      const parts = raw.split(/\s+at\s+/i);
+      degree = clean(parts[0]);
+      institution = clean(parts.slice(1).join(' at '));
+    } else if (raw.includes(', ')) {
+      const parts = raw.split(/,\s+/);
+      if (/university|college|school|institute|academy|polytechnic/i.test(parts[0])) {
+        institution = clean(parts[0]);
+        degree = clean(parts.slice(1).join(', '));
+      } else if (/university|college|school|institute|academy|polytechnic/i.test(parts[1])) {
+        degree = clean(parts[0]);
+        institution = clean(parts.slice(1).join(', '));
+      } else {
+        institution = clean(parts[0]);
+        degree = clean(parts.slice(1).join(', '));
+      }
+    } else {
+      institution = raw;
+      degree = '';
+    }
+
+    return { institution, degree, year: '', raw };
+  }
+
   function isEducationMatch(edu1, edu2) {
     if (!edu1 || !edu2) return false;
-    const inst1 = cleanLower(typeof edu1 === 'string' ? edu1 : (edu1.institution || edu1.school || ''));
-    const inst2 = cleanLower(typeof edu2 === 'string' ? edu2 : (edu2.institution || edu2.school || ''));
-    const deg1 = cleanLower(typeof edu1 === 'string' ? '' : (edu1.degree || ''));
-    const deg2 = cleanLower(typeof edu2 === 'string' ? '' : (edu2.degree || ''));
+    const n1 = normalizeEducation(edu1);
+    const n2 = normalizeEducation(edu2);
 
-    if (inst1 && inst2 && (inst1.includes(inst2) || inst2.includes(inst1))) {
-      return true;
+    const inst1 = cleanLower(n1.institution);
+    const inst2 = cleanLower(n2.institution);
+    if (!inst1 || !inst2) return false;
+
+    if (inst1 === inst2) return true;
+
+    // Substring matching when institution name is sufficiently specific
+    if (inst1.length >= 4 && inst2.length >= 4) {
+      if (inst1.includes(inst2) || inst2.includes(inst1)) {
+        return true;
+      }
     }
-    if (deg1 && deg2 && deg1 === deg2 && inst1 && inst2) {
-      return true;
+
+    // Token-based matching without common stop words
+    const stopWords = /^(of|the|at|and|for|in|university|college|school|institute|academy)$/i;
+    const tokens1 = inst1.split(/[\s,.-]+/).filter(t => t.length > 2 && !stopWords.test(t));
+    const tokens2 = inst2.split(/[\s,.-]+/).filter(t => t.length > 2 && !stopWords.test(t));
+    if (tokens1.length > 0 && tokens2.length > 0) {
+      const set2 = new Set(tokens2);
+      const shared = tokens1.filter(t => set2.has(t));
+      if (shared.length > 0 && shared.length === Math.min(tokens1.length, tokens2.length)) {
+        return true;
+      }
     }
+
     return false;
   }
 
@@ -427,7 +507,11 @@ const ProfileSync = (() => {
   function parseEditedEducation(customVal, originalEntry = {}) {
     if (!customVal || typeof customVal !== 'string') return originalEntry;
     const entry = typeof originalEntry === 'object' && originalEntry !== null ? { ...originalEntry } : { degree: '', institution: String(originalEntry || '') };
-    if (customVal.includes(' at ')) {
+    if (customVal.includes(' - ')) {
+      const parts = customVal.split(/\s+-\s+/);
+      entry.institution = clean(parts[0]);
+      entry.degree = clean(parts.slice(1).join(' - '));
+    } else if (customVal.includes(' at ')) {
       const parts = customVal.split(/\s+at\s+/i);
       entry.degree = clean(parts[0]);
       entry.institution = clean(parts.slice(1).join(' at '));
@@ -574,15 +658,60 @@ const ProfileSync = (() => {
     const newExps = observed.experienceEntries || observed.experience || [];
 
     if (expMeta.status === 'extracted') {
-      // Find ADD and UPDATE
-      for (const newExp of newExps) {
+      const matchedOldIndices = new Set();
+      const newExpMatches = new Map(); // newExp -> { type: 'EXACT' | 'TITLE_UPDATE', match: oldExp }
+
+      // Pass 1: Exact / normalized title & company match
+      for (let i = 0; i < newExps.length; i++) {
+        const newExp = newExps[i];
         if (!newExp.title && !newExp.company) continue;
 
-        // Matching with conservative company & title normalization
-        const match = oldExps.find(oldExp => isExperienceMatch(oldExp, newExp));
-        const entryId = generateEntryId('exp', newExp);
+        const oldIdx = oldExps.findIndex((oldExp, idx) => !matchedOldIndices.has(idx) && isExperienceMatch(oldExp, newExp));
+        if (oldIdx >= 0) {
+          matchedOldIndices.add(oldIdx);
+          newExpMatches.set(newExp, { type: 'EXACT', match: oldExps[oldIdx] });
+        }
+      }
 
-        if (!match) {
+      // Pass 2: Conservative position matching for changed title at same company
+      for (let i = 0; i < newExps.length; i++) {
+        const newExp = newExps[i];
+        if (!newExp.title && !newExp.company) continue;
+        if (newExpMatches.has(newExp)) continue;
+
+        // Find candidate at same company that has not been matched yet
+        const candidates = [];
+        for (let j = 0; j < oldExps.length; j++) {
+          if (matchedOldIndices.has(j)) continue;
+          const oldExp = oldExps[j];
+          if (areCompaniesMatching(oldExp.company, newExp.company)) {
+            candidates.push({ idx: j, exp: oldExp });
+          }
+        }
+
+        if (candidates.length > 0) {
+          let chosen = null;
+          const durMatch = candidates.find(c => areDurationsCompatible(c.exp.duration, newExp.duration));
+          if (durMatch) {
+            chosen = durMatch;
+          } else if (candidates.length === 1 && (!clean(newExp.duration) || !clean(candidates[0].exp.duration))) {
+            chosen = candidates[0];
+          }
+
+          if (chosen) {
+            matchedOldIndices.add(chosen.idx);
+            newExpMatches.set(newExp, { type: 'TITLE_UPDATE', match: chosen.exp });
+          }
+        }
+      }
+
+      // Generate diffs for each newExp
+      for (const newExp of newExps) {
+        if (!newExp.title && !newExp.company) continue;
+        const entryId = generateEntryId('exp', newExp);
+        const matchInfo = newExpMatches.get(newExp);
+
+        if (!matchInfo) {
           // ADD: New experience entry detected
           if (!wasDismissed(entryId, 'experience', 'ADD', newExp)) {
             diffs.push({
@@ -596,8 +725,9 @@ const ProfileSync = (() => {
               status: 'pending'
             });
           }
-        } else {
-          // UPDATE: Check if duration or title or bullets changed
+        } else if (matchInfo.type === 'EXACT') {
+          // UPDATE: Check if duration changed
+          const match = matchInfo.match;
           const durChanged = clean(newExp.duration) && clean(match.duration) && clean(newExp.duration) !== clean(match.duration);
           if (durChanged) {
             const updId = `upd_${entryId}`;
@@ -610,6 +740,33 @@ const ProfileSync = (() => {
                 oldVal: match.duration || 'Unspecified',
                 newVal: newExp.duration,
                 entry: newExp,
+                oldEntry: match,
+                status: 'pending'
+              });
+            }
+          }
+        } else if (matchInfo.type === 'TITLE_UPDATE') {
+          // UPDATE: Title changed (and possibly duration as well) at same company
+          const match = matchInfo.match;
+          const hasTitleChange = cleanLower(match.title) !== cleanLower(newExp.title);
+          const hasDurChange = clean(newExp.duration) && clean(match.duration) && clean(newExp.duration) !== clean(match.duration);
+          if (hasTitleChange || hasDurChange) {
+            const updId = `upd_${entryId}`;
+            if (!wasDismissed(updId, 'experience', 'UPDATE', newExp)) {
+              const label = hasTitleChange && hasDurChange
+                ? `Updated Role & Duration: ${newExp.company}`
+                : hasTitleChange
+                  ? `Updated Role Title: ${newExp.company}`
+                  : `Updated Position Duration: ${newExp.company}`;
+              diffs.push({
+                id: updId,
+                type: 'UPDATE',
+                section: 'experience',
+                label,
+                oldVal: `${match.title || 'Role'}${match.duration ? ' (' + match.duration + ')' : ''}`,
+                newVal: `${newExp.title || 'Role'}${newExp.duration ? ' (' + newExp.duration + ')' : ''}`,
+                entry: newExp,
+                oldEntry: match,
                 status: 'pending'
               });
             }
@@ -618,28 +775,25 @@ const ProfileSync = (() => {
       }
 
       // Check for DELETE (Confirmed removals only when extraction completeness is established and high confidence >= 0.8)
-      // Allows detecting deletion even when newExps has 0 entries (all removed), but NEVER on partial scrapes
       const isExpComplete = expMeta.isComplete !== false && expMeta.status === 'extracted';
       if (isExpComplete && expMeta.confidence >= 0.8 && oldExps.length > 0) {
-        for (const oldExp of oldExps) {
-          const stillExists = newExps.some(newExp =>
-            isExperienceMatch(oldExp, newExp) ||
-            areCompaniesMatching(oldExp.company, newExp.company)
-          );
-
-          if (!stillExists && oldExp.company) {
-            const delId = `del_${generateEntryId('exp', oldExp)}`;
-            if (!wasDismissed(delId, 'experience', 'DELETE', oldExp)) {
-              diffs.push({
-                id: delId,
-                type: 'DELETE',
-                section: 'experience',
-                label: `Removed Position: ${oldExp.title} at ${oldExp.company}`,
-                oldVal: `${oldExp.title} at ${oldExp.company}`,
-                newVal: 'Removed from LinkedIn profile',
-                entry: oldExp,
-                status: 'pending'
-              });
+        for (let j = 0; j < oldExps.length; j++) {
+          if (!matchedOldIndices.has(j)) {
+            const oldExp = oldExps[j];
+            if (oldExp && oldExp.company) {
+              const delId = `del_${generateEntryId('exp', oldExp)}`;
+              if (!wasDismissed(delId, 'experience', 'DELETE', oldExp)) {
+                diffs.push({
+                  id: delId,
+                  type: 'DELETE',
+                  section: 'experience',
+                  label: `Removed Position: ${oldExp.title} at ${oldExp.company}`,
+                  oldVal: `${oldExp.title} at ${oldExp.company}`,
+                  newVal: 'Removed from LinkedIn profile',
+                  entry: oldExp,
+                  status: 'pending'
+                });
+              }
             }
           }
         }
@@ -652,16 +806,26 @@ const ProfileSync = (() => {
     const newEdus = observed.educationEntries || observed.education || [];
 
     if (eduMeta.status === 'extracted') {
+      const matchedOldEduIndices = new Set();
+
       for (const newEdu of newEdus) {
-        const newInst = cleanLower(typeof newEdu === 'string' ? newEdu : (newEdu.institution || newEdu.school || ''));
-        if (!newInst) continue;
+        const nNew = normalizeEducation(newEdu);
+        if (!nNew.institution) continue;
 
-        const match = oldEdus.find(oldEdu => isEducationMatch(oldEdu, newEdu));
+        let matchIdx = -1;
+        for (let j = 0; j < oldEdus.length; j++) {
+          if (!matchedOldEduIndices.has(j) && isEducationMatch(oldEdus[j], newEdu)) {
+            matchIdx = j;
+            break;
+          }
+        }
 
-        if (!match) {
+        if (matchIdx < 0) {
           const eduId = generateEntryId('edu', newEdu);
           if (!wasDismissed(eduId, 'education', 'ADD', newEdu)) {
-            const displayVal = typeof newEdu === 'string' ? newEdu : `${newEdu.degree ? newEdu.degree + ' at ' : ''}${newEdu.institution || 'School'}`;
+            const displayVal = typeof newEdu === 'string'
+              ? newEdu
+              : `${nNew.degree ? nNew.degree + ' at ' : ''}${nNew.institution || 'School'}`;
             diffs.push({
               id: eduId,
               type: 'ADD',
@@ -674,20 +838,26 @@ const ProfileSync = (() => {
             });
           }
         } else {
+          matchedOldEduIndices.add(matchIdx);
+          const match = oldEdus[matchIdx];
+          const nOld = normalizeEducation(match);
+
           // Check for Education UPDATE (degree or field change)
-          const oldDeg = clean(typeof match === 'string' ? '' : (match.degree || ''));
-          const newDeg = clean(typeof newEdu === 'string' ? '' : (newEdu.degree || ''));
+          const oldDeg = clean(nOld.degree);
+          const newDeg = clean(nNew.degree);
           if (oldDeg && newDeg && cleanLower(oldDeg) !== cleanLower(newDeg)) {
             const updEduId = `upd_${generateEntryId('edu', newEdu)}`;
             if (!wasDismissed(updEduId, 'education', 'UPDATE', newEdu)) {
+              const displayInst = nNew.institution || nOld.institution || 'School';
               diffs.push({
                 id: updEduId,
                 type: 'UPDATE',
                 section: 'education',
-                label: `Updated Degree: ${newEdu.institution || newEdu.school || 'School'}`,
-                oldVal: typeof match === 'string' ? match : `${oldDeg} at ${match.institution || match.school || 'School'}`,
-                newVal: typeof newEdu === 'string' ? newEdu : `${newDeg} at ${newEdu.institution || newEdu.school || 'School'}`,
+                label: `Updated Degree: ${displayInst}`,
+                oldVal: oldDeg ? `${oldDeg} at ${displayInst}` : (typeof match === 'string' ? match : displayInst),
+                newVal: newDeg ? `${newDeg} at ${displayInst}` : (typeof newEdu === 'string' ? newEdu : displayInst),
                 entry: newEdu,
+                oldEntry: match,
                 status: 'pending'
               });
             }
@@ -698,12 +868,15 @@ const ProfileSync = (() => {
       // Check for Education DELETE when extraction completeness is established and high confidence >= 0.8
       const isEduComplete = eduMeta.isComplete !== false && eduMeta.status === 'extracted';
       if (isEduComplete && eduMeta.confidence >= 0.8 && oldEdus.length > 0) {
-        for (const oldEdu of oldEdus) {
-          const stillExists = newEdus.some(newEdu => isEducationMatch(oldEdu, newEdu));
-          if (!stillExists) {
+        for (let j = 0; j < oldEdus.length; j++) {
+          if (!matchedOldEduIndices.has(j)) {
+            const oldEdu = oldEdus[j];
             const delEduId = `del_${generateEntryId('edu', oldEdu)}`;
             if (!wasDismissed(delEduId, 'education', 'DELETE', oldEdu)) {
-              const displayVal = typeof oldEdu === 'string' ? oldEdu : `${oldEdu.degree ? oldEdu.degree + ' at ' : ''}${oldEdu.institution || 'School'}`;
+              const nOld = normalizeEducation(oldEdu);
+              const displayVal = typeof oldEdu === 'string'
+                ? oldEdu
+                : `${nOld.degree ? nOld.degree + ' at ' : ''}${nOld.institution || 'School'}`;
               diffs.push({
                 id: delEduId,
                 type: 'DELETE',
@@ -743,9 +916,9 @@ const ProfileSync = (() => {
         }
       }
 
-      // Check for removed skills when extraction is complete and high confidence
-      const isSkillsComplete = skillsMeta.isComplete !== false && skillsMeta.status === 'extracted';
-      if (isSkillsComplete && skillsMeta.confidence >= 0.8 && (approved.skills || []).length > 0) {
+      // Check for removed skills ONLY when extraction completeness is explicitly established and high confidence >= 0.85
+      const isSkillsComplete = skillsMeta.isComplete === true && skillsMeta.status === 'extracted';
+      if (isSkillsComplete && skillsMeta.confidence >= 0.85 && (approved.skills || []).length > 0) {
         const newSkillSet = new Set(newSkills.map(cleanLower));
         const removedSkills = (approved.skills || []).filter(s => s && !newSkillSet.has(cleanLower(s)));
         if (removedSkills.length > 0) {
@@ -845,6 +1018,7 @@ const ProfileSync = (() => {
 
           // Update in resumeJson.experience
           const rIndex = updatedResume.experience.findIndex(e =>
+            (change.oldEntry && (isExperienceMatch(e, change.oldEntry) || (cleanLower(e.company) === cleanLower(change.oldEntry.company) && cleanLower(e.title) === cleanLower(change.oldEntry.title)))) ||
             isExperienceMatch(e, change.entry) ||
             (cleanLower(e.company) === cleanLower(change.entry.company) && cleanLower(e.title) === cleanLower(change.entry.title))
           );
@@ -856,6 +1030,7 @@ const ProfileSync = (() => {
 
           // Dual-representation consistency fix: Update in approvedProfile.experienceEntries
           const aIndex = updatedApproved.experienceEntries.findIndex(e =>
+            (change.oldEntry && (isExperienceMatch(e, change.oldEntry) || (cleanLower(e.company) === cleanLower(change.oldEntry.company) && cleanLower(e.title) === cleanLower(change.oldEntry.title)))) ||
             isExperienceMatch(e, change.entry) ||
             (cleanLower(e.company) === cleanLower(change.entry.company) && cleanLower(e.title) === cleanLower(change.entry.title))
           );
@@ -865,11 +1040,12 @@ const ProfileSync = (() => {
             updatedApproved.experienceEntries.unshift(updatedEntry);
           }
         } else if (change.type === 'DELETE' && change.entry) {
+          const matchTarget = change.entry;
           updatedResume.experience = updatedResume.experience.filter(e =>
-            !(isExperienceMatch(e, change.entry) || (cleanLower(e.company) === cleanLower(change.entry.company) && cleanLower(e.title) === cleanLower(change.entry.title)))
+            !(isExperienceMatch(e, matchTarget) || (cleanLower(e.company) === cleanLower(matchTarget.company) && cleanLower(e.title) === cleanLower(matchTarget.title)))
           );
           updatedApproved.experienceEntries = updatedApproved.experienceEntries.filter(e =>
-            !(isExperienceMatch(e, change.entry) || (cleanLower(e.company) === cleanLower(change.entry.company) && cleanLower(e.title) === cleanLower(change.entry.title)))
+            !(isExperienceMatch(e, matchTarget) || (cleanLower(e.company) === cleanLower(matchTarget.company) && cleanLower(e.title) === cleanLower(matchTarget.title)))
           );
         }
         break;
@@ -878,33 +1054,51 @@ const ProfileSync = (() => {
         if (!updatedResume.education) updatedResume.education = [];
         if (!updatedApproved.educationEntries) updatedApproved.educationEntries = [];
 
+        const nEntry = normalizeEducation(change.entry);
+        let newEduObj = {
+          institution: nEntry.institution || (typeof change.entry === 'string' ? change.entry : ''),
+          degree: nEntry.degree || '',
+          year: typeof change.entry === 'object' && change.entry ? (change.entry.year || '') : ''
+        };
+        if (customNewVal) {
+          newEduObj = parseEditedEducation(customNewVal, newEduObj);
+        }
+
+        const matchTarget = change.oldEntry || change.entry;
+
         if (change.type === 'ADD' && change.entry) {
-          let newEdu = typeof change.entry === 'object' && change.entry !== null ? { ...change.entry } : { degree: '', institution: String(valueToApply) };
-          if (customNewVal) {
-            newEdu = parseEditedEducation(customNewVal, newEdu);
-          }
-          updatedResume.education.push(newEdu);
-          updatedApproved.educationEntries.push(newEdu);
+          updatedResume.education.push(newEduObj);
+          const approvedVal = typeof change.entry === 'string' && !customNewVal
+            ? change.entry
+            : newEduObj;
+          updatedApproved.educationEntries.push(approvedVal);
         } else if (change.type === 'UPDATE' && change.entry) {
-          let updatedEdu = typeof change.entry === 'object' && change.entry !== null ? { ...change.entry } : { degree: '', institution: String(valueToApply) };
-          if (customNewVal) {
-            updatedEdu = parseEditedEducation(customNewVal, updatedEdu);
-          }
-          const rIdx = updatedResume.education.findIndex(e => isEducationMatch(e, change.entry));
+          // 1. Update in resumeJson.education (structured object)
+          const rIdx = updatedResume.education.findIndex(e => isEducationMatch(e, matchTarget));
           if (rIdx >= 0) {
-            updatedResume.education[rIdx] = { ...updatedResume.education[rIdx], ...updatedEdu };
+            const existing = updatedResume.education[rIdx];
+            updatedResume.education[rIdx] = typeof existing === 'object' && existing !== null
+              ? { ...existing, ...newEduObj }
+              : newEduObj;
           } else {
-            updatedResume.education.push(updatedEdu);
+            updatedResume.education.push(newEduObj);
           }
-          const aIdx = updatedApproved.educationEntries.findIndex(e => isEducationMatch(e, change.entry));
+
+          // 2. Update in approvedProfile.educationEntries
+          const aIdx = updatedApproved.educationEntries.findIndex(e => isEducationMatch(e, matchTarget));
           if (aIdx >= 0) {
-            updatedApproved.educationEntries[aIdx] = { ...updatedApproved.educationEntries[aIdx], ...updatedEdu };
+            const existing = updatedApproved.educationEntries[aIdx];
+            if (typeof existing === 'string') {
+              updatedApproved.educationEntries[aIdx] = customNewVal || (newEduObj.degree ? `${newEduObj.institution} - ${newEduObj.degree}` : newEduObj.institution);
+            } else {
+              updatedApproved.educationEntries[aIdx] = { ...existing, ...newEduObj };
+            }
           } else {
-            updatedApproved.educationEntries.push(updatedEdu);
+            updatedApproved.educationEntries.push(typeof change.entry === 'string' && !customNewVal ? change.entry : newEduObj);
           }
         } else if (change.type === 'DELETE' && change.entry) {
-          updatedResume.education = updatedResume.education.filter(e => !isEducationMatch(e, change.entry));
-          updatedApproved.educationEntries = updatedApproved.educationEntries.filter(e => !isEducationMatch(e, change.entry));
+          updatedResume.education = updatedResume.education.filter(e => !isEducationMatch(e, matchTarget));
+          updatedApproved.educationEntries = updatedApproved.educationEntries.filter(e => !isEducationMatch(e, matchTarget));
         }
         break;
       }
@@ -1018,6 +1212,7 @@ const ProfileSync = (() => {
     normalizeTitle,
     areTitlesMatching,
     isExperienceMatch,
+    normalizeEducation,
     isEducationMatch,
     isFeedPostOrSpam,
     filterEligibleDiffs,

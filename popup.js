@@ -407,7 +407,7 @@ async function checkCurrentPageAndAutoActivate() {
 
     const settings = await loadStoredSettings();
     const mode = settings.activationMode || 'click';
-    const isAutoMode = (mode === 'click');
+    const isAutoMode = (mode !== 'manual');
 
     if (isAutoMode && isProfilePage) {
       startLoaderAnimation();
@@ -1271,7 +1271,26 @@ async function handleSaveProfile() {
   if (payload.resumeJson?.skills) approvedProfile.skills = payload.resumeJson.skills;
   payload.approvedProfile = approvedProfile;
 
-  await new Promise(r => chrome.storage.local.set(payload, r));
+  // Serialize profile save through background queue to avoid race conditions
+  try {
+    const bgResponse = await new Promise(resolve => {
+      chrome.runtime.sendMessage({
+        type: 'SAVE_PROFILE',
+        payload
+      }, res => {
+        if (chrome.runtime.lastError) {
+          resolve({ success: false, error: chrome.runtime.lastError.message });
+        } else {
+          resolve(res || { success: true });
+        }
+      });
+    });
+    if (bgResponse && bgResponse.success === false) {
+      await new Promise(r => chrome.storage.local.set(payload, r));
+    }
+  } catch (_) {
+    await new Promise(r => chrome.storage.local.set(payload, r));
+  }
   showStatusBanner('profile-save-status', 'Profile & resume saved successfully.', 'success');
 }
 
@@ -1330,7 +1349,26 @@ async function processPdfResumeFile(file) {
     if (resumeJson.skills) approvedProfile.skills = resumeJson.skills;
     toStore.approvedProfile = approvedProfile;
 
-    await new Promise(r => chrome.storage.local.set(toStore, r));
+    // Serialize resume save through background queue to avoid race conditions
+    try {
+      const bgResponse = await new Promise(resolve => {
+        chrome.runtime.sendMessage({
+          type: 'SAVE_RESUME',
+          payload: toStore
+        }, res => {
+          if (chrome.runtime.lastError) {
+            resolve({ success: false, error: chrome.runtime.lastError.message });
+          } else {
+            resolve(res || { success: true });
+          }
+        });
+      });
+      if (bgResponse && bgResponse.success === false) {
+        await new Promise(r => chrome.storage.local.set(toStore, r));
+      }
+    } catch (_) {
+      await new Promise(r => chrome.storage.local.set(toStore, r));
+    }
 
     if (fileLabel) fileLabel.textContent = file.name;
     if (dropArea) dropArea.classList.add('has-file');
@@ -2003,7 +2041,8 @@ async function loadStoredState() {
   }
   checkWebLlmModelStatus();
 
-  const activationMode = s.activationMode === 'manual' ? 'manual' : 'click';
+  const isAuto = s.activationMode !== 'manual';
+  const activationMode = isAuto ? 'click' : 'manual';
   const activationToggle = document.getElementById('activation-mode-toggle');
   const hiddenActivationInput = document.getElementById('activation-mode');
   const activationDesc = document.getElementById('activation-mode-desc');
@@ -2011,10 +2050,10 @@ async function loadStoredState() {
     hiddenActivationInput.value = activationMode;
   }
   if (activationToggle) {
-    activationToggle.checked = (activationMode === 'click');
+    activationToggle.checked = isAuto;
   }
   if (activationDesc) {
-    activationDesc.textContent = (activationMode === 'click')
+    activationDesc.textContent = isAuto
       ? 'Auto-draft when extension opens on a profile'
       : 'Manual only — generate when you click a goal chip';
   }

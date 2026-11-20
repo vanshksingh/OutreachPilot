@@ -644,4 +644,107 @@ describe('ProfileSync & Fingerprinting Test Suite', () => {
     assert.equal(diffsFailed.length, 0, 'Failed extraction must NEVER propose deletion');
   });
 
+  it('suppresses skills DELETE when skills extraction completeness cannot be established, but allows ADD', () => {
+    const approved = {
+      skills: ['Python', 'Docker', 'Kubernetes', 'Go']
+    };
+    const observedPartial = {
+      skills: ['Python', 'Rust']
+    };
+
+    const diffsPartial = ProfileSync.computeProfileDiff(approved, observedPartial, {
+      sectionMeta: { skills: { status: 'extracted', confidence: 0.75, isComplete: false } }
+    });
+    const addSkill = diffsPartial.find(d => d.section === 'skills' && d.type === 'ADD');
+    const delSkill = diffsPartial.find(d => d.section === 'skills' && d.type === 'DELETE');
+    assert.ok(addSkill, 'Should detect new skill ADD even in partial scrape');
+    assert.equal(delSkill, undefined, 'Must suppress skills DELETE when isComplete is false');
+
+    const diffsComplete = ProfileSync.computeProfileDiff(approved, observedPartial, {
+      sectionMeta: { skills: { status: 'extracted', confidence: 0.90, isComplete: true } }
+    });
+    const delSkillComplete = diffsComplete.find(d => d.section === 'skills' && d.type === 'DELETE');
+    assert.ok(delSkillComplete, 'Should detect skills DELETE when extraction is certified complete');
+  });
+
+  it('correctly detects Education UPDATE when scraper produces string entries and updates both representations', () => {
+    const approved = {
+      educationEntries: [
+        { institution: 'Stanford University', degree: 'B.S. Computer Science' }
+      ]
+    };
+    const resume = {
+      education: [
+        { institution: 'Stanford University', degree: 'B.S. Computer Science' }
+      ]
+    };
+    const observed = {
+      educationEntries: [
+        'Stanford University - M.S. Computer Science'
+      ]
+    };
+
+    const diffs = ProfileSync.computeProfileDiff(approved, observed, {
+      sectionMeta: { education: { status: 'extracted', confidence: 0.9, isComplete: true } }
+    });
+
+    const upd = diffs.find(d => d.section === 'education' && d.type === 'UPDATE');
+    const add = diffs.find(d => d.section === 'education' && d.type === 'ADD');
+    const del = diffs.find(d => d.section === 'education' && d.type === 'DELETE');
+
+    assert.ok(upd, 'Should generate an UPDATE for changed degree at same institution');
+    assert.equal(add, undefined, 'Must NOT generate ADD when matching institution');
+    assert.equal(del, undefined, 'Must NOT generate DELETE when matching institution');
+
+    const result = ProfileSync.applyApprovedChange(approved, resume, upd);
+    assert.equal(result.resumeJson.education[0].degree, 'M.S. Computer Science');
+    assert.equal(result.approvedProfile.educationEntries[0].degree, 'M.S. Computer Science');
+  });
+
+  it('detects experience UPDATE when job title changes at the same company and preserves seniority words', () => {
+    assert.match(ProfileSync.normalizeTitle('Principal Software Engineer'), /principal/);
+    assert.match(ProfileSync.normalizeTitle('Lead Frontend Architect'), /lead/);
+    assert.match(ProfileSync.normalizeTitle('Staff Infrastructure Engineer'), /staff/);
+
+    const approved = {
+      experienceEntries: [
+        { title: 'Software Engineer', company: 'Stripe', duration: '2020 - 2022' },
+        { title: 'Systems Analyst', company: 'Oracle', duration: '2018 - 2020' }
+      ]
+    };
+    const resume = {
+      experience: [
+        { title: 'Software Engineer', company: 'Stripe', duration: '2020 - 2022' },
+        { title: 'Systems Analyst', company: 'Oracle', duration: '2018 - 2020' }
+      ]
+    };
+
+    const observed = {
+      experienceEntries: [
+        { title: 'Lead Software Engineer', company: 'Stripe', duration: '2020 - Present' },
+        { title: 'Systems Analyst', company: 'Oracle', duration: '2018 - 2020' }
+      ]
+    };
+
+    const diffs = ProfileSync.computeProfileDiff(approved, observed, {
+      sectionMeta: { experience: { status: 'extracted', confidence: 0.95, isComplete: true } }
+    });
+
+    const upd = diffs.find(d => d.section === 'experience' && d.type === 'UPDATE');
+    const add = diffs.find(d => d.section === 'experience' && d.type === 'ADD');
+    const del = diffs.find(d => d.section === 'experience' && d.type === 'DELETE');
+
+    assert.ok(upd, 'Should generate an UPDATE when title changes at the same company');
+    assert.equal(add, undefined, 'Must NOT generate an ADD for title change at same company');
+    assert.equal(del, undefined, 'Must NOT generate a DELETE for title change at same company');
+
+    const res = ProfileSync.applyApprovedChange(approved, resume, upd);
+    assert.equal(res.resumeJson.experience[0].title, 'Lead Software Engineer');
+    assert.equal(res.resumeJson.experience[0].duration, '2020 - Present');
+    assert.equal(res.approvedProfile.experienceEntries[0].title, 'Lead Software Engineer');
+    assert.equal(res.approvedProfile.experienceEntries[0].duration, '2020 - Present');
+    assert.equal(res.resumeJson.experience.length, 2);
+    assert.equal(res.resumeJson.experience[1].company, 'Oracle');
+  });
+
 });

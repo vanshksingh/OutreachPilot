@@ -51,7 +51,8 @@
         cleanupLifecycle();
         return null;
       }
-      return null;
+      console.warn('[Hubloop] Runtime messaging warning:', msg);
+      return { error: msg };
     }
   }
 
@@ -470,7 +471,9 @@
           action: 'ownProfileDetected',
           data: profile
         });
-      } catch (_) { }
+      } catch (err) {
+        console.warn('[Hubloop] Own profile detection error:', err?.message || err);
+      }
     } else if (window.location.href.includes('/in/') || window.location.href.includes('/messaging/')) {
       await safeSendMessage({
         action: 'contextualIntentDetected',
@@ -903,9 +906,15 @@
     const skills = [];
     let skillsStatus = 'not_found';
     let skillsConfidence = 0.0;
+    let hasShowAllSkills = false;
 
     const skillsSection = getSection('Skills');
     if (skillsSection) {
+      hasShowAllSkills = Boolean(
+        skillsSection.querySelector('a[href*="/details/skills"], button[aria-label*="skill" i], .pvs-list__footer, [data-view-name*="show-all"]') ||
+        Array.from(skillsSection.querySelectorAll('a, button, span')).some(el => /show all \d+ skills|show all skills|see all \d+ skills|see all skills/i.test(el.innerText || ''))
+      );
+
       const texts = getSectionTexts(skillsSection);
       texts.filter(t =>
         t !== 'Skills' &&
@@ -916,7 +925,7 @@
 
       if (skills.length > 0) {
         skillsStatus = 'extracted';
-        skillsConfidence = 0.90;
+        skillsConfidence = hasShowAllSkills ? 0.75 : 0.90;
       } else {
         skillsStatus = 'failed';
         skillsConfidence = 0.3;
@@ -955,7 +964,7 @@
     const sectionMeta = {
       experience: { data: experienceEntries, status: expStatus, confidence: expConfidence, isComplete: expStatus === 'extracted' && !hasShowAllExp },
       education: { data: educationEntries, status: eduStatus, confidence: eduConfidence, isComplete: eduStatus === 'extracted' && !hasShowAllEdu },
-      skills: { data: skills, status: skillsStatus, confidence: skillsConfidence, isComplete: skillsStatus === 'extracted' },
+      skills: { data: skills, status: skillsStatus, confidence: skillsConfidence, isComplete: skillsStatus === 'extracted' && !hasShowAllSkills },
       about: { data: about, status: aboutStatus, confidence: aboutConfidence, isComplete: true }
     };
 

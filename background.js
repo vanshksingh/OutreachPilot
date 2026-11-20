@@ -69,6 +69,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message.type === 'SAVE_PROFILE') {
+    handleSaveProfileBackground(message.payload, sendResponse);
+    return true;
+  }
+
+  if (message.type === 'SAVE_RESUME') {
+    handleSaveResumeBackground(message.payload, sendResponse);
+    return true;
+  }
+
   if (message.type === 'SAVE_RECENT') {
     Cache.addContact(message.payload).then(() => {
       sendResponse({ status: 'saved' });
@@ -463,6 +473,100 @@ async function handleResetProfile(sendResponse) {
   });
 }
 
+async function handleSaveProfileBackground(payload = {}, sendResponse) {
+  runSequentially(async () => {
+    try {
+      const stored = await new Promise(r => chrome.storage.local.get([
+        'approvedProfile', 'userName', 'userBio', 'resumeJson'
+      ], r));
+      const approvedProfile = stored.approvedProfile || {};
+
+      if (payload.userName !== undefined) {
+        approvedProfile.name = payload.userName;
+        approvedProfile.userName = payload.userName;
+      }
+      if (payload.userBio !== undefined) {
+        approvedProfile.about = payload.userBio;
+        approvedProfile.userBio = payload.userBio;
+      }
+      if (payload.resumeJson?.experience) {
+        approvedProfile.experienceEntries = payload.resumeJson.experience;
+      }
+      if (payload.resumeJson?.education) {
+        approvedProfile.educationEntries = payload.resumeJson.education;
+      }
+      if (payload.resumeJson?.skills) {
+        approvedProfile.skills = payload.resumeJson.skills;
+      }
+
+      const updates = {
+        ...payload,
+        approvedProfile
+      };
+
+      if (typeof ProfileSync !== 'undefined' && ProfileSync.calculateProfessionalFingerprint) {
+        updates.savedProfileHash = await ProfileSync.calculateProfessionalFingerprint(approvedProfile);
+      }
+
+      await new Promise(r => chrome.storage.local.set(updates, r));
+      sendResponse({ success: true, approvedProfile });
+    } catch (err) {
+      sendResponse({ success: false, error: err.message || 'Save profile failed' });
+    }
+  }).catch(err => {
+    try {
+      sendResponse({ success: false, error: err.message || 'Operation failed' });
+    } catch (_) {}
+  });
+}
+
+async function handleSaveResumeBackground(payload = {}, sendResponse) {
+  runSequentially(async () => {
+    try {
+      const stored = await new Promise(r => chrome.storage.local.get([
+        'approvedProfile', 'userName', 'userBio'
+      ], r));
+      const approvedProfile = stored.approvedProfile || {};
+
+      if (payload.userName !== undefined && payload.userName) {
+        approvedProfile.name = payload.userName;
+        approvedProfile.userName = payload.userName;
+      }
+      if (payload.userBio !== undefined && payload.userBio) {
+        approvedProfile.about = payload.userBio;
+        approvedProfile.userBio = payload.userBio;
+      }
+      if (payload.resumeJson?.experience) {
+        approvedProfile.experienceEntries = payload.resumeJson.experience;
+      }
+      if (payload.resumeJson?.education) {
+        approvedProfile.educationEntries = payload.resumeJson.education;
+      }
+      if (payload.resumeJson?.skills) {
+        approvedProfile.skills = payload.resumeJson.skills;
+      }
+
+      const updates = {
+        ...payload,
+        approvedProfile
+      };
+
+      if (typeof ProfileSync !== 'undefined' && ProfileSync.calculateProfessionalFingerprint) {
+        updates.savedProfileHash = await ProfileSync.calculateProfessionalFingerprint(approvedProfile);
+      }
+
+      await new Promise(r => chrome.storage.local.set(updates, r));
+      sendResponse({ success: true, approvedProfile });
+    } catch (err) {
+      sendResponse({ success: false, error: err.message || 'Save resume failed' });
+    }
+  }).catch(err => {
+    try {
+      sendResponse({ success: false, error: err.message || 'Operation failed' });
+    } catch (_) {}
+  });
+}
+
 // ─── Always-On Background Context & Auto-Drafting ───────────────────────────
 
 let lastDraftedUrl = '';
@@ -484,7 +588,7 @@ async function handleContextualIntent(url, tabId) {
   ], r));
 
   const mode = settings.activationMode || 'click';
-  if (mode !== 'always_on') return;
+  if (mode === 'manual') return;
 
   const isProfile = url.includes('/in/') && !url.includes('/in/recent-activity');
   const isMessaging = url.includes('/messaging');

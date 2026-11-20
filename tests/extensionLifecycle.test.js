@@ -727,4 +727,30 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
     );
   });
 
+  it('verifies automatic drafting activation contract, serialized saves, and content script safeguards', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const bgCode = fs.readFileSync(path.join(__dirname, '../background.js'), 'utf8');
+    const csCode = fs.readFileSync(path.join(__dirname, '../content_script.js'), 'utf8');
+    const popupCode = fs.readFileSync(path.join(__dirname, '../popup.js'), 'utf8');
+
+    // 1. Activation contract: background does not block 'click' mode
+    assert.match(bgCode, /mode === 'manual'/, 'background.js must only return when mode is manual');
+    assert.doesNotMatch(bgCode, /mode !== 'always_on'/, 'background.js must not block click mode');
+
+    // 2. Serialized profile and resume save handlers in background
+    assert.match(bgCode, /SAVE_PROFILE/, 'background.js must handle SAVE_PROFILE');
+    assert.match(bgCode, /SAVE_RESUME/, 'background.js must handle SAVE_RESUME');
+    assert.match(bgCode, /handleSaveProfileBackground/, 'background.js must route save profile to handler');
+    assert.match(bgCode, /handleSaveResumeBackground/, 'background.js must route save resume to handler');
+
+    // 3. Popup routes saves through background messages
+    assert.match(popupCode, /type:\s*['"]SAVE_PROFILE['"]/, 'popup.js must route handleSaveProfile through SAVE_PROFILE');
+    assert.match(popupCode, /type:\s*['"]SAVE_RESUME['"]/, 'popup.js must route processPdfResumeFile through SAVE_RESUME');
+
+    // 4. Content script hasShowAllSkills check and completeness
+    assert.match(csCode, /hasShowAllSkills/, 'content_script.js must detect hasShowAllSkills');
+    assert.match(csCode, /isComplete:\s*skillsStatus === 'extracted' && !hasShowAllSkills/, 'content_script.js must guard skills completeness');
+  });
+
 });
