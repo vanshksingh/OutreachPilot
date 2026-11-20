@@ -747,4 +747,101 @@ describe('ProfileSync & Fingerprinting Test Suite', () => {
     assert.equal(res.resumeJson.experience[1].company, 'Oracle');
   });
 
+  it('does NOT automatically merge two distinct positions at the same company when dates are missing', () => {
+    const approved = {
+      experienceEntries: [
+        { title: 'Software Engineer', company: 'Google', duration: '' }
+      ]
+    };
+    const observed = {
+      experienceEntries: [
+        { title: 'Product Manager', company: 'Google', duration: '' }
+      ]
+    };
+
+    const diffs = ProfileSync.computeProfileDiff(approved, observed, {
+      sectionMeta: { experience: { status: 'extracted', confidence: 0.95, isComplete: true } }
+    });
+
+    const upd = diffs.find(d => d.section === 'experience' && d.type === 'UPDATE');
+    const add = diffs.find(d => d.section === 'experience' && d.type === 'ADD');
+
+    assert.equal(upd, undefined, 'Must NOT merge distinct roles with missing dates as an UPDATE');
+    assert.ok(add, 'Different role without date evidence must be treated as an ADD');
+    assert.match(add.newVal, /Product Manager at Google/);
+  });
+
+  it('detects education degree addition when the old value is empty and updates both representations', () => {
+    // 1. Structured object representation with empty degree
+    const approvedObj = {
+      educationEntries: [
+        { institution: 'Harvard University', degree: '' }
+      ]
+    };
+    const resumeObj = {
+      education: [
+        { institution: 'Harvard University', degree: '' }
+      ]
+    };
+    const observedScraper = {
+      educationEntries: [
+        'Harvard University - B.A. Economics'
+      ]
+    };
+
+    const diffs = ProfileSync.computeProfileDiff(approvedObj, observedScraper, {
+      sectionMeta: { education: { status: 'extracted', confidence: 0.90, isComplete: true } }
+    });
+
+    const upd = diffs.find(d => d.section === 'education' && d.type === 'UPDATE');
+    const add = diffs.find(d => d.section === 'education' && d.type === 'ADD');
+    assert.ok(upd, 'Should produce an UPDATE when an empty degree becomes populated');
+    assert.equal(add, undefined, 'Must not produce an ADD when the institution already exists');
+    assert.match(upd.label, /Added Degree: Harvard University/);
+    assert.equal(upd.newVal, 'B.A. Economics at Harvard University');
+
+    // Applying approved update synchronizes both representations
+    const res = ProfileSync.applyApprovedChange(approvedObj, resumeObj, upd);
+    assert.equal(res.resumeJson.education[0].degree, 'B.A. Economics');
+    assert.equal(res.approvedProfile.educationEntries[0].degree, 'B.A. Economics');
+
+    // 2. String representation in approved profile without degree: "Harvard University"
+    const approvedStr = {
+      educationEntries: [
+        'Harvard University'
+      ]
+    };
+    const diffsStr = ProfileSync.computeProfileDiff(approvedStr, observedScraper, {
+      sectionMeta: { education: { status: 'extracted', confidence: 0.90, isComplete: true } }
+    });
+    const updStr = diffsStr.find(d => d.section === 'education' && d.type === 'UPDATE');
+    assert.ok(updStr, 'Should produce an UPDATE when old string education lacked a degree');
+
+    const resStr = ProfileSync.applyApprovedChange(approvedStr, resumeObj, updStr);
+    assert.equal(resStr.resumeJson.education[0].degree, 'B.A. Economics');
+    assert.equal(resStr.approvedProfile.educationEntries[0], 'Harvard University - B.A. Economics');
+
+    // 3. Unchanged or equally empty degrees must NOT produce diffs
+    const diffsNoChange = ProfileSync.computeProfileDiff(resStr.approvedProfile, observedScraper, {
+      sectionMeta: { education: { status: 'extracted', confidence: 0.90, isComplete: true } }
+    });
+    assert.equal(diffsNoChange.length, 0, 'Unchanged degree must produce zero diffs');
+  });
+
+  it('properly checks hasMeaningfulDurationEvidence to require non-empty dates and positive continuity', () => {
+    // Missing dates must return false
+    assert.equal(ProfileSync.hasMeaningfulDurationEvidence('', ''), false);
+    assert.equal(ProfileSync.hasMeaningfulDurationEvidence('2020 - 2022', ''), false);
+    assert.equal(ProfileSync.hasMeaningfulDurationEvidence('', '2020 - Present'), false);
+    assert.equal(ProfileSync.hasMeaningfulDurationEvidence(null, undefined), false);
+
+    // Explicit disjoint years must return false
+    assert.equal(ProfileSync.hasMeaningfulDurationEvidence('2015 - 2017', '2021 - 2023'), false);
+
+    // Overlapping or shared years must return true
+    assert.equal(ProfileSync.hasMeaningfulDurationEvidence('2020 - 2022', '2020 - Present'), true);
+    assert.equal(ProfileSync.hasMeaningfulDurationEvidence('Jan 2021 - Present', 'Jan 2021 - Present'), true);
+    assert.equal(ProfileSync.hasMeaningfulDurationEvidence('Present', 'Current'), true);
+  });
+
 });

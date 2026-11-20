@@ -753,4 +753,38 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
     assert.match(csCode, /isComplete:\s*skillsStatus === 'extracted' && !hasShowAllSkills/, 'content_script.js must guard skills completeness');
   });
 
+  it('guarantees that failed background save operations do NOT bypass serialization or trigger unqueued storage writes', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const popupCode = fs.readFileSync(path.join(__dirname, '../popup.js'), 'utf8');
+
+    // 1. handleSaveProfile must check bgResponse.success and NOT write to storage when success is false
+    assert.doesNotMatch(
+      popupCode,
+      /if\s*\(\s*bgResponse\s*&&\s*bgResponse\.success\s*===\s*false\s*\)\s*\{\s*await\s*new\s*Promise\s*\(\s*r\s*=>\s*chrome\.storage\.local\.set/,
+      'handleSaveProfile and processPdfResumeFile must NEVER fall back to storage when background explicitly returns success: false'
+    );
+
+    // 2. handleSaveProfile must display error banner on background failure
+    assert.match(
+      popupCode,
+      /showStatusBanner\(\s*['"]profile-save-status['"]\s*,\s*bgResponse\.error/,
+      'handleSaveProfile must display error banner on background failure'
+    );
+
+    // 3. processPdfResumeFile must display error on background failure
+    assert.match(
+      popupCode,
+      /statusEl\.textContent\s*=\s*bgResponse\.error/,
+      'processPdfResumeFile must display error text on background failure'
+    );
+
+    // 4. Direct storage fallback must be strictly gated by bgUnreachable
+    assert.match(
+      popupCode,
+      /if\s*\(\s*bgUnreachable\s*\)/,
+      'Direct storage fallback must only execute when background service worker is genuinely unreachable'
+    );
+  });
+
 });

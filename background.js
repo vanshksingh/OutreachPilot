@@ -508,7 +508,12 @@ async function handleSaveProfileBackground(payload = {}, sendResponse) {
         updates.savedProfileHash = await ProfileSync.calculateProfessionalFingerprint(approvedProfile);
       }
 
-      await new Promise(r => chrome.storage.local.set(updates, r));
+      await new Promise((resolve, reject) => {
+        chrome.storage.local.set(updates, () => {
+          if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
+          else resolve();
+        });
+      });
       sendResponse({ success: true, approvedProfile });
     } catch (err) {
       sendResponse({ success: false, error: err.message || 'Save profile failed' });
@@ -555,7 +560,12 @@ async function handleSaveResumeBackground(payload = {}, sendResponse) {
         updates.savedProfileHash = await ProfileSync.calculateProfessionalFingerprint(approvedProfile);
       }
 
-      await new Promise(r => chrome.storage.local.set(updates, r));
+      await new Promise((resolve, reject) => {
+        chrome.storage.local.set(updates, () => {
+          if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
+          else resolve();
+        });
+      });
       sendResponse({ success: true, approvedProfile });
     } catch (err) {
       sendResponse({ success: false, error: err.message || 'Save resume failed' });

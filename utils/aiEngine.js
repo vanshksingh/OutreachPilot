@@ -905,8 +905,11 @@ const AiEngine = (() => {
           const trimmed = trimToLastCompleteSentence(rawText);
           if (trimmed && !isHalfBakedOutput(trimmed)) {
             candidateText = trimmed;
+          } else if (attempt < maxRetries) {
+            console.warn(`[AiEngine] WebLLM produced incomplete output on attempt ${attempt}, retrying...`);
+            continue;
           } else {
-            // Token limit reached: fallback to local free without resetting engine or busting cache
+            // Token limit reached after retries: fallback to local free without resetting engine or busting cache
             const fallback = generateLocalFree({ prospect, user, messageType, tone, customPrompt, extraContext });
             return { text: fallback, wasFallback: true, fallbackReason: 'WebLLM output exceeded token limit' };
           }

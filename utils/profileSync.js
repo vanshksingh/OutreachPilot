@@ -135,25 +135,38 @@ const ProfileSync = (() => {
     return intersection.length >= Math.min(tokens1.length, tokens2.length) && intersection.length >= 2;
   }
 
-  function areDurationsCompatible(d1, d2) {
-    if (!d1 || !d2) return true;
+  function hasMeaningfulDurationEvidence(d1, d2) {
+    if (!d1 || !d2) return false;
     const s1 = cleanLower(d1);
     const s2 = cleanLower(d2);
+    if (!s1 || !s2) return false;
+
+    // Exact string match (e.g. "2021 - Present" === "2021 - Present")
     if (s1 === s2) return true;
+
+    // 4-digit year analysis
+    const years1 = s1.match(/\b(19\d\d|20\d\d)\b/g);
+    const years2 = s2.match(/\b(19\d\d|20\d\d)\b/g);
+
+    if (years1 && years2) {
+      const set2 = new Set(years2);
+      // Sharing at least one year (e.g. start year 2020) provides positive evidence of role continuity
+      if (years1.some(y => set2.has(y))) {
+        return true;
+      }
+      return false; // explicit disjoint years
+    }
 
     const isCurrent1 = s1.includes('present') || s1.includes('current');
     const isCurrent2 = s2.includes('present') || s2.includes('current');
-    if (isCurrent1 && isCurrent2) return true;
-
-    const years1 = s1.match(/\b(19\d\d|20\d\d)\b/g);
-    const years2 = s2.match(/\b(19\d\d|20\d\d)\b/g);
-    if (years1 && years2) {
-      const set2 = new Set(years2);
-      if (years1.some(y => set2.has(y))) return true;
-      return false;
+    if (isCurrent1 && isCurrent2) {
+      return true;
     }
-    return true;
+
+    return false;
   }
+
+  const areDurationsCompatible = hasMeaningfulDurationEvidence;
 
   function isExperienceMatch(exp1, exp2) {
     if (!exp1 || !exp2) return false;
@@ -293,8 +306,9 @@ const ProfileSync = (() => {
       return `exp_${co}_${title}${dur ? '_' + dur : ''}`;
     }
     if (type === 'edu') {
-      const inst = slug(typeof item === 'string' ? item : (item.institution || item.school || 'school'));
-      const deg = slug(typeof item === 'string' ? '' : (item.degree || ''));
+      const n = normalizeEducation(item);
+      const inst = slug(n.institution || 'school');
+      const deg = slug(n.degree || '');
       return `edu_${inst}${deg ? '_' + deg : ''}`;
     }
     if (type === 'skill') {
@@ -438,12 +452,10 @@ const ProfileSync = (() => {
         return `exp::${opType}::${cleanLower(value)}`;
       }
       case 'education': {
-        if (typeof value === 'object' && value !== null) {
-          const inst = cleanLower(value.institution || value.school || '');
-          const deg = cleanLower(value.degree || '');
-          return `edu::${opType}::${inst}::${deg}`;
-        }
-        return `edu::${opType}::${cleanLower(value)}`;
+        const n = normalizeEducation(value);
+        const inst = cleanLower(n.institution);
+        const deg = cleanLower(n.degree);
+        return `edu::${opType}::${inst}::${deg}`;
       }
       case 'skills': {
         const list = Array.isArray(value)
@@ -690,15 +702,14 @@ const ProfileSync = (() => {
         }
 
         if (candidates.length > 0) {
-          let chosen = null;
-          const durMatch = candidates.find(c => areDurationsCompatible(c.exp.duration, newExp.duration));
-          if (durMatch) {
-            chosen = durMatch;
-          } else if (candidates.length === 1 && (!clean(newExp.duration) || !clean(candidates[0].exp.duration))) {
-            chosen = candidates[0];
-          }
+          // Require meaningful supporting duration evidence. Missing dates alone must not merge roles.
+          const compatibleCandidates = candidates.filter(c =>
+            hasMeaningfulDurationEvidence(c.exp.duration, newExp.duration)
+          );
 
-          if (chosen) {
+          // If multiple positions are ambiguous or none have duration evidence, leave unmatched
+          if (compatibleCandidates.length === 1) {
+            const chosen = compatibleCandidates[0];
             matchedOldIndices.add(chosen.idx);
             newExpMatches.set(newExp, { type: 'TITLE_UPDATE', match: chosen.exp });
           }
@@ -842,20 +853,27 @@ const ProfileSync = (() => {
           const match = oldEdus[matchIdx];
           const nOld = normalizeEducation(match);
 
-          // Check for Education UPDATE (degree or field change)
+          // Check for Education UPDATE (degree or field change, including degree additions when old was empty)
           const oldDeg = clean(nOld.degree);
           const newDeg = clean(nNew.degree);
-          if (oldDeg && newDeg && cleanLower(oldDeg) !== cleanLower(newDeg)) {
+          if (newDeg && cleanLower(oldDeg) !== cleanLower(newDeg)) {
             const updEduId = `upd_${generateEntryId('edu', newEdu)}`;
             if (!wasDismissed(updEduId, 'education', 'UPDATE', newEdu)) {
               const displayInst = nNew.institution || nOld.institution || 'School';
+              const label = oldDeg
+                ? `Updated Degree: ${displayInst}`
+                : `Added Degree: ${displayInst}`;
+              const oldVal = oldDeg
+                ? `${oldDeg} at ${displayInst}`
+                : (typeof match === 'string' ? match : displayInst);
+              const newVal = `${newDeg} at ${displayInst}`;
               diffs.push({
                 id: updEduId,
                 type: 'UPDATE',
                 section: 'education',
-                label: `Updated Degree: ${displayInst}`,
-                oldVal: oldDeg ? `${oldDeg} at ${displayInst}` : (typeof match === 'string' ? match : displayInst),
-                newVal: newDeg ? `${newDeg} at ${displayInst}` : (typeof newEdu === 'string' ? newEdu : displayInst),
+                label,
+                oldVal,
+                newVal,
                 entry: newEdu,
                 oldEntry: match,
                 status: 'pending'
@@ -1212,6 +1230,8 @@ const ProfileSync = (() => {
     normalizeTitle,
     areTitlesMatching,
     isExperienceMatch,
+    areDurationsCompatible,
+    hasMeaningfulDurationEvidence,
     normalizeEducation,
     isEducationMatch,
     isFeedPostOrSpam,
