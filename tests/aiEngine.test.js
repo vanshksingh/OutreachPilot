@@ -6,6 +6,24 @@ const AiEngine = require('../utils/aiEngine.js');
 
 describe('AI Engine & Generation Architecture Test Suite', () => {
 
+  // Safe Object.defineProperty helper for Node.js 22 getter-only navigator compatibility
+  function mockNavigator(val) {
+    const originalDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    Object.defineProperty(globalThis, 'navigator', {
+      value: val,
+      configurable: true,
+      writable: true,
+      enumerable: true
+    });
+    return () => {
+      if (originalDesc) {
+        Object.defineProperty(globalThis, 'navigator', originalDesc);
+      } else {
+        delete globalThis.navigator;
+      }
+    };
+  }
+
   const sampleProspect = {
     name: 'Maya Lin',
     currentTitle: 'VP of Engineering',
@@ -219,11 +237,10 @@ describe('AI Engine & Generation Architecture Test Suite', () => {
   });
 
   it('successfully generates outreach via WebLLM mode using in-browser MLC engine', async () => {
-    const originalNavigator = globalThis.navigator;
+    const restoreNav = mockNavigator({ gpu: {} });
     const originalWebllm = globalThis.webllm;
 
     let capturedCreateArgs = null;
-    globalThis.navigator = { gpu: {} };
     globalThis.webllm = {
       hasModelInCache: async (modelId) => true,
       deleteModelAllInfoInCache: async (modelId) => true,
@@ -266,15 +283,14 @@ describe('AI Engine & Generation Architecture Test Suite', () => {
       assert.ok(capturedCreateArgs.temperature <= 0.3, 'WebLLM temperature must be <= 0.3 for grounded SLM inference');
       assert.match(capturedCreateArgs.messages[0].content, /outbound/i, 'System prompt must enforce outbound directionality');
     } finally {
-      globalThis.navigator = originalNavigator;
+      restoreNav();
       globalThis.webllm = originalWebllm;
       await AiEngine.deleteModelCache();
     }
   });
 
   it('handles WebLLM fallback cleanly when WebGPU is unavailable', async () => {
-    const originalNavigator = globalThis.navigator;
-    globalThis.navigator = { gpu: null };
+    const restoreNav = mockNavigator({ gpu: null });
 
     try {
       // With allowFallback: true
@@ -304,7 +320,7 @@ describe('AI Engine & Generation Architecture Test Suite', () => {
         /WebGPU is not supported/
       );
     } finally {
-      globalThis.navigator = originalNavigator;
+      restoreNav();
     }
   });
 
@@ -340,10 +356,8 @@ Vansh Kumar Singh.`;
     const refusalText = 'I cannot write a LinkedIn message that could be used to scam Rajeev. Is there anything else I can help you with?';
     assert.equal(AiEngine.isSafetyRefusal(refusalText), true);
 
-    const originalNavigator = globalThis.navigator;
+    const restoreNav = mockNavigator({ gpu: {} });
     const originalWebllm = globalThis.webllm;
-
-    globalThis.navigator = { gpu: {} };
     globalThis.webllm = {
       hasModelInCache: async () => true,
       deleteModelAllInfoInCache: async () => true,
@@ -373,7 +387,7 @@ Vansh Kumar Singh.`;
       assert.match(result.text, /CloudScale/);
       assert.match(result.text, /Vansh Kumar Singh/);
     } finally {
-      globalThis.navigator = originalNavigator;
+      restoreNav();
       globalThis.webllm = originalWebllm;
     }
   });
@@ -468,11 +482,9 @@ Vansh Kumar Singh.`;
     assert.equal(AiEngine.DEFAULT_WEBLLM_MODEL, 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC');
 
     await AiEngine.deleteModelCache();
-    const originalNavigator = globalThis.navigator;
+    const restoreNav = mockNavigator({ gpu: {} });
     const originalWebllm = globalThis.webllm;
     let capturedArgs = null;
-
-    globalThis.navigator = { gpu: {} };
     globalThis.webllm = {
       CreateMLCEngine: async () => ({
         chat: {
@@ -511,7 +523,7 @@ Vansh Kumar Singh.`;
       assert.doesNotMatch(res.text, /Outbound note/);
       assert.match(res.text, /Regards,\s*\n\s*Vansh Kumar Singh$/);
     } finally {
-      globalThis.navigator = originalNavigator;
+      restoreNav();
       globalThis.webllm = originalWebllm;
       await AiEngine.deleteModelCache();
     }
@@ -678,11 +690,9 @@ VANSH KUMAR SINGH`;
   });
 
   it('WebLLM automatically retries when output is half-baked and produces complete output', async () => {
-    const originalNavigator = globalThis.navigator;
+    const restoreNav = mockNavigator({ gpu: {} });
     const originalWebllm = globalThis.webllm;
     let attemptCount = 0;
-
-    globalThis.navigator = { gpu: {} };
     globalThis.webllm = {
       hasModelInCache: async () => true,
       deleteModelAllInfoInCache: async () => true,
@@ -728,19 +738,18 @@ VANSH KUMAR SINGH`;
       assert.match(res.text, /Jordan Lee/);
       assert.equal(AiEngine.isHalfBakedOutput(res.text), false);
     } finally {
-      globalThis.navigator = originalNavigator;
+      restoreNav();
       globalThis.webllm = originalWebllm;
       await AiEngine.deleteModelCache();
     }
   });
 
   it('WebLLM busts cache and re-downloads when in-engine attempts fail with corrupted model state', async () => {
-    const originalNavigator = globalThis.navigator;
+    const restoreNav = mockNavigator({ gpu: {} });
     const originalWebllm = globalThis.webllm;
     let deleteCacheCalled = false;
     let createEngineCalls = 0;
 
-    globalThis.navigator = { gpu: {} };
     globalThis.webllm = {
       hasModelInCache: async () => true,
       deleteModelAllInfoInCache: async () => {
@@ -783,19 +792,18 @@ VANSH KUMAR SINGH`;
       assert.equal(res.engineUsed, 'web_llm');
       assert.match(res.text, /Stripe/);
     } finally {
-      globalThis.navigator = originalNavigator;
+      restoreNav();
       globalThis.webllm = originalWebllm;
       await AiEngine.deleteModelCache();
     }
   });
 
   it('WebLLM invalidates stale engine upon WebGPU device loss and recovers cleanly', async () => {
-    const originalNavigator = globalThis.navigator;
+    const restoreNav = mockNavigator({ gpu: {} });
     const originalWebllm = globalThis.webllm;
     let deviceLostHandler = null;
     let engineCount = 0;
 
-    globalThis.navigator = { gpu: {} };
     globalThis.webllm = {
       hasModelInCache: async () => true,
       deleteModelAllInfoInCache: async () => true,
@@ -842,17 +850,16 @@ VANSH KUMAR SINGH`;
       });
       assert.equal(engineCount, 2, 'Must create fresh engine after device loss');
     } finally {
-      globalThis.navigator = originalNavigator;
+      restoreNav();
       globalThis.webllm = originalWebllm;
       await AiEngine.deleteModelCache();
     }
   });
 
   it('WebLLM stream falls back cleanly to Free Local AI without half-baked output leakage when allowFallback is true', async () => {
-    const originalNavigator = globalThis.navigator;
+    const restoreNav = mockNavigator({ gpu: {} });
     const originalWebllm = globalThis.webllm;
 
-    globalThis.navigator = { gpu: {} };
     globalThis.webllm = {
       hasModelInCache: async () => false,
       deleteModelAllInfoInCache: async () => true,
@@ -880,7 +887,7 @@ VANSH KUMAR SINGH`;
       assert.equal(AiEngine.isHalfBakedOutput(res.text), false);
       assert.ok(streamedTokens.length > 0, 'Must stream fallback text');
     } finally {
-      globalThis.navigator = originalNavigator;
+      restoreNav();
       globalThis.webllm = originalWebllm;
       await AiEngine.deleteModelCache();
     }

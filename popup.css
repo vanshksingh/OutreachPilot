@@ -2393,3 +2393,18 @@ body.has-message .app {
   background: rgba(31, 41, 55, 0.6);
   border-color: rgba(255, 255, 255, 0.12);
 }
+
+/* ── Storage & Privacy Card ────────────────────────────────────────────────── */
+.privacy-card {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px;
+  box-shadow: var(--shadow-sm);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+[data-theme="slate"] .privacy-card {
+  background: rgba(31, 41, 55, 0.6);
+  border-color: rgba(255, 255, 255, 0.12);
+}
