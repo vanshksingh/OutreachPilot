@@ -672,6 +672,50 @@ const AiEngine = (() => {
     return Boolean(typeof navigator !== 'undefined' && navigator.gpu);
   }
 
+  async function requestPersistentStorage() {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.storage && typeof navigator.storage.persist === 'function') {
+        const isPersisted = typeof navigator.storage.persisted === 'function' ? await navigator.storage.persisted() : false;
+        if (!isPersisted) {
+          await navigator.storage.persist();
+        }
+      }
+    } catch (_) { }
+  }
+
+  function resetWebLlmEngine() {
+    if (activeWebLlmEngine) {
+      try {
+        if (typeof activeWebLlmEngine.unload === 'function') {
+          activeWebLlmEngine.unload().catch(() => {});
+        }
+      } catch (_) { }
+    }
+    activeWebLlmEngine = null;
+    activeWebLlmModelId = null;
+  }
+
+  function isHalfBakedOutput(text, minWords = 8) {
+    if (!text || typeof text !== 'string') return true;
+    const trimmed = text.trim();
+    if (trimmed.length < 35) return true;
+    const words = trimmed.split(/\s+/).filter(Boolean);
+    if (words.length < minWords) return true;
+
+    // Check if abruptly cut off mid-sentence without terminal punctuation or closing
+    const danglingPattern = /\b(and|or|the|with|that|about|to|is|for|in|at|my|your|our|their|a|an|because|as|if|when)\s*$/i;
+    if (danglingPattern.test(trimmed)) return true;
+
+    // Check if it ends in the middle of a word or hyphen/punctuation without closure
+    if (/[-—,;:\/\\]\s*$/.test(trimmed)) return true;
+
+    // Check if it only has a greeting without any body/closing
+    const lines = trimmed.split('\n').map(l => l.trim()).filter(Boolean);
+    if (lines.length === 1 && /^(hi|hello|dear|hey)\b/i.test(lines[0]) && lines[0].split(/\s+/).length <= 4) return true;
+
+    return false;
+  }
+
   async function getWebLlmLibrary() {
     if (typeof globalThis !== 'undefined' && globalThis.webllm) {
       return globalThis.webllm;
@@ -689,6 +733,7 @@ const AiEngine = (() => {
 
   async function checkModelInCache(modelId = DEFAULT_WEBLLM_MODEL) {
     try {
+      await requestPersistentStorage();
       const lib = await getWebLlmLibrary();
       if (typeof lib.hasModelInCache === 'function') {
         return await lib.hasModelInCache(modelId);
@@ -700,8 +745,7 @@ const AiEngine = (() => {
   }
 
   async function deleteModelCache(modelId = DEFAULT_WEBLLM_MODEL) {
-    activeWebLlmEngine = null;
-    activeWebLlmModelId = null;
+    resetWebLlmEngine();
     try {
       const lib = await getWebLlmLibrary();
       if (typeof lib.deleteModelAllInfoInCache === 'function') {
@@ -714,14 +758,46 @@ const AiEngine = (() => {
     }
   }
 
-  async function getOrInitWebLlmEngine(modelId = DEFAULT_WEBLLM_MODEL, onProgress) {
+  async function bustAndReloadModelCache(modelId = DEFAULT_WEBLLM_MODEL, onProgress) {
+    if (typeof onProgress === 'function') {
+      onProgress({ progress: 0.05, text: 'Clearing stale or corrupted model cache...' });
+    }
+    resetWebLlmEngine();
+    await deleteModelCache(modelId);
+
+    // Also clear CacheStorage entries for webllm/model and tvmjs if accessible
+    try {
+      if (typeof caches !== 'undefined' && typeof caches.delete === 'function') {
+        await caches.delete('webllm/model').catch(() => {});
+        await caches.delete('tvmjs').catch(() => {});
+      }
+    } catch (_) { }
+
+    await requestPersistentStorage();
+
+    if (typeof onProgress === 'function') {
+      onProgress({ progress: 0.1, text: 'Cache cleared. Re-downloading fresh model weights...' });
+    }
+
+    return await getOrInitWebLlmEngine(modelId, onProgress, true);
+  }
+
+  async function getOrInitWebLlmEngine(modelId = DEFAULT_WEBLLM_MODEL, onProgress, forceReload = false) {
     if (!isWebGPUSupported()) {
       throw new Error('WebGPU is not supported or not enabled in your browser. Please enable chrome://flags/#enable-unsafe-webgpu or switch to Free Local AI / Claude.');
+    }
+
+    await requestPersistentStorage();
+
+    if (forceReload) {
+      resetWebLlmEngine();
     }
 
     if (activeWebLlmEngine && activeWebLlmModelId === modelId) {
       return activeWebLlmEngine;
     }
+
+    resetWebLlmEngine();
 
     const lib = await getWebLlmLibrary();
     const engine = await lib.CreateMLCEngine(modelId, {
@@ -731,6 +807,20 @@ const AiEngine = (() => {
         }
       }
     });
+
+    // Listen for WebGPU device loss (system sleep, power suspend, display sleep)
+    // to prevent stale dead engine reuse after leaving the machine for a day
+    try {
+      const gpuDevice = engine.device || (engine.pipeline && engine.pipeline.device);
+      if (gpuDevice && gpuDevice.lost && typeof gpuDevice.lost.then === 'function') {
+        gpuDevice.lost.then((info) => {
+          console.warn('[AiEngine] WebGPU device was lost (system sleep / GPU context reset). Invalidating engine:', info);
+          if (activeWebLlmEngine === engine) {
+            resetWebLlmEngine();
+          }
+        }).catch(() => {});
+      }
+    } catch (_) { }
 
     activeWebLlmEngine = engine;
     activeWebLlmModelId = modelId;
@@ -745,40 +835,115 @@ const AiEngine = (() => {
     tone,
     customPrompt = '',
     extraContext = '',
+    maxRetries = 2,
     onProgress
   }) {
-    const engine = await getOrInitWebLlmEngine(model, onProgress);
+    if (!isWebGPUSupported()) {
+      throw new Error('WebGPU is not supported or not enabled in your browser. Please enable chrome://flags/#enable-unsafe-webgpu or switch to Free Local AI / Claude.');
+    }
+
+    let lastErr = null;
     const { systemPrompt, userPrompt } = buildWebLlmPrompts({ prospect, user, messageType, tone, customPrompt, extraContext });
 
-    const reply = await engine.chat.completions.create({
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: userPrompt }
-      ],
-      max_tokens: 140,
-      temperature: 0.15,
-      frequency_penalty: 0.2,
-      presence_penalty: 0.1,
-      stop: [
-        '\nCRITICAL',
-        '\n\nCRITICAL',
-        '\nRules:',
-        '\n\nRules:',
-        '\nRule',
-        '\nNote:',
-        '\n---',
-        '\nUser:',
-        '\nAssistant:',
-        '<|im_end|>',
-        '<|endoftext|>'
-      ]
-    });
+    // Step 1: In-engine attempts (try current engine; if fails, force reload engine once)
+    for (let attempt = 1; attempt <= maxRetries; attempt++) {
+      try {
+        if (typeof onProgress === 'function' && attempt > 1) {
+          onProgress({ progress: 0.5, text: `Retrying WebLLM generation (attempt ${attempt} of ${maxRetries})...` });
+        }
 
-    const text = reply.choices[0]?.message?.content || '';
-    if (isSafetyRefusal(text) || isFeedPostOrSpam(text)) {
-      return generateLocalFree({ prospect, user, messageType, tone, customPrompt, extraContext });
+        const engine = await getOrInitWebLlmEngine(model, onProgress, attempt > 1);
+        const reply = await engine.chat.completions.create({
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt }
+          ],
+          max_tokens: 150,
+          temperature: 0.15,
+          frequency_penalty: 0.2,
+          presence_penalty: 0.1,
+          stop: [
+            '\nCRITICAL',
+            '\n\nCRITICAL',
+            '\nRules:',
+            '\n\nRules:',
+            '\nRule',
+            '\nNote:',
+            '\n---',
+            '\nUser:',
+            '\nAssistant:',
+            '<|im_end|>',
+            '<|endoftext|>'
+          ]
+        });
+
+        const rawText = reply.choices[0]?.message?.content || '';
+        const finishReason = reply.choices[0]?.finish_reason;
+
+        if (isSafetyRefusal(rawText) || isFeedPostOrSpam(rawText)) {
+          return generateLocalFree({ prospect, user, messageType, tone, customPrompt, extraContext });
+        }
+
+        const sanitized = sanitizeOutreach(rawText, { prospect, user, tone, messageType });
+
+        if (isHalfBakedOutput(sanitized) || finishReason === 'length') {
+          console.warn(`[AiEngine] WebLLM produced half-baked output (attempt ${attempt}):`, rawText);
+          resetWebLlmEngine();
+          lastErr = new Error('WebLLM generated incomplete or half-baked output');
+          continue;
+        }
+
+        return sanitized;
+      } catch (err) {
+        lastErr = err;
+        console.warn(`[AiEngine] WebLLM attempt ${attempt} failed:`, err);
+        resetWebLlmEngine();
+      }
     }
-    return sanitizeOutreach(text, { prospect, user, tone, messageType });
+
+    // Step 2: Cache bust, re-download, and retry once
+    console.warn('[AiEngine] In-engine retries exhausted. Busting model cache and re-downloading...', lastErr);
+    try {
+      const engine = await bustAndReloadModelCache(model, onProgress);
+      const reply = await engine.chat.completions.create({
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt }
+        ],
+        max_tokens: 150,
+        temperature: 0.15,
+        frequency_penalty: 0.2,
+        presence_penalty: 0.1,
+        stop: [
+          '\nCRITICAL',
+          '\n\nCRITICAL',
+          '\nRules:',
+          '\n\nRules:',
+          '\nRule',
+          '\nNote:',
+          '\n---',
+          '\nUser:',
+          '\nAssistant:',
+          '<|im_end|>',
+          '<|endoftext|>'
+        ]
+      });
+
+      const rawText = reply.choices[0]?.message?.content || '';
+      if (isSafetyRefusal(rawText) || isFeedPostOrSpam(rawText)) {
+        return generateLocalFree({ prospect, user, messageType, tone, customPrompt, extraContext });
+      }
+
+      const sanitized = sanitizeOutreach(rawText, { prospect, user, tone, messageType });
+      if (!isHalfBakedOutput(sanitized)) {
+        return sanitized;
+      }
+    } catch (cacheBustErr) {
+      lastErr = cacheBustErr;
+      console.error('[AiEngine] Cache bust and re-download also failed:', cacheBustErr);
+    }
+
+    throw lastErr || new Error('WebLLM failed to generate a complete output after retries and cache reload.');
   }
 
   async function generateWithWebLlmStream({
@@ -789,57 +954,142 @@ const AiEngine = (() => {
     tone,
     customPrompt = '',
     extraContext = '',
+    maxRetries = 2,
     onProgress,
     onChunk
   }) {
-    const engine = await getOrInitWebLlmEngine(model, onProgress);
+    if (!isWebGPUSupported()) {
+      throw new Error('WebGPU is not supported or not enabled in your browser. Please enable chrome://flags/#enable-unsafe-webgpu or switch to Free Local AI / Claude.');
+    }
+
+    let lastErr = null;
     const { systemPrompt, userPrompt } = buildWebLlmPrompts({ prospect, user, messageType, tone, customPrompt, extraContext });
 
-    const chunks = await engine.chat.completions.create({
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: userPrompt }
-      ],
-      max_tokens: 140,
-      temperature: 0.15,
-      frequency_penalty: 0.2,
-      presence_penalty: 0.1,
-      stop: [
-        '\nCRITICAL',
-        '\n\nCRITICAL',
-        '\nRules:',
-        '\n\nRules:',
-        '\nRule',
-        '\nNote:',
-        '\n---',
-        '\nUser:',
-        '\nAssistant:',
-        '<|im_end|>',
-        '<|endoftext|>'
-      ],
-      stream: true
-    });
+    for (let attempt = 1; attempt <= maxRetries; attempt++) {
+      try {
+        if (typeof onProgress === 'function' && attempt > 1) {
+          onProgress({ progress: 0.5, text: `Retrying WebLLM streaming (attempt ${attempt} of ${maxRetries})...` });
+        }
 
-    let fullText = '';
-    for await (const chunk of chunks) {
-      const delta = chunk.choices[0]?.delta?.content || '';
-      if (delta) {
-        fullText += delta;
-        if (!isSafetyRefusal(fullText) && !isFeedPostOrSpam(fullText) && typeof onChunk === 'function') {
-          onChunk(delta, sanitizeOutreach(fullText, { prospect, user, tone, messageType }));
+        const engine = await getOrInitWebLlmEngine(model, onProgress, attempt > 1);
+        const chunks = await engine.chat.completions.create({
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt }
+          ],
+          max_tokens: 150,
+          temperature: 0.15,
+          frequency_penalty: 0.2,
+          presence_penalty: 0.1,
+          stop: [
+            '\nCRITICAL',
+            '\n\nCRITICAL',
+            '\nRules:',
+            '\n\nRules:',
+            '\nRule',
+            '\nNote:',
+            '\n---',
+            '\nUser:',
+            '\nAssistant:',
+            '<|im_end|>',
+            '<|endoftext|>'
+          ],
+          stream: true
+        });
+
+        let fullText = '';
+        for await (const chunk of chunks) {
+          const delta = chunk.choices[0]?.delta?.content || '';
+          if (delta) {
+            fullText += delta;
+            if (!isSafetyRefusal(fullText) && !isFeedPostOrSpam(fullText) && typeof onChunk === 'function') {
+              onChunk(delta, sanitizeOutreach(fullText, { prospect, user, tone, messageType }));
+            }
+          }
+        }
+
+        if (isSafetyRefusal(fullText) || isFeedPostOrSpam(fullText)) {
+          const fallback = generateLocalFree({ prospect, user, messageType, tone, customPrompt, extraContext });
+          if (typeof onChunk === 'function') {
+            onChunk(fallback, fallback);
+          }
+          return fallback;
+        }
+
+        const sanitized = sanitizeOutreach(fullText, { prospect, user, tone, messageType });
+        if (isHalfBakedOutput(sanitized)) {
+          console.warn(`[AiEngine] WebLLM stream produced half-baked output (attempt ${attempt}):`, fullText);
+          resetWebLlmEngine();
+          lastErr = new Error('WebLLM stream produced incomplete or half-baked output');
+          continue;
+        }
+
+        return sanitized;
+      } catch (err) {
+        lastErr = err;
+        console.warn(`[AiEngine] WebLLM stream attempt ${attempt} failed:`, err);
+        resetWebLlmEngine();
+      }
+    }
+
+    // Step 2: Cache bust & re-download retry
+    console.warn('[AiEngine] In-engine stream retries exhausted. Busting model cache and re-downloading...', lastErr);
+    try {
+      const engine = await bustAndReloadModelCache(model, onProgress);
+      const chunks = await engine.chat.completions.create({
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt }
+        ],
+        max_tokens: 150,
+        temperature: 0.15,
+        frequency_penalty: 0.2,
+        presence_penalty: 0.1,
+        stop: [
+          '\nCRITICAL',
+          '\n\nCRITICAL',
+          '\nRules:',
+          '\n\nRules:',
+          '\nRule',
+          '\nNote:',
+          '\n---',
+          '\nUser:',
+          '\nAssistant:',
+          '<|im_end|>',
+          '<|endoftext|>'
+        ],
+        stream: true
+      });
+
+      let fullText = '';
+      for await (const chunk of chunks) {
+        const delta = chunk.choices[0]?.delta?.content || '';
+        if (delta) {
+          fullText += delta;
+          if (!isSafetyRefusal(fullText) && !isFeedPostOrSpam(fullText) && typeof onChunk === 'function') {
+            onChunk(delta, sanitizeOutreach(fullText, { prospect, user, tone, messageType }));
+          }
         }
       }
-    }
 
-    if (isSafetyRefusal(fullText) || isFeedPostOrSpam(fullText)) {
-      const fallback = generateLocalFree({ prospect, user, messageType, tone, customPrompt, extraContext });
-      if (typeof onChunk === 'function') {
-        onChunk(fallback, fallback);
+      if (isSafetyRefusal(fullText) || isFeedPostOrSpam(fullText)) {
+        const fallback = generateLocalFree({ prospect, user, messageType, tone, customPrompt, extraContext });
+        if (typeof onChunk === 'function') {
+          onChunk(fallback, fallback);
+        }
+        return fallback;
       }
-      return fallback;
+
+      const sanitized = sanitizeOutreach(fullText, { prospect, user, tone, messageType });
+      if (!isHalfBakedOutput(sanitized)) {
+        return sanitized;
+      }
+    } catch (cacheBustErr) {
+      lastErr = cacheBustErr;
+      console.error('[AiEngine] Cache bust and re-download stream also failed:', cacheBustErr);
     }
 
-    return sanitizeOutreach(fullText, { prospect, user, tone, messageType });
+    throw lastErr || new Error('WebLLM failed to stream a complete output after retries and cache reload.');
   }
 
   /**
@@ -1074,6 +1324,7 @@ const AiEngine = (() => {
     tone,
     customPrompt = '',
     extraContext = '',
+    allowFallback = false,
     onProgress,
     onChunk
   }) {
@@ -1085,8 +1336,12 @@ const AiEngine = (() => {
           const text = await generateWithClaudeStream({ apiKey, prospect, user, messageType, tone, customPrompt, extraContext, onChunk });
           return { text, engineUsed: 'claude', wasFallback: false };
         } catch (err) {
-          // Transparent error: do not silently swallow unless caller handles it
-          throw err;
+          if (!allowFallback) throw err;
+          const text = generateLocalFree({ prospect, user, messageType, tone, customPrompt, extraContext });
+          if (typeof onChunk === 'function') {
+            onChunk(text, text);
+          }
+          return { text, engineUsed: 'free', wasFallback: true, fallbackReason: `Claude error: ${err.message}` };
         }
       }
 
@@ -1105,7 +1360,12 @@ const AiEngine = (() => {
           });
           return { text, engineUsed: 'web_llm', wasFallback: false };
         } catch (err) {
-          throw err;
+          if (!allowFallback) throw err;
+          const text = generateLocalFree({ prospect, user, messageType, tone, customPrompt, extraContext });
+          if (typeof onChunk === 'function') {
+            onChunk(text, text);
+          }
+          return { text, engineUsed: 'free', wasFallback: true, fallbackReason: `WebLLM error: ${err.message}` };
         }
       }
 
@@ -1123,6 +1383,10 @@ const AiEngine = (() => {
       buildUserPrompt,
       buildWebLlmPrompts,
       isSafetyRefusal,
+      isHalfBakedOutput,
+      requestPersistentStorage,
+      resetWebLlmEngine,
+      bustAndReloadModelCache,
       sanitizeOutreach,
       normalizeProfile,
       formatSenderName,

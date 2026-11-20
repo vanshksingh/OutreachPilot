@@ -6,6 +6,7 @@
   "permissions": [
     "activeTab",
     "storage",
+    "unlimitedStorage",
     "tabs",
     "scripting"
   ],
@@ -14,7 +15,10 @@
     "https://api.anthropic.com/*",
     "https://huggingface.co/*",
     "https://*.huggingface.co/*",
-    "https://raw.githubusercontent.com/*"
+    "https://hf.co/*",
+    "https://*.hf.co/*",
+    "https://raw.githubusercontent.com/*",
+    "https://*.githubusercontent.com/*"
   ],
   "content_security_policy": {
     "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"

@@ -559,6 +559,7 @@ async function handleQuickGenerate() {
       tone,
       customPrompt,
       extraContext,
+      allowFallback: true,
       onProgress: (report) => {
         const cue = document.getElementById('loader-cue');
         if (cue && report?.text) {
@@ -590,8 +591,20 @@ async function handleQuickGenerate() {
     });
 
     stopLoaderAnimation();
-    const sanitizedResult = AiEngine.sanitizeOutreach(result.text || result, { prospect: currentProfile, user: settings, tone, messageType });
-    if (!startedStreaming || engineMode === 'free') {
+    let sanitizedResult = AiEngine.sanitizeOutreach(result.text || result, { prospect: currentProfile, user: settings, tone, messageType });
+
+    // Validate that result is NOT half-baked; if it is, recover via Free Heuristic
+    if (AiEngine.isHalfBakedOutput(sanitizedResult)) {
+      console.warn('[Popup] Generation output was incomplete or half-baked, falling back to clean Free engine');
+      sanitizedResult = AiEngine.generateLocalFree({ prospect: currentProfile, user: settings, messageType, tone, customPrompt, extraContext });
+      result.wasFallback = true;
+      result.fallbackReason = 'WebLLM output was incomplete or truncated';
+    }
+
+    if (result.wasFallback) {
+      renderMessage(sanitizedResult, 'free');
+      showCurrentStatus(`${result.fallbackReason || 'WebLLM unavailable'}. Switched to Free Local AI.`, 'info');
+    } else if (!startedStreaming || engineMode === 'free') {
       renderMessage(sanitizedResult, result.engineUsed || engineMode);
     } else {
       if (section) section.classList.remove('hidden');
@@ -614,6 +627,15 @@ async function handleQuickGenerate() {
     });
   } catch (err) {
     stopLoaderAnimation();
+    // Do NOT leave half-baked text in the textarea on error!
+    if (textarea && startedStreaming) {
+      textarea.value = '';
+    }
+    if (section && startedStreaming) {
+      section.classList.add('hidden');
+      document.body.classList.remove('has-message');
+      document.documentElement.classList.remove('has-message');
+    }
     showCurrentStatus(err.message, 'error');
   } finally {
     isGenerating = false;
@@ -1627,27 +1649,34 @@ async function handleDownloadWebLlmModel() {
   if (!select) return;
 
   const modelId = select.value || (typeof AiEngine !== 'undefined' ? AiEngine.DEFAULT_WEBLLM_MODEL : 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC');
+  const isRetry = btn && (btn.textContent.includes('Retry') || btn.textContent.includes('Clear Cache'));
 
   if (barWrap) barWrap.classList.remove('hidden');
   if (btn) {
     btn.disabled = true;
-    btn.textContent = 'Downloading...';
+    btn.textContent = isRetry ? 'Busting Cache & Re-downloading...' : 'Downloading...';
   }
   if (badge) {
     badge.textContent = 'Downloading';
     badge.style.color = '#f59e0b';
   }
 
+  const progressCb = (report) => {
+    if (report && text) {
+      text.textContent = report.text || 'Loading model weights...';
+    }
+    if (report && typeof report.progress === 'number' && bar) {
+      const pct = Math.round(report.progress * 100);
+      bar.style.width = `${pct}%`;
+    }
+  };
+
   try {
-    await AiEngine.getOrInitWebLlmEngine(modelId, (report) => {
-      if (report && text) {
-        text.textContent = report.text || 'Loading model weights...';
-      }
-      if (report && typeof report.progress === 'number' && bar) {
-        const pct = Math.round(report.progress * 100);
-        bar.style.width = `${pct}%`;
-      }
-    });
+    if (isRetry) {
+      await AiEngine.bustAndReloadModelCache(modelId, progressCb);
+    } else {
+      await AiEngine.getOrInitWebLlmEngine(modelId, progressCb);
+    }
 
     if (badge) {
       badge.textContent = 'Cached & Ready';
@@ -1669,10 +1698,10 @@ async function handleDownloadWebLlmModel() {
       badge.style.color = '#ef4444';
     }
     if (text) {
-      text.textContent = `Error loading model: ${err.message || err}`;
+      text.textContent = `Error loading model: ${err.message || err}. Click below to clear cache and retry fresh.`;
     }
     if (btn) {
-      btn.textContent = 'Retry Download';
+      btn.textContent = 'Clear Cache & Retry Download';
       btn.disabled = false;
     }
   }

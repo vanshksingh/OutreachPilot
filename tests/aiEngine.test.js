@@ -666,4 +666,224 @@ VANSH KUMAR SINGH`;
     assert.match(cleaned, /Regards,\n\s*Vansh Kumar Singh$/);
   });
 
+  it('isHalfBakedOutput accurately flags incomplete, dangling, or truncated messages', () => {
+    assert.equal(AiEngine.isHalfBakedOutput(''), true);
+    assert.equal(AiEngine.isHalfBakedOutput('Hi Sarah,'), true);
+    assert.equal(AiEngine.isHalfBakedOutput('Hi Sarah,\n\nI noticed your work at Stripe and wanted to'), true);
+    assert.equal(AiEngine.isHalfBakedOutput('Hi Sarah,\n\nI noticed your work at Stripe,'), true);
+    assert.equal(AiEngine.isHalfBakedOutput('Hi Sarah,\n\nI noticed your work -'), true);
+
+    const completeMsg = 'Hi Sarah,\n\nI noticed your work at Stripe and would love to stay in touch.\n\nBest,\nJordan Lee';
+    assert.equal(AiEngine.isHalfBakedOutput(completeMsg), false);
+  });
+
+  it('WebLLM automatically retries when output is half-baked and produces complete output', async () => {
+    const originalNavigator = globalThis.navigator;
+    const originalWebllm = globalThis.webllm;
+    let attemptCount = 0;
+
+    globalThis.navigator = { gpu: {} };
+    globalThis.webllm = {
+      hasModelInCache: async () => true,
+      deleteModelAllInfoInCache: async () => true,
+      CreateMLCEngine: async () => ({
+        chat: {
+          completions: {
+            create: async () => {
+              attemptCount++;
+              if (attemptCount === 1) {
+                // First attempt returns cut-off half-baked text
+                return {
+                  choices: [{
+                    finish_reason: 'length',
+                    message: { content: 'Hi Sarah,\n\nI noticed your work at Stripe and wanted to' }
+                  }]
+                };
+              }
+              // Second attempt returns complete message
+              return {
+                choices: [{
+                  finish_reason: 'stop',
+                  message: { content: 'Hi Sarah,\n\nI noticed your work at Stripe. Would love to stay in touch.\n\nBest,\nJordan Lee' }
+                }]
+              };
+            }
+          }
+        }
+      })
+    };
+
+    try {
+      const res = await AiEngine.generateMessage({
+        engineMode: 'web_llm',
+        prospect: { firstName: 'Sarah', currentTitle: 'Director', currentCompany: 'Stripe' },
+        user: { userName: 'Jordan Lee' },
+        messageType: 'Networking',
+        tone: 'Neutral'
+      });
+
+      assert.equal(attemptCount, 2, 'Should have retried after half-baked first output');
+      assert.equal(res.engineUsed, 'web_llm');
+      assert.match(res.text, /Stripe/);
+      assert.match(res.text, /Jordan Lee/);
+      assert.equal(AiEngine.isHalfBakedOutput(res.text), false);
+    } finally {
+      globalThis.navigator = originalNavigator;
+      globalThis.webllm = originalWebllm;
+      await AiEngine.deleteModelCache();
+    }
+  });
+
+  it('WebLLM busts cache and re-downloads when in-engine attempts fail with corrupted model state', async () => {
+    const originalNavigator = globalThis.navigator;
+    const originalWebllm = globalThis.webllm;
+    let deleteCacheCalled = false;
+    let createEngineCalls = 0;
+
+    globalThis.navigator = { gpu: {} };
+    globalThis.webllm = {
+      hasModelInCache: async () => true,
+      deleteModelAllInfoInCache: async () => {
+        deleteCacheCalled = true;
+        return true;
+      },
+      CreateMLCEngine: async () => {
+        createEngineCalls++;
+        if (createEngineCalls <= 2) {
+          // In-engine attempts fail (e.g. corrupted shard)
+          throw new Error('Checkpoint file is corrupted or missing CRC mismatch');
+        }
+        // After cache bust & reload, succeeds
+        return {
+          chat: {
+            completions: {
+              create: async () => ({
+                choices: [{
+                  finish_reason: 'stop',
+                  message: { content: 'Hi Sarah,\n\nGlad to connect and follow your work at Stripe.\n\nBest,\nJordan' }
+                }]
+              })
+            }
+          }
+        };
+      }
+    };
+
+    try {
+      const res = await AiEngine.generateMessage({
+        engineMode: 'web_llm',
+        prospect: { firstName: 'Sarah', currentTitle: 'Director', currentCompany: 'Stripe' },
+        user: { userName: 'Jordan' },
+        messageType: 'Networking',
+        tone: 'Neutral'
+      });
+
+      assert.equal(deleteCacheCalled, true, 'deleteModelAllInfoInCache must be called to bust corrupt cache');
+      assert.ok(createEngineCalls >= 3, 'Must re-initialize engine after cache bust');
+      assert.equal(res.engineUsed, 'web_llm');
+      assert.match(res.text, /Stripe/);
+    } finally {
+      globalThis.navigator = originalNavigator;
+      globalThis.webllm = originalWebllm;
+      await AiEngine.deleteModelCache();
+    }
+  });
+
+  it('WebLLM invalidates stale engine upon WebGPU device loss and recovers cleanly', async () => {
+    const originalNavigator = globalThis.navigator;
+    const originalWebllm = globalThis.webllm;
+    let deviceLostHandler = null;
+    let engineCount = 0;
+
+    globalThis.navigator = { gpu: {} };
+    globalThis.webllm = {
+      hasModelInCache: async () => true,
+      deleteModelAllInfoInCache: async () => true,
+      CreateMLCEngine: async () => {
+        engineCount++;
+        return {
+          device: {
+            lost: {
+              then: (fn) => { deviceLostHandler = fn; return { catch: () => {} }; }
+            }
+          },
+          chat: {
+            completions: {
+              create: async () => ({
+                choices: [{
+                  finish_reason: 'stop',
+                  message: { content: 'Hi Alex,\n\nFollowing your work at Acme.\n\nBest,\nJordan' }
+                }]
+              })
+            }
+          }
+        };
+      }
+    };
+
+    try {
+      // First generation instantiates engine 1
+      await AiEngine.generateMessage({
+        engineMode: 'web_llm',
+        prospect: { firstName: 'Alex', currentCompany: 'Acme' },
+        user: { userName: 'Jordan' }
+      });
+      assert.equal(engineCount, 1);
+      assert.ok(deviceLostHandler, 'Device lost listener must be registered');
+
+      // Simulate device loss overnight (computer sleep / GPU suspend)
+      deviceLostHandler({ reason: 'destroyed', message: 'GPU device lost overnight' });
+
+      // Second generation must detect stale/invalidated engine and reinitialize fresh engine 2
+      await AiEngine.generateMessage({
+        engineMode: 'web_llm',
+        prospect: { firstName: 'Alex', currentCompany: 'Acme' },
+        user: { userName: 'Jordan' }
+      });
+      assert.equal(engineCount, 2, 'Must create fresh engine after device loss');
+    } finally {
+      globalThis.navigator = originalNavigator;
+      globalThis.webllm = originalWebllm;
+      await AiEngine.deleteModelCache();
+    }
+  });
+
+  it('WebLLM stream falls back cleanly to Free Local AI without half-baked output leakage when allowFallback is true', async () => {
+    const originalNavigator = globalThis.navigator;
+    const originalWebllm = globalThis.webllm;
+
+    globalThis.navigator = { gpu: {} };
+    globalThis.webllm = {
+      hasModelInCache: async () => false,
+      deleteModelAllInfoInCache: async () => true,
+      CreateMLCEngine: async () => {
+        throw new Error('Fatal network timeout downloading model shards');
+      }
+    };
+
+    let streamedTokens = '';
+    try {
+      const res = await AiEngine.streamMessage({
+        engineMode: 'web_llm',
+        allowFallback: true,
+        prospect: { name: 'Elena Rostova', firstName: 'Elena', currentTitle: 'Tech Lead', currentCompany: 'Veloce' },
+        user: { userName: 'Jordan' },
+        messageType: 'Networking',
+        tone: 'Neutral',
+        onChunk: (chunk) => { streamedTokens += chunk; }
+      });
+
+      assert.equal(res.engineUsed, 'free');
+      assert.equal(res.wasFallback, true);
+      assert.match(res.text, /Elena/);
+      assert.match(res.text, /Veloce/);
+      assert.equal(AiEngine.isHalfBakedOutput(res.text), false);
+      assert.ok(streamedTokens.length > 0, 'Must stream fallback text');
+    } finally {
+      globalThis.navigator = originalNavigator;
+      globalThis.webllm = originalWebllm;
+      await AiEngine.deleteModelCache();
+    }
+  });
+
 });
