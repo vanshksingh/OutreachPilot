@@ -905,6 +905,10 @@ const AiEngine = (() => {
           const trimmed = trimToLastCompleteSentence(rawText);
           if (trimmed && !isHalfBakedOutput(trimmed)) {
             candidateText = trimmed;
+          } else {
+            // Token limit reached: fallback to local free without resetting engine or busting cache
+            const fallback = generateLocalFree({ prospect, user, messageType, tone, customPrompt, extraContext });
+            return { text: fallback, wasFallback: true, fallbackReason: 'WebLLM output exceeded token limit' };
           }
         }
 
@@ -954,7 +958,8 @@ const AiEngine = (() => {
 
       const rawText = reply.choices[0]?.message?.content || '';
       if (isSafetyRefusal(rawText) || isFeedPostOrSpam(rawText)) {
-        return generateLocalFree({ prospect, user, messageType, tone, customPrompt, extraContext });
+        const fallback = generateLocalFree({ prospect, user, messageType, tone, customPrompt, extraContext });
+        return { text: fallback, wasFallback: true, fallbackReason: 'WebLLM safety refusal or invalid response' };
       }
 
       const sanitized = sanitizeOutreach(rawText, { prospect, user, tone, messageType });
@@ -1106,7 +1111,7 @@ const AiEngine = (() => {
         if (typeof onChunk === 'function') {
           onChunk(fallback, fallback);
         }
-        return fallback;
+        return { text: fallback, wasFallback: true, fallbackReason: 'WebLLM stream safety refusal or invalid response' };
       }
 
       const sanitized = sanitizeOutreach(fullText, { prospect, user, tone, messageType });

@@ -7,28 +7,95 @@
    * Zero hardcoded names or accounts.
    */
 
+  // ─── Lifecycle & Context Validity Management ──────────────────────────────────
+  function isExtensionContextValid() {
+    try {
+      return Boolean(typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  let isTornDown = false;
+  let navIntervalId = null;
+  let urlMutationObserver = null;
+
+  function cleanupLifecycle() {
+    if (isTornDown) return;
+    isTornDown = true;
+    if (navIntervalId) {
+      clearInterval(navIntervalId);
+      navIntervalId = null;
+    }
+    if (urlMutationObserver) {
+      try {
+        urlMutationObserver.disconnect();
+      } catch (_) {}
+      urlMutationObserver = null;
+    }
+    try {
+      window.removeEventListener('popstate', onUrlOrNavChanged);
+    } catch (_) {}
+  }
+
+  async function safeSendMessage(payload) {
+    if (isTornDown || !isExtensionContextValid()) {
+      cleanupLifecycle();
+      return null;
+    }
+    try {
+      return await chrome.runtime.sendMessage(payload);
+    } catch (err) {
+      const msg = String(err?.message || '');
+      if (msg.includes('Extension context invalidated') || msg.includes('context invalidated')) {
+        cleanupLifecycle();
+        return null;
+      }
+      return null;
+    }
+  }
+
   if (window.__HUBLOOP_MESSAGE_LISTENER__) {
-    chrome.runtime.onMessage.removeListener(window.__HUBLOOP_MESSAGE_LISTENER__);
+    try {
+      if (isExtensionContextValid() && chrome.runtime?.onMessage) {
+        chrome.runtime.onMessage.removeListener(window.__HUBLOOP_MESSAGE_LISTENER__);
+      }
+    } catch (_) {}
   }
 
   window.__HUBLOOP_MESSAGE_LISTENER__ = (msg, sender, sendResponse) => {
+    if (!isExtensionContextValid()) {
+      cleanupLifecycle();
+      return false;
+    }
+
     if (msg.action === 'scrapeProfile') {
       scrapeWithScroll().then(profile => {
-        sendResponse({ success: true, data: profile });
+        try {
+          if (isExtensionContextValid()) sendResponse({ success: true, data: profile });
+        } catch (_) {}
       }).catch(err => {
-        sendResponse({ success: false, error: err.message });
+        try {
+          if (isExtensionContextValid()) sendResponse({ success: false, error: err.message });
+        } catch (_) {}
       });
       return true;
     }
 
     if (msg.action === 'checkIfOwnProfile') {
       const isOwn = detectIfOwnProfile();
-      sendResponse({ isOwn });
+      try {
+        if (isExtensionContextValid()) sendResponse({ isOwn });
+      } catch (_) {}
       return true;
     }
   };
 
-  chrome.runtime.onMessage.addListener(window.__HUBLOOP_MESSAGE_LISTENER__);
+  try {
+    if (isExtensionContextValid() && chrome.runtime?.onMessage) {
+      chrome.runtime.onMessage.addListener(window.__HUBLOOP_MESSAGE_LISTENER__);
+    }
+  } catch (_) {}
 
   if (!window.__HUBLOOP_CONTENT_SCRIPT_INITIALIZED__) {
     window.__HUBLOOP_CONTENT_SCRIPT_INITIALIZED__ = true;
@@ -36,7 +103,9 @@
     // Check context on load
     window.addEventListener('load', () => {
       setTimeout(() => {
-        checkAndReportContext();
+        if (!isTornDown && isExtensionContextValid()) {
+          checkAndReportContext();
+        }
       }, 1200);
     });
   }
@@ -65,26 +134,27 @@
   function isFeedPostOrSpam(text) {
     if (!text || typeof text !== 'string') return false;
     const s = text.toLowerCase();
-    // Check for hashtags commonly in social/job posts (or multiple hashtags)
-    if (/#\w+/.test(text) && (s.includes('#hiring') || s.includes('#freshers') || s.includes('#job') || s.includes('#ai') || s.includes('#career') || s.includes('#opportunity') || s.includes('#manpower') || s.includes('#recruitment') || s.includes('#vacancy'))) return true;
-    if ((text.match(/#\w+/g) || []).length >= 2) return true;
 
-    // Check for job advertisement markers
+    // 1. Social hiring posts / recruitment blasts with hashtags
+    if (/#\w+/.test(text) && (s.includes('#hiring') || s.includes('#freshers') || s.includes('#manpower') || s.includes('#recruitment') || s.includes('#vacancy'))) return true;
+    // 3 or more hashtags strongly indicates a social media feed post rather than an About bio
+    if ((text.match(/#\w+/g) || []).length >= 3) return true;
+
+    // 2. Clear job advertisement / hiring markers
     if (/stipend\s*:/i.test(s) || /eligible\s+batches/i.test(s) || /who\s+can\s+apply\??/i.test(s)) return true;
     if (/we['’]re\s+hiring|we\s+are\s+hiring|freshers\s+hiring|hiring\s+alert|job\s+alert/i.test(s)) return true;
-    if (/kick-start\s+your\s+career|kickstart\s+your\s+career/i.test(s)) return true;
     if (/interested\s+candidates\s+can\s+(share|email|send|apply)/i.test(s)) return true;
     if (/share\s+(your\s+)?(updated\s+)?(resume|resumes|cv)|send\s+(your\s+)?(updated\s+)?(resume|cv)/i.test(s)) return true;
     if (/tag\s+(them|someone)|share\s+this\s+opportunity/i.test(s)) return true;
     if (/know\s+someone\s+who\s+fits/i.test(s)) return true;
 
-    // Real estate & rental spam
+    // 3. Real estate & rental spam
     if (/\b(flat|flats|apartment|apartments|house|houses|rent|renting|rental|broker|brokerage|without broker|bhk|pg|roommate|roommates)\b/i.test(s) && /\b(rent|sale|deposit|bhk|broker)\b/i.test(s)) return true;
 
-    // Post formatting with bullet emojis + recruitment keywords
-    if (/[📍🎓💰📅⏳🌟📩🚀👉🔥]/.test(text) && (s.includes('hiring') || s.includes('internship') || s.includes('batch') || s.includes('stipend') || s.includes('career') || s.includes('apply') || s.includes('opportunity') || s.includes('freshers'))) return true;
+    // 4. Bullet emojis + explicit recruitment terms (e.g. stipend, apply, batches)
+    if (/[📍🎓💰📅⏳🌟📩👉]/.test(text) && (s.includes('hiring') || s.includes('internship') || s.includes('eligible batch') || s.includes('stipend') || s.includes('freshers hiring'))) return true;
 
-    // Post engagement calls
+    // 5. Post engagement calls
     if (/like\s+and\s+comment|repost\s+this|view\s+full\s+post|comment\s+below/i.test(s)) return true;
 
     return false;
@@ -388,17 +458,21 @@
   }
 
   async function checkAndReportContext() {
+    if (isTornDown || !isExtensionContextValid()) {
+      cleanupLifecycle();
+      return;
+    }
     const isOwn = detectIfOwnProfile();
     if (isOwn) {
       try {
         const profile = scrapeProfile();
-        chrome.runtime.sendMessage({
+        await safeSendMessage({
           action: 'ownProfileDetected',
           data: profile
         });
       } catch (_) { }
     } else if (window.location.href.includes('/in/') || window.location.href.includes('/messaging/')) {
-      chrome.runtime.sendMessage({
+      await safeSendMessage({
         action: 'contextualIntentDetected',
         url: window.location.href
       });
@@ -715,9 +789,15 @@
     const experienceEntries = [];
     let expStatus = 'not_found';
     let expConfidence = 0.0;
+    let hasShowAllExp = false;
 
     const expSection = getSection('Experience');
     if (expSection) {
+      hasShowAllExp = Boolean(
+        expSection.querySelector('a[href*="/details/experience"], button[aria-label*="experience" i], .pvs-list__footer, [data-view-name*="show-all"]') ||
+        Array.from(expSection.querySelectorAll('a, button, span')).some(el => /show all \d+ experiences|show all experiences/i.test(el.innerText || ''))
+      );
+
       const listItems = Array.from(expSection.querySelectorAll('li.artdeco-list__item, li.pvs-list__paged-list-item, li'));
       if (listItems.length > 0) {
         for (const li of listItems) {
@@ -771,7 +851,7 @@
 
       if (experienceEntries.length > 0) {
         expStatus = 'extracted';
-        expConfidence = 0.95;
+        expConfidence = hasShowAllExp ? 0.75 : 0.95;
       } else {
         expStatus = 'failed';
         expConfidence = 0.3;
@@ -792,9 +872,15 @@
     const educationEntries = [];
     let eduStatus = 'not_found';
     let eduConfidence = 0.0;
+    let hasShowAllEdu = false;
 
     const eduSection = getSection('Education');
     if (eduSection) {
+      hasShowAllEdu = Boolean(
+        eduSection.querySelector('a[href*="/details/education"], button[aria-label*="education" i], .pvs-list__footer, [data-view-name*="show-all"]') ||
+        Array.from(eduSection.querySelectorAll('a, button, span')).some(el => /show all \d+ education|show all education/i.test(el.innerText || ''))
+      );
+
       const pTags = Array.from(eduSection.querySelectorAll('p'))
         .filter(p => p.children && p.children.length === 0)
         .map(p => clean(p.innerText))
@@ -806,7 +892,7 @@
       }
       if (educationEntries.length > 0) {
         eduStatus = 'extracted';
-        eduConfidence = 0.90;
+        eduConfidence = hasShowAllEdu ? 0.75 : 0.90;
       } else {
         eduStatus = 'failed';
         eduConfidence = 0.3;
@@ -867,10 +953,10 @@
     const resumeLink = findResumeLink();
 
     const sectionMeta = {
-      experience: { data: experienceEntries, status: expStatus, confidence: expConfidence },
-      education: { data: educationEntries, status: eduStatus, confidence: eduConfidence },
-      skills: { data: skills, status: skillsStatus, confidence: skillsConfidence },
-      about: { data: about, status: aboutStatus, confidence: aboutConfidence }
+      experience: { data: experienceEntries, status: expStatus, confidence: expConfidence, isComplete: expStatus === 'extracted' && !hasShowAllExp },
+      education: { data: educationEntries, status: eduStatus, confidence: eduConfidence, isComplete: eduStatus === 'extracted' && !hasShowAllEdu },
+      skills: { data: skills, status: skillsStatus, confidence: skillsConfidence, isComplete: skillsStatus === 'extracted' },
+      about: { data: about, status: aboutStatus, confidence: aboutConfidence, isComplete: true }
     };
 
     return {
@@ -919,41 +1005,59 @@
   }
 
   // Robust Single Page Application (SPA) URL & Navigation Observer
+  if (typeof window.__HUBLOOP_CLEANUP__ === 'function') {
+    try {
+      window.__HUBLOOP_CLEANUP__();
+    } catch (_) {}
+  }
+  window.__HUBLOOP_CLEANUP__ = cleanupLifecycle;
+
   let lastObservedUrl = window.location.href;
 
   function onUrlOrNavChanged() {
+    if (isTornDown || !isExtensionContextValid()) {
+      cleanupLifecycle();
+      return;
+    }
     if (window.location.href !== lastObservedUrl) {
       lastObservedUrl = window.location.href;
       setTimeout(() => {
-        checkAndReportContext();
+        if (!isTornDown && isExtensionContextValid()) {
+          checkAndReportContext();
+        }
       }, 700);
     }
   }
 
-  // 1. Intercept pushState and replaceState (which do not fire popstate in browsers)
-  try {
-    const origPushState = history.pushState;
-    history.pushState = function() {
-      origPushState.apply(this, arguments);
-      onUrlOrNavChanged();
-    };
+  // 1. Intercept pushState and replaceState safely once
+  if (!window.__HUBLOOP_HISTORY_INTERCEPTED__) {
+    window.__HUBLOOP_HISTORY_INTERCEPTED__ = true;
+    try {
+      const origPushState = history.pushState;
+      history.pushState = function() {
+        origPushState.apply(this, arguments);
+        onUrlOrNavChanged();
+      };
 
-    const origReplaceState = history.replaceState;
-    history.replaceState = function() {
-      origReplaceState.apply(this, arguments);
-      onUrlOrNavChanged();
-    };
-  } catch (_) {}
+      const origReplaceState = history.replaceState;
+      history.replaceState = function() {
+        origReplaceState.apply(this, arguments);
+        onUrlOrNavChanged();
+      };
+    } catch (_) {}
+  }
 
   // 2. popstate listener for back/forward navigation
   window.addEventListener('popstate', onUrlOrNavChanged);
 
   // 3. MutationObserver on document
-  const urlMutationObserver = new MutationObserver(onUrlOrNavChanged);
-  urlMutationObserver.observe(document.documentElement || document.body, { childList: true, subtree: true });
+  try {
+    urlMutationObserver = new MutationObserver(onUrlOrNavChanged);
+    urlMutationObserver.observe(document.documentElement || document.body, { childList: true, subtree: true });
+  } catch (_) {}
 
   // 4. Polling fallback every 1.2s to guarantee no missed navigation
-  setInterval(onUrlOrNavChanged, 1200);
+  navIntervalId = setInterval(onUrlOrNavChanged, 1200);
 
   if (typeof window !== 'undefined') {
     window.__HUBLOOP_SCRAPE_PROFILE__ = scrapeProfile;

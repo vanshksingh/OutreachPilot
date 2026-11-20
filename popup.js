@@ -679,8 +679,10 @@ async function handleEnrich() {
       currentProfile = await sendToBackground({ action: 'scrapeProfile' });
     }
 
-    if (currentProfile && (currentProfile.isOwnProfile || currentProfile.connectionStatus === 'self')) {
-      showCurrentStatus('Cannot generate outreach for your own profile.', 'error');
+    if (!currentProfile || currentProfile.isOwnProfile || currentProfile.connectionStatus === 'self') {
+      showCurrentStatus(currentProfile ? 'Cannot generate outreach for your own profile.' : 'Please open a LinkedIn profile page first.', 'error');
+      setLayerStatus(1, 'error', 'Error');
+      setLayerStatus(2, '', 'Waiting');
       isEnriching = false;
       return;
     }
@@ -707,6 +709,8 @@ async function handleEnrich() {
     });
   } catch (err) {
     isEnriching = false;
+    setLayerStatus(1, 'error', 'Error');
+    setLayerStatus(2, '', 'Waiting');
     showCurrentStatus(err.message || 'Enrichment failed.', 'error');
   }
 }
@@ -721,7 +725,7 @@ async function handleDeepGenerate() {
   const messageType = getActiveGoal();
   const tone = selectedTone || 'Neutral';
   const customPrompt = document.getElementById('custom-prompt')?.value.trim() || '';
-  const extraContext = document.getElementById('extra-context')?.value.trim() || document.getElementById('custom-prompt')?.value.trim() || '';
+  const extraContext = (document.getElementById('extra-context-input')?.value || document.getElementById('extra-context')?.value || document.getElementById('custom-prompt')?.value || '').trim();
 
   try {
     chrome.runtime.sendMessage(
@@ -1007,9 +1011,10 @@ async function renderProfileModalData() {
 
   // Non-destructive: approved user information is never cleared by spam filters.
   // Fallbacks: if userName or userBio are not explicitly stored, fall back across approvedProfile, selfProfileData, observedProfile, or resumeJson
-  const effectiveName = safeString(s.userName || s.approvedProfile?.name || s.selfProfileData?.name || s.observedProfile?.name || s.resumeJson?.name || '');
-  let effectiveBio = safeString(s.userBio || s.approvedProfile?.about || s.resumeJson?.summary || '');
-  if (!effectiveBio) {
+  const hasSavedProfile = s.userName !== undefined || s.approvedProfile !== undefined || s.userBio !== undefined;
+  const effectiveName = safeString(s.userName !== undefined ? s.userName : (s.approvedProfile?.name || (hasSavedProfile ? '' : (s.selfProfileData?.name || s.observedProfile?.name || s.resumeJson?.name || ''))));
+  let effectiveBio = safeString(s.userBio !== undefined ? s.userBio : (s.approvedProfile?.about || (hasSavedProfile ? '' : (s.resumeJson?.summary || ''))));
+  if (!effectiveBio && !hasSavedProfile) {
     const candidateSource = s.selfProfileData || s.observedProfile || {};
     const bioParts = [];
     const h = safeString(candidateSource.headline).trim();
@@ -1118,6 +1123,23 @@ async function renderPendingDiffs() {
       await checkProfileSyncNotice();
     });
 
+    // Per-change Approve
+    approveBtn?.addEventListener('click', async () => {
+      const customVal = pendingDiffEdits[diff.id] || null;
+      const res = await new Promise(resolve => {
+        chrome.runtime.sendMessage({
+          type: 'APPROVE_CHANGE',
+          payload: { changeId: diff.id, customNewVal: customVal }
+        }, resolve);
+      });
+      if (res && res.success) {
+        await renderProfileModalData();
+        await checkProfileSyncNotice();
+      } else {
+        showStatusBanner('profile-save-status', res?.error || 'Failed to approve change.', 'error');
+      }
+    });
+
     // Per-change Edit
     editBtn?.addEventListener('click', () => {
       if (!editWrap) return;
@@ -1135,26 +1157,34 @@ async function renderPendingDiffs() {
       if (valEl) valEl.textContent = editedVal;
       editWrap?.classList.add('hidden');
 
-      await new Promise(resolve => {
+      const res = await new Promise(resolve => {
         chrome.runtime.sendMessage({
           type: 'APPROVE_CHANGE',
           payload: { changeId: diff.id, customNewVal: editedVal }
         }, resolve);
       });
-      await renderProfileModalData();
-      await checkProfileSyncNotice();
+      if (res && res.success) {
+        await renderProfileModalData();
+        await checkProfileSyncNotice();
+      } else {
+        showStatusBanner('profile-save-status', res?.error || 'Failed to approve edited change.', 'error');
+      }
     });
 
     // Per-change Dismiss
     rejectBtn?.addEventListener('click', async () => {
-      await new Promise(resolve => {
+      const res = await new Promise(resolve => {
         chrome.runtime.sendMessage({
           type: 'REJECT_CHANGE',
           payload: { changeId: diff.id }
         }, resolve);
       });
-      await renderProfileModalData();
-      await checkProfileSyncNotice();
+      if (res && res.success) {
+        await renderProfileModalData();
+        await checkProfileSyncNotice();
+      } else {
+        showStatusBanner('profile-save-status', res?.error || 'Failed to dismiss change.', 'error');
+      }
     });
 
     diffList.appendChild(row);
@@ -1162,16 +1192,20 @@ async function renderPendingDiffs() {
 }
 
 async function handleApproveAllDiffs() {
-  await new Promise(resolve => {
+  const res = await new Promise(resolve => {
     chrome.runtime.sendMessage({
       type: 'APPROVE_ALL_CHANGES',
       payload: { edits: pendingDiffEdits }
     }, resolve);
   });
-  pendingDiffEdits = {};
-  await renderProfileModalData();
-  await checkProfileSyncNotice();
-  showStatusBanner('profile-save-status', 'All changes approved and synced!', 'success');
+  if (res && res.success) {
+    pendingDiffEdits = {};
+    await renderProfileModalData();
+    await checkProfileSyncNotice();
+    showStatusBanner('profile-save-status', 'All changes approved and synced!', 'success');
+  } else {
+    showStatusBanner('profile-save-status', res?.error || 'Failed to approve changes.', 'error');
+  }
 }
 
 async function handleRejectAllDiffs() {
@@ -1192,8 +1226,10 @@ async function handleRejectAllDiffs() {
 
 async function handleSaveProfile() {
   const userLinkedinUrl = safeString(document.getElementById('user-linkedin-url')?.value).trim();
-  const userName = safeString(document.getElementById('user-name')?.value).trim();
-  const userBio = safeString(document.getElementById('user-bio')?.value).trim();
+  const nameInput = document.getElementById('user-name');
+  const bioInput = document.getElementById('user-bio');
+  const userName = safeString(nameInput?.value).trim();
+  const userBio = safeString(bioInput?.value).trim();
   const resumeLink = safeString(document.getElementById('resume-link')?.value).trim();
   const rawJsonText = safeString(document.getElementById('raw-json-editor')?.value).trim();
   const errorBanner = document.getElementById('json-error-banner');
@@ -1212,15 +1248,24 @@ async function handleSaveProfile() {
     }
   }
 
-  const payload = { userLinkedinUrl, userName, userBio, resumeLink };
+  const payload = { userLinkedinUrl, resumeLink };
   if (parsedJson) payload.resumeJson = parsedJson;
 
   const stored = await new Promise(r => chrome.storage.local.get(['approvedProfile'], r));
   const approvedProfile = stored.approvedProfile || {};
-  if (userName) approvedProfile.name = userName;
-  if (userBio) {
-    approvedProfile.about = userBio;
+
+  // Support intentional clearing: if input element is present, persist the exact user value
+  if (nameInput) {
+    approvedProfile.name = userName;
+    approvedProfile.userName = userName;
+    payload.userName = userName;
   }
+  if (bioInput) {
+    approvedProfile.about = userBio;
+    approvedProfile.userBio = userBio;
+    payload.userBio = userBio;
+  }
+
   if (payload.resumeJson?.experience) approvedProfile.experienceEntries = payload.resumeJson.experience;
   if (payload.resumeJson?.education) approvedProfile.educationEntries = payload.resumeJson.education;
   if (payload.resumeJson?.skills) approvedProfile.skills = payload.resumeJson.skills;
@@ -1268,13 +1313,22 @@ async function processPdfResumeFile(file) {
 
     renderStructuredResumeFields(resumeJson);
 
-    // Save structured resume, filename, and user name/bio
+    // Save structured resume, filename, user name/bio, and synchronize approvedProfile
     const toStore = {
       resumeJson,
       resumeFileName: file.name
     };
     if (nameInput?.value.trim()) toStore.userName = nameInput.value.trim();
     if (bioInput?.value.trim()) toStore.userBio = bioInput.value.trim();
+
+    const stored = await new Promise(r => chrome.storage.local.get(['approvedProfile'], r));
+    const approvedProfile = stored.approvedProfile || {};
+    if (nameInput?.value.trim()) approvedProfile.name = nameInput.value.trim();
+    if (bioInput?.value.trim()) approvedProfile.about = bioInput.value.trim();
+    if (resumeJson.experience) approvedProfile.experienceEntries = resumeJson.experience;
+    if (resumeJson.education) approvedProfile.educationEntries = resumeJson.education;
+    if (resumeJson.skills) approvedProfile.skills = resumeJson.skills;
+    toStore.approvedProfile = approvedProfile;
 
     await new Promise(r => chrome.storage.local.set(toStore, r));
 
@@ -1480,11 +1534,13 @@ function initSettingsEvents() {
 
   document.getElementById('reset-profile-btn')?.addEventListener('click', async () => {
     if (confirm('Are you sure you want to reset your saved profile and resume context?')) {
-      await new Promise(r => chrome.storage.local.remove([
-        'userName', 'userBio', 'userLinkedinUrl', 'resumeJson', 'approvedProfile',
-        'savedProfileHash', 'pendingProfileUpdate', 'dismissedChanges',
-        'observedProfile', 'selfProfileData', 'resumeBase64', 'resumeFileName', 'resumeLink'
-      ], r));
+      const res = await new Promise(resolve => {
+        chrome.runtime.sendMessage({ type: 'RESET_PROFILE' }, resolve);
+      });
+      if (!res?.success) {
+        showStatusBanner('settings-save-status', res?.error || 'Failed to reset profile.', 'error');
+        return;
+      }
       const nameInput = document.getElementById('user-name');
       const bioInput = document.getElementById('user-bio');
       const urlInput = document.getElementById('user-linkedin-url');

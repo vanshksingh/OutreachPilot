@@ -64,6 +64,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message.type === 'RESET_PROFILE') {
+    handleResetProfile(sendResponse);
+    return true;
+  }
+
   if (message.type === 'SAVE_RECENT') {
     Cache.addContact(message.payload).then(() => {
       sendResponse({ status: 'saved' });
@@ -173,11 +178,11 @@ async function handleGenerateMessage(data, sendResponse) {
 // Centralized queue to serialize background sync and popup approvals, eliminating race conditions.
 let profileSyncQueue = Promise.resolve();
 function runSequentially(fn) {
-  const next = profileSyncQueue.then(() => fn()).catch(err => {
+  const op = profileSyncQueue.then(() => fn());
+  profileSyncQueue = op.catch(err => {
     console.error('[Hubloop Background Queue Error]:', err);
   });
-  profileSyncQueue = next;
-  return next;
+  return op;
 }
 
 const isFeedPostOrSpam = ProfileSync.isFeedPostOrSpam;
@@ -250,165 +255,211 @@ async function handleOwnProfileDetected(profile) {
 async function handleApproveChange(payload = {}, sendResponse) {
   const { changeId, customNewVal } = payload;
   runSequentially(async () => {
-    const res = await new Promise(r => chrome.storage.local.get([
-      'approvedProfile', 'resumeJson', 'pendingProfileUpdate', 'userName', 'userBio'
-    ], r));
+    try {
+      const res = await new Promise(r => chrome.storage.local.get([
+        'approvedProfile', 'resumeJson', 'pendingProfileUpdate', 'userName', 'userBio'
+      ], r));
 
-    const update = res.pendingProfileUpdate;
-    if (!update || !update.diffs) {
-      sendResponse({ success: false, error: 'No pending updates found.' });
-      return;
-    }
+      const update = res.pendingProfileUpdate;
+      if (!update || !update.diffs) {
+        sendResponse({ success: false, error: 'No pending updates found.' });
+        return;
+      }
 
-    const change = update.diffs.find(d => d.id === changeId);
-    if (!change) {
-      sendResponse({ success: false, error: 'Change item not found.' });
-      return;
-    }
+      const change = update.diffs.find(d => d.id === changeId);
+      if (!change) {
+        sendResponse({ success: false, error: 'Change item not found.' });
+        return;
+      }
 
-    const currentApproved = res.approvedProfile || {
-      userName: res.userName || '',
-      name: res.userName || '',
-      headline: res.approvedProfile?.headline || '',
-      userBio: res.userBio || '',
-      about: res.approvedProfile?.about || res.userBio || '',
-      experienceEntries: res.resumeJson?.experience || [],
-      educationEntries: res.resumeJson?.education || [],
-      skills: res.resumeJson?.skills || []
-    };
-
-    const { approvedProfile, resumeJson } = ProfileSync.applyApprovedChange(
-      currentApproved,
-      res.resumeJson,
-      change,
-      customNewVal
-    );
-
-    // Remove approved change from diffs
-    const remainingDiffs = update.diffs.filter(d => d.id !== changeId);
-    const storageUpdates = {
-      approvedProfile,
-      resumeJson,
-      userName: approvedProfile.userName || approvedProfile.name || res.userName || '',
-      userBio: approvedProfile.userBio || approvedProfile.about || res.userBio || ''
-    };
-
-    if (remainingDiffs.length > 0) {
-      storageUpdates.pendingProfileUpdate = {
-        ...update,
-        diffs: remainingDiffs
+      const currentApproved = res.approvedProfile || {
+        userName: res.userName || '',
+        name: res.userName || '',
+        headline: res.approvedProfile?.headline || '',
+        userBio: res.userBio || '',
+        about: res.approvedProfile?.about || res.userBio || '',
+        experienceEntries: res.resumeJson?.experience || [],
+        educationEntries: res.resumeJson?.education || [],
+        skills: res.resumeJson?.skills || []
       };
-      chrome.action.setBadgeText({ text: String(remainingDiffs.length) });
-    } else {
-      storageUpdates.pendingProfileUpdate = null;
-      storageUpdates.savedProfileHash = update.newHash;
-      chrome.action.setBadgeText({ text: '' });
-    }
 
-    await new Promise(r => chrome.storage.local.set(storageUpdates, r));
-    sendResponse({
-      success: true,
-      remainingCount: remainingDiffs.length,
-      approvedProfile,
-      resumeJson
-    });
+      const { approvedProfile, resumeJson } = ProfileSync.applyApprovedChange(
+        currentApproved,
+        res.resumeJson,
+        change,
+        customNewVal
+      );
+
+      // Remove approved change from diffs
+      const remainingDiffs = update.diffs.filter(d => d.id !== changeId);
+      const storageUpdates = {
+        approvedProfile,
+        resumeJson,
+        userName: approvedProfile.userName || approvedProfile.name || res.userName || '',
+        userBio: approvedProfile.userBio || approvedProfile.about || res.userBio || ''
+      };
+
+      if (remainingDiffs.length > 0) {
+        storageUpdates.pendingProfileUpdate = {
+          ...update,
+          diffs: remainingDiffs
+        };
+        chrome.action.setBadgeText({ text: String(remainingDiffs.length) });
+      } else {
+        storageUpdates.pendingProfileUpdate = null;
+        storageUpdates.savedProfileHash = update.newHash;
+        chrome.action.setBadgeText({ text: '' });
+      }
+
+      await new Promise(r => chrome.storage.local.set(storageUpdates, r));
+      sendResponse({
+        success: true,
+        remainingCount: remainingDiffs.length,
+        approvedProfile,
+        resumeJson
+      });
+    } catch (err) {
+      sendResponse({ success: false, error: err.message || 'Approval failed' });
+    }
+  }).catch(err => {
+    try {
+      sendResponse({ success: false, error: err.message || 'Operation failed' });
+    } catch (_) {}
   });
 }
 
 async function handleRejectChange(payload = {}, sendResponse) {
   const { changeId } = payload;
   runSequentially(async () => {
-    const res = await new Promise(r => chrome.storage.local.get([
-      'pendingProfileUpdate', 'dismissedChanges'
-    ], r));
+    try {
+      const res = await new Promise(r => chrome.storage.local.get([
+        'pendingProfileUpdate', 'dismissedChanges'
+      ], r));
 
-    const update = res.pendingProfileUpdate;
-    if (!update || !update.diffs) {
-      sendResponse({ success: false, error: 'No pending updates found.' });
-      return;
-    }
+      const update = res.pendingProfileUpdate;
+      if (!update || !update.diffs) {
+        sendResponse({ success: false, error: 'No pending updates found.' });
+        return;
+      }
 
-    const change = update.diffs.find(d => d.id === changeId);
-    const dismissedChanges = ProfileSync.recordDismissedChange(res.dismissedChanges || {}, change);
-    const remainingDiffs = update.diffs.filter(d => d.id !== changeId);
+      const change = update.diffs.find(d => d.id === changeId);
+      const dismissedChanges = ProfileSync.recordDismissedChange(res.dismissedChanges || {}, change);
+      const remainingDiffs = update.diffs.filter(d => d.id !== changeId);
 
-    const storageUpdates = {
-      dismissedChanges
-    };
-
-    if (remainingDiffs.length > 0) {
-      storageUpdates.pendingProfileUpdate = {
-        ...update,
-        diffs: remainingDiffs
+      const storageUpdates = {
+        dismissedChanges
       };
-      chrome.action.setBadgeText({ text: String(remainingDiffs.length) });
-    } else {
-      storageUpdates.pendingProfileUpdate = null;
-      chrome.action.setBadgeText({ text: '' });
-    }
 
-    await new Promise(r => chrome.storage.local.set(storageUpdates, r));
-    sendResponse({ success: true, remainingCount: remainingDiffs.length });
+      if (remainingDiffs.length > 0) {
+        storageUpdates.pendingProfileUpdate = {
+          ...update,
+          diffs: remainingDiffs
+        };
+        chrome.action.setBadgeText({ text: String(remainingDiffs.length) });
+      } else {
+        storageUpdates.pendingProfileUpdate = null;
+        chrome.action.setBadgeText({ text: '' });
+      }
+
+      await new Promise(r => chrome.storage.local.set(storageUpdates, r));
+      sendResponse({ success: true, remainingCount: remainingDiffs.length });
+    } catch (err) {
+      sendResponse({ success: false, error: err.message || 'Rejection failed' });
+    }
+  }).catch(err => {
+    try {
+      sendResponse({ success: false, error: err.message || 'Operation failed' });
+    } catch (_) {}
   });
 }
 
 async function handleApproveAllChanges(payload = {}, sendResponse) {
   const edits = payload.edits || {};
   runSequentially(async () => {
-    const res = await new Promise(r => chrome.storage.local.get([
-      'approvedProfile', 'resumeJson', 'pendingProfileUpdate', 'userName', 'userBio'
-    ], r));
+    try {
+      const res = await new Promise(r => chrome.storage.local.get([
+        'approvedProfile', 'resumeJson', 'pendingProfileUpdate', 'userName', 'userBio'
+      ], r));
 
-    const update = res.pendingProfileUpdate;
-    if (!update || !update.diffs || update.diffs.length === 0) {
-      sendResponse({ success: false, error: 'No pending updates found.' });
-      return;
-    }
+      const update = res.pendingProfileUpdate;
+      if (!update || !update.diffs || update.diffs.length === 0) {
+        sendResponse({ success: false, error: 'No pending updates found.' });
+        return;
+      }
 
-    // Strictly approve only eligible diffs (prevents hidden diffs from being approved)
-    const eligibleDiffs = ProfileSync.filterEligibleDiffs(update.diffs);
-    if (eligibleDiffs.length === 0) {
-      await new Promise(r => chrome.storage.local.set({ pendingProfileUpdate: null }, r));
+      // Strictly approve only eligible diffs (prevents hidden diffs from being approved)
+      const eligibleDiffs = ProfileSync.filterEligibleDiffs(update.diffs);
+      if (eligibleDiffs.length === 0) {
+        await new Promise(r => chrome.storage.local.set({ pendingProfileUpdate: null }, r));
+        chrome.action.setBadgeText({ text: '' });
+        sendResponse({ success: true, remainingCount: 0 });
+        return;
+      }
+
+      const currentApproved = res.approvedProfile || {
+        userName: res.userName || '',
+        name: res.userName || '',
+        headline: res.approvedProfile?.headline || '',
+        userBio: res.userBio || '',
+        about: res.approvedProfile?.about || res.userBio || '',
+        experienceEntries: res.resumeJson?.experience || [],
+        educationEntries: res.resumeJson?.education || [],
+        skills: res.resumeJson?.skills || []
+      };
+
+      const { approvedProfile, resumeJson } = ProfileSync.applyAllApprovedChanges(
+        currentApproved,
+        res.resumeJson,
+        eligibleDiffs,
+        edits
+      );
+
+      const storageUpdates = {
+        approvedProfile,
+        resumeJson,
+        userName: approvedProfile.userName || approvedProfile.name || res.userName || '',
+        userBio: approvedProfile.userBio || approvedProfile.about || res.userBio || '',
+        savedProfileHash: update.newHash,
+        pendingProfileUpdate: null
+      };
+
       chrome.action.setBadgeText({ text: '' });
-      sendResponse({ success: true, remainingCount: 0 });
-      return;
+
+      await new Promise(r => chrome.storage.local.set(storageUpdates, r));
+      sendResponse({
+        success: true,
+        approvedProfile,
+        resumeJson
+      });
+    } catch (err) {
+      sendResponse({ success: false, error: err.message || 'Approve all failed' });
     }
+  }).catch(err => {
+    try {
+      sendResponse({ success: false, error: err.message || 'Operation failed' });
+    } catch (_) {}
+  });
+}
 
-    const currentApproved = res.approvedProfile || {
-      userName: res.userName || '',
-      name: res.userName || '',
-      headline: res.approvedProfile?.headline || '',
-      userBio: res.userBio || '',
-      about: res.approvedProfile?.about || res.userBio || '',
-      experienceEntries: res.resumeJson?.experience || [],
-      educationEntries: res.resumeJson?.education || [],
-      skills: res.resumeJson?.skills || []
-    };
-
-    const { approvedProfile, resumeJson } = ProfileSync.applyAllApprovedChanges(
-      currentApproved,
-      res.resumeJson,
-      eligibleDiffs,
-      edits
-    );
-
-    const storageUpdates = {
-      approvedProfile,
-      resumeJson,
-      userName: approvedProfile.userName || approvedProfile.name || res.userName || '',
-      userBio: approvedProfile.userBio || approvedProfile.about || res.userBio || '',
-      savedProfileHash: update.newHash,
-      pendingProfileUpdate: null
-    };
-
-    chrome.action.setBadgeText({ text: '' });
-
-    await new Promise(r => chrome.storage.local.set(storageUpdates, r));
-    sendResponse({
-      success: true,
-      approvedProfile,
-      resumeJson
-    });
+async function handleResetProfile(sendResponse) {
+  runSequentially(async () => {
+    try {
+      const keysToRemove = [
+        'userName', 'userBio', 'userLinkedinUrl', 'resumeJson', 'approvedProfile',
+        'savedProfileHash', 'pendingProfileUpdate', 'dismissedChanges',
+        'observedProfile', 'selfProfileData', 'resumeBase64', 'resumeFileName', 'resumeLink',
+        'preGeneratedDrafts', 'activePreDraft'
+      ];
+      await new Promise(r => chrome.storage.local.remove(keysToRemove, r));
+      chrome.action.setBadgeText({ text: '' });
+      sendResponse({ success: true });
+    } catch (err) {
+      sendResponse({ success: false, error: err.message || 'Profile reset failed' });
+    }
+  }).catch(err => {
+    try {
+      sendResponse({ success: false, error: err.message || 'Operation failed' });
+    } catch (_) {}
   });
 }
 
@@ -561,7 +612,7 @@ async function handleDeepGenerate({ profileJSON, enrichmentJSON, messageType, to
 
     if (engineMode === 'claude' && apiKey) {
       try {
-        message = await AiEngine.generateWithClaude({
+        const res = await AiEngine.generateWithClaude({
           apiKey,
           prospect: profileJSON,
           user: settings,
@@ -570,6 +621,12 @@ async function handleDeepGenerate({ profileJSON, enrichmentJSON, messageType, to
           customPrompt: customPrompt || '',
           extraContext: combinedContext
         });
+        if (typeof res === 'object' && res.wasFallback) {
+          message = res.text;
+          engineUsed = 'free';
+        } else {
+          message = typeof res === 'object' ? (res.text || '') : res;
+        }
       } catch (claudeErr) {
         throw claudeErr;
       }
@@ -587,7 +644,8 @@ async function handleDeepGenerate({ profileJSON, enrichmentJSON, messageType, to
       });
     }
 
-    const sanitized = AiEngine.sanitizeOutreach(message);
+    const textToSanitize = typeof message === 'object' ? (message.text || '') : String(message || '');
+    const sanitized = AiEngine.sanitizeOutreach(textToSanitize);
     sendResponse({
       status: 'generate_complete',
       generatedMessage: sanitized,

@@ -76,6 +76,12 @@ const PdfResumeParser = (() => {
     structuredResume.rawExtractedText = rawText;
     structuredResume.rawExtractedLength = rawText.length;
     structuredResume.pageCount = extractionResult.pageCount;
+    if (extractionResult.failedPages && extractionResult.failedPages.length > 0) {
+      if (!structuredResume.validation) structuredResume.validation = {};
+      if (!structuredResume.validation.warnings) structuredResume.validation.warnings = [];
+      structuredResume.validation.warnings.push(`Extraction failed on page(s): ${extractionResult.failedPages.join(', ')}`);
+      structuredResume.partialExtraction = true;
+    }
 
     return structuredResume;
   }
@@ -83,7 +89,7 @@ const PdfResumeParser = (() => {
   /**
    * Stage 1: Extract text from PDF using PDF.js with spatial line & column reconstruction
    * @param {Uint8Array} data
-   * @returns {Promise<{ text: string, pageCount: number }>}
+   * @returns {Promise<{ text: string, pageCount: number, failedPages: number[] }>}
    */
   async function extractTextWithPdfJs(data) {
     const lib = configurePdfJs();
@@ -117,6 +123,7 @@ const PdfResumeParser = (() => {
       }
 
       const pageTexts = [];
+      const failedPages = [];
 
       for (let pageNum = 1; pageNum <= pageCount; pageNum++) {
         try {
@@ -131,13 +138,14 @@ const PdfResumeParser = (() => {
             pageTexts.push(pageText);
           }
         } catch (pageErr) {
-          // Continue to other pages if one page fails
+          failedPages.push(pageNum);
         }
       }
 
       return {
         text: pageTexts.join('\n\n'),
-        pageCount
+        pageCount,
+        failedPages
       };
     } catch (err) {
       if (err.message && err.message.includes('0 pages')) throw err;

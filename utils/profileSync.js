@@ -617,9 +617,10 @@ const ProfileSync = (() => {
         }
       }
 
-      // Check for DELETE (Confirmed removals only when extraction has high confidence >= 0.8)
-      // Allows detecting deletion even when newExps has 0 entries (all removed)
-      if (expMeta.confidence >= 0.8 && oldExps.length > 0) {
+      // Check for DELETE (Confirmed removals only when extraction completeness is established and high confidence >= 0.8)
+      // Allows detecting deletion even when newExps has 0 entries (all removed), but NEVER on partial scrapes
+      const isExpComplete = expMeta.isComplete !== false && expMeta.status === 'extracted';
+      if (isExpComplete && expMeta.confidence >= 0.8 && oldExps.length > 0) {
         for (const oldExp of oldExps) {
           const stillExists = newExps.some(newExp =>
             isExperienceMatch(oldExp, newExp) ||
@@ -655,9 +656,9 @@ const ProfileSync = (() => {
         const newInst = cleanLower(typeof newEdu === 'string' ? newEdu : (newEdu.institution || newEdu.school || ''));
         if (!newInst) continue;
 
-        const exists = oldEdus.some(oldEdu => isEducationMatch(oldEdu, newEdu));
+        const match = oldEdus.find(oldEdu => isEducationMatch(oldEdu, newEdu));
 
-        if (!exists) {
+        if (!match) {
           const eduId = generateEntryId('edu', newEdu);
           if (!wasDismissed(eduId, 'education', 'ADD', newEdu)) {
             const displayVal = typeof newEdu === 'string' ? newEdu : `${newEdu.degree ? newEdu.degree + ' at ' : ''}${newEdu.institution || 'School'}`;
@@ -672,11 +673,31 @@ const ProfileSync = (() => {
               status: 'pending'
             });
           }
+        } else {
+          // Check for Education UPDATE (degree or field change)
+          const oldDeg = clean(typeof match === 'string' ? '' : (match.degree || ''));
+          const newDeg = clean(typeof newEdu === 'string' ? '' : (newEdu.degree || ''));
+          if (oldDeg && newDeg && cleanLower(oldDeg) !== cleanLower(newDeg)) {
+            const updEduId = `upd_${generateEntryId('edu', newEdu)}`;
+            if (!wasDismissed(updEduId, 'education', 'UPDATE', newEdu)) {
+              diffs.push({
+                id: updEduId,
+                type: 'UPDATE',
+                section: 'education',
+                label: `Updated Degree: ${newEdu.institution || newEdu.school || 'School'}`,
+                oldVal: typeof match === 'string' ? match : `${oldDeg} at ${match.institution || match.school || 'School'}`,
+                newVal: typeof newEdu === 'string' ? newEdu : `${newDeg} at ${newEdu.institution || newEdu.school || 'School'}`,
+                entry: newEdu,
+                status: 'pending'
+              });
+            }
+          }
         }
       }
 
-      // Check for Education DELETE when extraction has high confidence >= 0.8
-      if (eduMeta.confidence >= 0.8 && oldEdus.length > 0) {
+      // Check for Education DELETE when extraction completeness is established and high confidence >= 0.8
+      const isEduComplete = eduMeta.isComplete !== false && eduMeta.status === 'extracted';
+      if (isEduComplete && eduMeta.confidence >= 0.8 && oldEdus.length > 0) {
         for (const oldEdu of oldEdus) {
           const stillExists = newEdus.some(newEdu => isEducationMatch(oldEdu, newEdu));
           if (!stillExists) {
@@ -719,6 +740,28 @@ const ProfileSync = (() => {
             skills: addedSkills,
             status: 'pending'
           });
+        }
+      }
+
+      // Check for removed skills when extraction is complete and high confidence
+      const isSkillsComplete = skillsMeta.isComplete !== false && skillsMeta.status === 'extracted';
+      if (isSkillsComplete && skillsMeta.confidence >= 0.8 && (approved.skills || []).length > 0) {
+        const newSkillSet = new Set(newSkills.map(cleanLower));
+        const removedSkills = (approved.skills || []).filter(s => s && !newSkillSet.has(cleanLower(s)));
+        if (removedSkills.length > 0) {
+          const delSkillsId = `skills_del_${slug(removedSkills.slice(0, 3).join('_'))}`;
+          if (!wasDismissed(delSkillsId, 'skills', 'DELETE', removedSkills)) {
+            diffs.push({
+              id: delSkillsId,
+              type: 'DELETE',
+              section: 'skills',
+              label: `Removed ${removedSkills.length} Skill${removedSkills.length > 1 ? 's' : ''}`,
+              oldVal: removedSkills.slice(0, 6).join(', ') + (removedSkills.length > 6 ? ` (+${removedSkills.length - 6} more)` : ''),
+              newVal: 'Removed from LinkedIn skills',
+              skills: removedSkills,
+              status: 'pending'
+            });
+          }
         }
       }
     }
@@ -842,6 +885,23 @@ const ProfileSync = (() => {
           }
           updatedResume.education.push(newEdu);
           updatedApproved.educationEntries.push(newEdu);
+        } else if (change.type === 'UPDATE' && change.entry) {
+          let updatedEdu = typeof change.entry === 'object' && change.entry !== null ? { ...change.entry } : { degree: '', institution: String(valueToApply) };
+          if (customNewVal) {
+            updatedEdu = parseEditedEducation(customNewVal, updatedEdu);
+          }
+          const rIdx = updatedResume.education.findIndex(e => isEducationMatch(e, change.entry));
+          if (rIdx >= 0) {
+            updatedResume.education[rIdx] = { ...updatedResume.education[rIdx], ...updatedEdu };
+          } else {
+            updatedResume.education.push(updatedEdu);
+          }
+          const aIdx = updatedApproved.educationEntries.findIndex(e => isEducationMatch(e, change.entry));
+          if (aIdx >= 0) {
+            updatedApproved.educationEntries[aIdx] = { ...updatedApproved.educationEntries[aIdx], ...updatedEdu };
+          } else {
+            updatedApproved.educationEntries.push(updatedEdu);
+          }
         } else if (change.type === 'DELETE' && change.entry) {
           updatedResume.education = updatedResume.education.filter(e => !isEducationMatch(e, change.entry));
           updatedApproved.educationEntries = updatedApproved.educationEntries.filter(e => !isEducationMatch(e, change.entry));
@@ -852,16 +912,22 @@ const ProfileSync = (() => {
         if (!updatedResume.skills) updatedResume.skills = [];
         if (!updatedApproved.skills) updatedApproved.skills = [];
 
-        const skillsToAdd = Array.isArray(change.skills) && !customNewVal
-          ? change.skills
-          : (typeof valueToApply === 'string' ? valueToApply.split(/[,•|]+/).map(clean).filter(Boolean) : []);
+        if (change.type === 'DELETE') {
+          const toRemove = new Set((change.skills || (typeof valueToApply === 'string' ? valueToApply.split(/[,•|]+/) : [])).map(cleanLower));
+          updatedResume.skills = updatedResume.skills.filter(s => !toRemove.has(cleanLower(s)));
+          updatedApproved.skills = updatedApproved.skills.filter(s => !toRemove.has(cleanLower(s)));
+        } else {
+          const skillsToAdd = Array.isArray(change.skills) && !customNewVal
+            ? change.skills
+            : (typeof valueToApply === 'string' ? valueToApply.split(/[,•|]+/).map(clean).filter(Boolean) : []);
 
-        for (const s of skillsToAdd) {
-          if (!updatedResume.skills.some(existing => cleanLower(existing) === cleanLower(s))) {
-            updatedResume.skills.push(s);
-          }
-          if (!updatedApproved.skills.some(existing => cleanLower(existing) === cleanLower(s))) {
-            updatedApproved.skills.push(s);
+          for (const s of skillsToAdd) {
+            if (!updatedResume.skills.some(existing => cleanLower(existing) === cleanLower(s))) {
+              updatedResume.skills.push(s);
+            }
+            if (!updatedApproved.skills.some(existing => cleanLower(existing) === cleanLower(s))) {
+              updatedApproved.skills.push(s);
+            }
           }
         }
         break;
