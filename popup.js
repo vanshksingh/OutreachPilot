@@ -667,6 +667,7 @@ async function handleEnrich() {
 
     if (currentProfile && (currentProfile.isOwnProfile || currentProfile.connectionStatus === 'self')) {
       showCurrentStatus('Cannot generate outreach for your own profile.', 'error');
+      isEnriching = false;
       return;
     }
 
@@ -676,7 +677,7 @@ async function handleEnrich() {
       if (chrome.runtime.lastError || !response || response.status === 'error') {
         setLayerStatus(1, 'error', 'Error');
         setLayerStatus(2, 'error', 'Error');
-        showCurrentStatus('Enrichment failed.', 'error');
+        showCurrentStatus(response?.error || 'Enrichment failed.', 'error');
         return;
       }
 
@@ -692,7 +693,7 @@ async function handleEnrich() {
     });
   } catch (err) {
     isEnriching = false;
-    showCurrentStatus(err.message, 'error');
+    showCurrentStatus(err.message || 'Enrichment failed.', 'error');
   }
 }
 
@@ -706,32 +707,39 @@ async function handleDeepGenerate() {
   const messageType = getActiveGoal();
   const tone = selectedTone || 'Neutral';
   const customPrompt = document.getElementById('custom-prompt')?.value.trim() || '';
+  const extraContext = document.getElementById('extra-context')?.value.trim() || document.getElementById('custom-prompt')?.value.trim() || '';
 
-  chrome.runtime.sendMessage(
-    { type: 'RUN_GENERATE', payload: { profileJSON: deepProfileJSON, enrichmentJSON: deepEnrichmentJSON, messageType, tone, customPrompt } },
-    async (response) => {
-      isGenerating = false;
+  try {
+    chrome.runtime.sendMessage(
+      { type: 'RUN_GENERATE', payload: { profileJSON: deepProfileJSON, enrichmentJSON: deepEnrichmentJSON, messageType, tone, customPrompt, extraContext } },
+      async (response) => {
+        isGenerating = false;
 
-      if (chrome.runtime.lastError || !response || response.status === 'error') {
-        setLayerStatus(3, 'error', 'Error');
-        showCurrentStatus(response?.error || 'Generation failed.', 'error');
-        return;
+        if (chrome.runtime.lastError || !response || response.status === 'error') {
+          setLayerStatus(3, 'error', 'Error');
+          showCurrentStatus(response?.error || 'Generation failed.', 'error');
+          return;
+        }
+
+        setLayerStatus(3, 'done', 'Done');
+        renderMessage(response.generatedMessage, response.engineUsed);
+        clearCurrentStatus();
+
+        await Cache.addContact({
+          profileUrl: deepProfileJSON.profileUrl || '',
+          name: deepProfileJSON.name || 'Unknown',
+          headline: deepProfileJSON.headline || '',
+          company: deepProfileJSON.currentCompany || '',
+          message: response.generatedMessage,
+          timestamp: Date.now()
+        });
       }
-
-      setLayerStatus(3, 'done', 'Done');
-      renderMessage(response.generatedMessage, response.engineUsed);
-      clearCurrentStatus();
-
-      await Cache.addContact({
-        profileUrl: deepProfileJSON.profileUrl || '',
-        name: deepProfileJSON.name || 'Unknown',
-        headline: deepProfileJSON.headline || '',
-        company: deepProfileJSON.currentCompany || '',
-        message: response.generatedMessage,
-        timestamp: Date.now()
-      });
-    }
-  );
+    );
+  } catch (err) {
+    isGenerating = false;
+    setLayerStatus(3, 'error', 'Error');
+    showCurrentStatus(err.message || 'Generation failed.', 'error');
+  }
 }
 
 function setLayerStatus(layer, status, text) {
@@ -903,50 +911,24 @@ async function handleSyncSelfProfile() {
     res.isOwnProfile = true;
     res.connectionStatus = 'self';
 
-    // Pre-fill user details immediately
-    const nameInput = document.getElementById('user-name');
-    const bioInput = document.getElementById('user-bio');
-    const urlInput = document.getElementById('user-linkedin-url');
-
-    const scrapedName = safeString(res.name || '').trim();
-    const bioParts = [];
-    const headline = safeString(res.headline || '').trim();
-    const about = safeString(res.about || '').trim();
-
-    if (headline && !isFeedPostOrSpam(headline)) {
-      bioParts.push(headline);
-    }
-    if (about && !isFeedPostOrSpam(about)) {
-      if (!headline || (!headline.toLowerCase().includes(about.toLowerCase()) && !about.toLowerCase().includes(headline.toLowerCase()))) {
-        bioParts.push(about);
+    // Store user LinkedIn URL if not already stored
+    const scrapedUrl = safeString(res.profileUrl || currentTab.url || '').trim();
+    if (scrapedUrl) {
+      const urlInput = document.getElementById('user-linkedin-url');
+      if (urlInput && !urlInput.value) urlInput.value = scrapedUrl;
+      const stored = await new Promise(r => chrome.storage.local.get(['userLinkedinUrl'], r));
+      if (!stored.userLinkedinUrl) {
+        await new Promise(r => chrome.storage.local.set({ userLinkedinUrl: scrapedUrl }, r));
       }
     }
-    const scrapedBio = bioParts.join('\n\n').trim();
-    const scrapedUrl = safeString(res.profileUrl || currentTab.url || '').trim();
 
-    const immediateUpdates = {};
-    if (scrapedName) {
-      if (nameInput) nameInput.value = scrapedName;
-      immediateUpdates.userName = scrapedName;
-    }
-    if (scrapedBio) {
-      if (bioInput) bioInput.value = scrapedBio;
-      immediateUpdates.userBio = scrapedBio;
-    }
-    if (scrapedUrl) {
-      if (urlInput) urlInput.value = scrapedUrl;
-      immediateUpdates.userLinkedinUrl = scrapedUrl;
-    }
-    if (Object.keys(immediateUpdates).length > 0) {
-      await new Promise(r => chrome.storage.local.set(immediateUpdates, r));
-    }
-
-    // Send to background diff engine without silent overwrite of existing
+    // Pass observed profile to background ProfileSync diff engine.
+    // Changes will appear as pending diffs for explicit user approval, preserving user control.
     await sendToBackground({ action: 'ownProfileDetected', data: res });
     await renderProfileModalData();
     await checkProfileSyncNotice();
 
-    showStatusBanner('self-sync-status', 'Profile synced and updated!', 'success');
+    showStatusBanner('self-sync-status', 'Profile scanned. Review and approve changes below.', 'success');
   } catch (err) {
     showStatusBanner('self-sync-status', err.message || 'Sync failed.', 'error');
   } finally {
@@ -1036,47 +1018,20 @@ async function renderProfileModalData() {
   const urlInput = document.getElementById('user-linkedin-url');
   const resumeInput = document.getElementById('resume-link');
 
-  // Purge any stored spam across all storage profile keys
-  const purgeKeys = {};
-  if (s.userBio && isFeedPostOrSpam(s.userBio)) {
-    s.userBio = '';
-    purgeKeys.userBio = '';
-  }
-  if (s.approvedProfile) {
-    let changed = false;
-    if (isFeedPostOrSpam(s.approvedProfile.headline)) { s.approvedProfile.headline = ''; changed = true; }
-    if (isFeedPostOrSpam(s.approvedProfile.about)) { s.approvedProfile.about = ''; changed = true; }
-    if (changed) purgeKeys.approvedProfile = s.approvedProfile;
-  }
-  if (s.selfProfileData) {
-    let changed = false;
-    if (isFeedPostOrSpam(s.selfProfileData.headline)) { s.selfProfileData.headline = ''; changed = true; }
-    if (isFeedPostOrSpam(s.selfProfileData.about)) { s.selfProfileData.about = ''; changed = true; }
-    if (changed) purgeKeys.selfProfileData = s.selfProfileData;
-  }
-  if (s.observedProfile) {
-    let changed = false;
-    if (isFeedPostOrSpam(s.observedProfile.headline)) { s.observedProfile.headline = ''; changed = true; }
-    if (isFeedPostOrSpam(s.observedProfile.about)) { s.observedProfile.about = ''; changed = true; }
-    if (changed) purgeKeys.observedProfile = s.observedProfile;
-  }
-  if (Object.keys(purgeKeys).length > 0) {
-    chrome.storage.local.set(purgeKeys);
-  }
-
+  // Non-destructive: approved user information is never cleared by spam filters.
   // Fallbacks: if userName or userBio are not explicitly stored, fall back across approvedProfile, selfProfileData, observedProfile, or resumeJson
   const effectiveName = safeString(s.userName || s.approvedProfile?.name || s.selfProfileData?.name || s.observedProfile?.name || s.resumeJson?.name || '');
-  let effectiveBio = safeString(s.userBio || '');
-  if (!effectiveBio || isFeedPostOrSpam(effectiveBio)) {
-    const candidateSource = s.approvedProfile || s.selfProfileData || s.observedProfile || {};
+  let effectiveBio = safeString(s.userBio || s.approvedProfile?.about || s.approvedProfile?.headline || s.resumeJson?.summary || '');
+  if (!effectiveBio) {
+    const candidateSource = s.selfProfileData || s.observedProfile || {};
     const bioParts = [];
     const h = safeString(candidateSource.headline).trim();
-    const a = safeString(candidateSource.about || s.resumeJson?.summary).trim();
+    const a = safeString(candidateSource.about).trim();
     if (h && !isFeedPostOrSpam(h)) bioParts.push(h);
     if (a && !isFeedPostOrSpam(a) && !h.toLowerCase().includes(a.toLowerCase()) && !a.toLowerCase().includes(h.toLowerCase())) {
       bioParts.push(a);
     }
-    const combinedFallback = bioParts.join('\n\n') || safeString(s.resumeJson?.summary) || '';
+    const combinedFallback = bioParts.join('\n\n').trim();
     effectiveBio = isFeedPostOrSpam(combinedFallback) ? '' : combinedFallback;
   }
   const effectiveUrl = safeString(s.userLinkedinUrl || s.selfProfileData?.profileUrl || s.observedProfile?.profileUrl || '');
@@ -1119,7 +1074,10 @@ async function renderPendingDiffs() {
 
   if (!diffCard || !diffList) return;
 
-  const diffs = (stored?.pendingProfileUpdate?.diffs || []).filter(d => !isFeedPostOrSpam(d.fullNewVal || d.newVal));
+  const rawDiffs = stored?.pendingProfileUpdate?.diffs || [];
+  const diffs = typeof ProfileSync !== 'undefined' && ProfileSync.filterEligibleDiffs
+    ? ProfileSync.filterEligibleDiffs(rawDiffs)
+    : rawDiffs.filter(d => !isFeedPostOrSpam(d.fullNewVal || d.newVal));
   if (diffs.length === 0) {
     diffCard.classList.add('hidden');
     return;
@@ -1538,20 +1496,39 @@ function initSettingsEvents() {
     if (confirm('Are you sure you want to reset your saved profile and resume context?')) {
       await new Promise(r => chrome.storage.local.remove([
         'userName', 'userBio', 'userLinkedinUrl', 'resumeJson', 'approvedProfile',
-        'savedProfileHash', 'pendingProfileUpdate', 'dismissedChanges'
+        'savedProfileHash', 'pendingProfileUpdate', 'dismissedChanges',
+        'observedProfile', 'selfProfileData', 'resumeBase64', 'resumeFileName', 'resumeLink'
       ], r));
       const nameInput = document.getElementById('user-name');
       const bioInput = document.getElementById('user-bio');
       const urlInput = document.getElementById('user-linkedin-url');
+      const resumeInput = document.getElementById('resume-link');
       const jsonSection = document.getElementById('resume-json-section');
       const diffCard = document.getElementById('diff-alert-card');
+      const diffList = document.getElementById('diff-items-list');
+      const parsedFields = document.getElementById('parsed-fields');
+      const rawText = document.getElementById('raw-extracted-text');
+      const rawEditor = document.getElementById('raw-json-editor');
+      const fileLabel = document.getElementById('file-label');
+      const dropArea = document.getElementById('file-upload-area');
+      const linkEl = document.getElementById('open-user-linkedin-link');
+
       if (nameInput) nameInput.value = '';
       if (bioInput) bioInput.value = '';
       if (urlInput) urlInput.value = '';
+      if (resumeInput) resumeInput.value = '';
+      if (fileLabel) fileLabel.textContent = 'Choose PDF Resume or Drag Here';
+      if (dropArea) dropArea.classList.remove('has-file');
+      if (parsedFields) parsedFields.innerHTML = '';
+      if (rawText) rawText.value = '';
+      if (rawEditor) rawEditor.value = '';
+      if (diffList) diffList.innerHTML = '';
       if (jsonSection) jsonSection.classList.add('hidden');
       if (diffCard) diffCard.classList.add('hidden');
+      if (linkEl) linkEl.classList.add('hidden');
+
       chrome.action?.setBadgeText?.({ text: '' });
-      showStatusBanner('settings-save-status', 'Stored profile context reset.', 'success');
+      showStatusBanner('settings-save-status', 'Stored profile and resume context reset.', 'success');
     }
   });
 }

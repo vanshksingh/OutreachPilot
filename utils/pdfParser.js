@@ -110,38 +110,45 @@ const PdfResumeParser = (() => {
         ...cMapParams
       });
       doc = await loadingTask.promise;
-    } catch (err) {
-      throw new Error(`Failed to read PDF structure: ${err.message || 'Malformed PDF document'}`);
-    }
 
-    const pageCount = doc.numPages || 0;
-    if (pageCount === 0) {
-      throw new Error('PDF document contains 0 pages.');
-    }
+      const pageCount = doc.numPages || 0;
+      if (pageCount === 0) {
+        throw new Error('PDF document contains 0 pages.');
+      }
 
-    const pageTexts = [];
+      const pageTexts = [];
 
-    for (let pageNum = 1; pageNum <= pageCount; pageNum++) {
-      try {
-        const page = await doc.getPage(pageNum);
-        const textContent = await page.getTextContent({
-          normalizeWhitespace: false,
-          disableCombineTextItems: false
-        });
+      for (let pageNum = 1; pageNum <= pageCount; pageNum++) {
+        try {
+          const page = await doc.getPage(pageNum);
+          const textContent = await page.getTextContent({
+            normalizeWhitespace: false,
+            disableCombineTextItems: false
+          });
 
-        const pageText = reconstructPageText(textContent.items, page.view);
-        if (pageText.trim()) {
-          pageTexts.push(pageText);
+          const pageText = reconstructPageText(textContent.items, page.view);
+          if (pageText.trim()) {
+            pageTexts.push(pageText);
+          }
+        } catch (pageErr) {
+          // Continue to other pages if one page fails
         }
-      } catch (pageErr) {
-        // Continue to other pages if one page fails
+      }
+
+      return {
+        text: pageTexts.join('\n\n'),
+        pageCount
+      };
+    } catch (err) {
+      if (err.message && err.message.includes('0 pages')) throw err;
+      throw new Error(`Failed to read PDF structure: ${err.message || 'Malformed PDF document'}`);
+    } finally {
+      if (doc && typeof doc.destroy === 'function') {
+        try {
+          await doc.destroy();
+        } catch (_) {}
       }
     }
-
-    return {
-      text: pageTexts.join('\n\n'),
-      pageCount
-    };
   }
 
   /**

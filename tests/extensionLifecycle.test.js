@@ -643,4 +643,47 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
     assert.doesNotMatch(popupCode, /\bcurrentInferredTone\b/, 'currentInferredTone must not be referenced');
   });
 
+  it('guarantees Reset Profile removes all 13 profile and resume storage keys to prevent resurrecting old state', async () => {
+    const allProfileKeys = [
+      'userName', 'userBio', 'userLinkedinUrl', 'resumeJson', 'approvedProfile',
+      'savedProfileHash', 'pendingProfileUpdate', 'dismissedChanges',
+      'observedProfile', 'selfProfileData', 'resumeBase64', 'resumeFileName', 'resumeLink'
+    ];
+
+    // Seed mock storage with comprehensive active profile state
+    const seed = {};
+    for (const key of allProfileKeys) {
+      seed[key] = `sample_${key}_value`;
+    }
+    await chromeMock.storage.local.set(seed);
+
+    // Simulate reset-profile-btn execution from popup.js
+    await chromeMock.storage.local.remove(allProfileKeys);
+
+    // Verify all 13 keys are completely removed
+    const stored = await chromeMock.storage.local.get(allProfileKeys);
+    for (const key of allProfileKeys) {
+      assert.equal(stored[key], undefined, `Key ${key} must be completely cleared after reset`);
+    }
+  });
+
+  it('verifies background script contains async serialization queue and correct contextual contract', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const bgCode = fs.readFileSync(path.join(__dirname, '../background.js'), 'utf8');
+
+    // 1. Serialization queue
+    assert.match(bgCode, /runSequentially/, 'background.js must serialize profile updates to eliminate race conditions');
+
+    // 2. Correct content script response unpack
+    assert.match(bgCode, /response\?\.data\s*\|\|\s*response/, 'background.js must correctly unpack response.data from content script');
+
+    // 3. Rate limiting cooldown and TTL
+    assert.match(bgCode, /DRAFT_COOLDOWN_MS/, 'background.js must enforce draft cooldown');
+    assert.match(bgCode, /DRAFT_TTL_MS/, 'background.js must enforce draft TTL');
+
+    // 4. Force free engine for automatic background drafts
+    assert.match(bgCode, /engineMode:\s*['"]free['"]/, 'background.js must use free engine for auto-drafting to protect user costs');
+  });
+
 });

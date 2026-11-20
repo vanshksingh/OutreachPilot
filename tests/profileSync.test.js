@@ -405,4 +405,243 @@ describe('ProfileSync & Fingerprinting Test Suite', () => {
     assert.equal(aboutDiff, undefined, 'Hiring announcement / feed post must NEVER produce a bio/about diff');
   });
 
+  it('guarantees dismissed changes remain dismissed across syncs using canonical fingerprints', () => {
+    const approved = {
+      name: 'Elena Rostova',
+      headline: 'Senior Cloud Engineer',
+      about: 'Cloud and distributed systems engineer.',
+      experienceEntries: [
+        { title: 'Software Engineer', company: 'Google', duration: '2020 - 2023' }
+      ],
+      educationEntries: [
+        { degree: 'B.S. Computer Science', institution: 'MIT' }
+      ],
+      skills: ['Go', 'Kubernetes']
+    };
+
+    const observed = {
+      name: 'Elena Rostova',
+      headline: 'Senior Cloud Engineer',
+      about: 'Cloud and distributed systems engineer with 8+ years experience.',
+      experienceEntries: [
+        { title: 'Staff Engineer', company: 'Stripe', duration: '2023 - Present' },
+        { title: 'Software Engineer', company: 'Google', duration: '2020 - 2023' }
+      ],
+      educationEntries: [
+        { degree: 'M.S. Distributed Systems', institution: 'Stanford' },
+        { degree: 'B.S. Computer Science', institution: 'MIT' }
+      ],
+      skills: ['Go', 'Kubernetes', 'Rust', 'Kafka']
+    };
+
+    // First diff pass
+    const initialDiffs = ProfileSync.computeProfileDiff(approved, observed);
+    assert.equal(initialDiffs.length >= 4, true);
+
+    const expDiff = initialDiffs.find(d => d.section === 'experience' && d.type === 'ADD');
+    const eduDiff = initialDiffs.find(d => d.section === 'education' && d.type === 'ADD');
+    const skillsDiff = initialDiffs.find(d => d.section === 'skills' && d.type === 'ADD');
+    const aboutDiff = initialDiffs.find(d => d.section === 'about' && d.type === 'UPDATE');
+
+    assert.ok(expDiff, 'Expected experience ADD diff');
+    assert.ok(eduDiff, 'Expected education ADD diff');
+    assert.ok(skillsDiff, 'Expected skills ADD diff');
+    assert.ok(aboutDiff, 'Expected about UPDATE diff');
+
+    // User dismisses these proposed changes
+    let dismissedMap = {};
+    dismissedMap = ProfileSync.recordDismissedChange(dismissedMap, expDiff);
+    dismissedMap = ProfileSync.recordDismissedChange(dismissedMap, eduDiff);
+    dismissedMap = ProfileSync.recordDismissedChange(dismissedMap, skillsDiff);
+    dismissedMap = ProfileSync.recordDismissedChange(dismissedMap, aboutDiff);
+
+    // Second diff pass with dismissedChanges passed
+    const subsequentDiffs = ProfileSync.computeProfileDiff(approved, observed, { dismissedChanges: dismissedMap });
+    assert.equal(subsequentDiffs.length, 0, 'Dismissed structured changes must remain dismissed on subsequent syncs');
+
+    // If source genuinely changes (e.g. title changes to Principal Engineer), change reappears
+    const modifiedObserved = JSON.parse(JSON.stringify(observed));
+    modifiedObserved.experienceEntries[0].title = 'Principal Engineer';
+
+    const modifiedDiffs = ProfileSync.computeProfileDiff(approved, modifiedObserved, { dismissedChanges: dismissedMap });
+    const modifiedExpDiff = modifiedDiffs.find(d => d.section === 'experience' && d.type === 'ADD');
+    assert.ok(modifiedExpDiff, 'Genuinely modified experience MUST reappear even after previous dismissal');
+    assert.match(modifiedExpDiff.newVal, /Principal Engineer/);
+  });
+
+  it('guarantees approved experience UPDATE modifies BOTH resumeJson and approvedProfile consistently', () => {
+    const currentApproved = {
+      name: 'Alex Turner',
+      headline: 'Tech Lead',
+      about: 'Building payment networks.',
+      experienceEntries: [
+        { title: 'Tech Lead', company: 'Acme Corp', duration: '2021 - 2023' }
+      ],
+      educationEntries: [],
+      skills: ['Java']
+    };
+
+    const currentResume = {
+      name: 'Alex Turner',
+      experience: [
+        { title: 'Tech Lead', company: 'Acme Corp', duration: '2021 - 2023' }
+      ]
+    };
+
+    const updateDiff = {
+      id: 'upd_exp_acme_corp_tech_lead',
+      type: 'UPDATE',
+      section: 'experience',
+      label: 'Updated Position Duration: Acme Corp',
+      oldVal: '2021 - 2023',
+      newVal: '2021 - Present',
+      entry: { title: 'Tech Lead', company: 'Acme Corp', duration: '2021 - Present' },
+      status: 'pending'
+    };
+
+    const { approvedProfile, resumeJson } = ProfileSync.applyApprovedChange(
+      currentApproved,
+      currentResume,
+      updateDiff
+    );
+
+    // Verify dual-representation persistence
+    assert.equal(resumeJson.experience[0].duration, '2021 - Present');
+    assert.equal(approvedProfile.experienceEntries[0].duration, '2021 - Present');
+
+    // Subsequent sync against observed profile with 2021 - Present produces 0 diffs (no duplicate nagging)
+    const observedProfile = {
+      name: 'Alex Turner',
+      headline: 'Tech Lead',
+      about: 'Building payment networks.',
+      experienceEntries: [
+        { title: 'Tech Lead', company: 'Acme Corp', duration: '2021 - Present' }
+      ]
+    };
+
+    const nextDiffs = ProfileSync.computeProfileDiff(approvedProfile, observedProfile);
+    assert.equal(nextDiffs.length, 0, 'Subsequent sync after approved update must produce zero diffs');
+  });
+
+  it('guarantees edited values (customNewVal) are applied to structured entities in both representations', () => {
+    const currentApproved = {
+      name: 'Sarah Connor',
+      experienceEntries: [
+        { title: 'Security Engineer', company: 'Cyberdyne', duration: '2019 - 2022' }
+      ],
+      educationEntries: [],
+      skills: ['Python']
+    };
+    const currentResume = {
+      experience: [
+        { title: 'Security Engineer', company: 'Cyberdyne', duration: '2019 - 2022' }
+      ],
+      education: [],
+      skills: ['Python']
+    };
+
+    // 1. User edits an ADD experience entry
+    const addChange = {
+      id: 'exp_skynet_lead',
+      type: 'ADD',
+      section: 'experience',
+      newVal: 'Lead Researcher at Skynet Labs (2022 - Present)',
+      entry: { title: 'Lead Researcher', company: 'Skynet Labs', duration: '2022 - Present' }
+    };
+    const customExpVal = 'Senior Systems Architect at Skynet Enterprise (2022 - 2025)';
+
+    const res1 = ProfileSync.applyApprovedChange(currentApproved, currentResume, addChange, customExpVal);
+    assert.equal(res1.resumeJson.experience[0].title, 'Senior Systems Architect');
+    assert.equal(res1.resumeJson.experience[0].company, 'Skynet Enterprise');
+    assert.equal(res1.resumeJson.experience[0].duration, '2022 - 2025');
+    assert.equal(res1.approvedProfile.experienceEntries[0].title, 'Senior Systems Architect');
+    assert.equal(res1.approvedProfile.experienceEntries[0].company, 'Skynet Enterprise');
+
+    // 2. User edits an ADD skills entry
+    const skillsChange = {
+      id: 'skills_add_1',
+      type: 'ADD',
+      section: 'skills',
+      newVal: 'Rust, C++, Go',
+      skills: ['Rust', 'C++', 'Go']
+    };
+    const customSkillsVal = 'Rust, TypeScript, Cloudflare Workers';
+    const res2 = ProfileSync.applyApprovedChange(res1.approvedProfile, res1.resumeJson, skillsChange, customSkillsVal);
+
+    assert.ok(res2.resumeJson.skills.includes('TypeScript'));
+    assert.ok(res2.resumeJson.skills.includes('Cloudflare Workers'));
+    assert.ok(res2.approvedProfile.skills.includes('TypeScript'));
+  });
+
+  it('proposes initial ADD changes on empty profile without substituting bio for headline', () => {
+    const emptyApproved = {};
+    const observedProfile = {
+      name: 'David Miller',
+      headline: 'Founding Engineer at StartupX',
+      about: 'Passionate about building scalable real-time systems.'
+    };
+
+    const diffs = ProfileSync.computeProfileDiff(emptyApproved, observedProfile);
+    assert.equal(diffs.length, 3);
+
+    const headlineDiff = diffs.find(d => d.section === 'headline');
+    const nameDiff = diffs.find(d => d.section === 'name');
+    const aboutDiff = diffs.find(d => d.section === 'about');
+
+    assert.ok(headlineDiff && headlineDiff.type === 'ADD');
+    assert.equal(headlineDiff.newVal, 'Founding Engineer at StartupX');
+    assert.notEqual(headlineDiff.newVal, observedProfile.about, 'Headline diff must never use bio');
+
+    assert.ok(nameDiff && nameDiff.type === 'ADD');
+    assert.equal(nameDiff.newVal, 'David Miller');
+
+    assert.ok(aboutDiff && aboutDiff.type === 'ADD');
+    assert.match(aboutDiff.newVal, /Passionate about building/);
+  });
+
+  it('matches company names conservatively without false positives or duplicates', () => {
+    assert.equal(ProfileSync.areCompaniesMatching('Emitrr Technologies', 'Emitrr'), true);
+    assert.equal(ProfileSync.areCompaniesMatching('Emitrr', 'Emitrr Inc.'), true);
+    assert.equal(ProfileSync.areCompaniesMatching('Google LLC', 'Google'), true);
+    assert.equal(ProfileSync.areCompaniesMatching('Amazon Web Services, Inc.', 'Amazon Web Services'), true);
+
+    // Unrelated companies must not match
+    assert.equal(ProfileSync.areCompaniesMatching('Apple', 'Pineapple Software'), false);
+    assert.equal(ProfileSync.areCompaniesMatching('Stripe', 'Square'), false);
+    assert.equal(ProfileSync.areCompaniesMatching('Microsoft', 'MicroStrategy'), false);
+  });
+
+  it('preserves legitimate professional bios containing emojis while filtering spam', () => {
+    const legitimateBio = 'Building distributed backend systems at scale 🚀 | Open-source enthusiast | Ex-Amazon';
+    assert.equal(ProfileSync.isFeedPostOrSpam(legitimateBio), false, 'Legitimate bio with rocket emoji must NOT be classified as spam');
+
+    const hiringSpam = 'We are hiring! 📍 Location: NYC 💰 Stipend: $5000/mo #hiring #jobalert';
+    assert.equal(ProfileSync.isFeedPostOrSpam(hiringSpam), true, 'Job advertisement blast must be classified as spam');
+  });
+
+  it('proposes confirmed deletion when entire collection is removed with high confidence, but never on failed extraction', () => {
+    const approved = {
+      experienceEntries: [
+        { title: 'Software Engineer', company: 'Apple', duration: '2020 - 2022' },
+        { title: 'Senior Engineer', company: 'Netflix', duration: '2022 - 2024' }
+      ]
+    };
+
+    // Case 1: Extraction succeeded with confidence >= 0.8 and 0 entries found (confirmed removal)
+    const confirmedEmpty = { experienceEntries: [] };
+    const diffsConfirmed = ProfileSync.computeProfileDiff(approved, confirmedEmpty, {
+      sectionMeta: { experience: { status: 'extracted', confidence: 0.95 } }
+    });
+    assert.equal(diffsConfirmed.length, 2, 'Confirmed empty experience section must propose deletion of removed roles');
+    assert.equal(diffsConfirmed[0].type, 'DELETE');
+    assert.equal(diffsConfirmed[1].type, 'DELETE');
+
+    // Case 2: Extraction failed or low confidence (< 0.8)
+    const failedScrape = { experienceEntries: [] };
+    const diffsFailed = ProfileSync.computeProfileDiff(approved, failedScrape, {
+      sectionMeta: { experience: { status: 'failed', confidence: 0.2 } }
+    });
+    assert.equal(diffsFailed.length, 0, 'Failed extraction must NEVER propose deletion');
+  });
+
 });

@@ -169,127 +169,79 @@ async function handleGenerateMessage(data, sendResponse) {
   }
 }
 
-function isFeedPostOrSpam(text) {
-  if (!text || typeof text !== 'string') return false;
-  const s = text.toLowerCase();
-  // Check for hashtags commonly in social/job posts (or multiple hashtags)
-  if (/#\w+/.test(text) && (s.includes('#hiring') || s.includes('#freshers') || s.includes('#job') || s.includes('#ai') || s.includes('#career') || s.includes('#opportunity') || s.includes('#manpower') || s.includes('#recruitment') || s.includes('#vacancy'))) return true;
-  if ((text.match(/#\w+/g) || []).length >= 2) return true;
-
-  // Check for job advertisement markers
-  if (/stipend\s*:/i.test(s) || /eligible\s+batches/i.test(s) || /who\s+can\s+apply\??/i.test(s)) return true;
-  if (/we['’]re\s+hiring|we\s+are\s+hiring|freshers\s+hiring|hiring\s+alert|job\s+alert/i.test(s)) return true;
-  if (/kick-start\s+your\s+career|kickstart\s+your\s+career/i.test(s)) return true;
-  if (/interested\s+candidates\s+can\s+(share|email|send|apply)/i.test(s)) return true;
-  if (/share\s+(your\s+)?(updated\s+)?(resume|resumes|cv)|send\s+(your\s+)?(updated\s+)?(resume|cv)/i.test(s)) return true;
-  if (/tag\s+(them|someone)|share\s+this\s+opportunity/i.test(s)) return true;
-  if (/know\s+someone\s+who\s+fits/i.test(s)) return true;
-
-  // Real estate & rental spam
-  if (/\b(flat|flats|apartment|apartments|house|houses|rent|renting|rental|broker|brokerage|without broker|bhk|pg|roommate|roommates)\b/i.test(s) && /\b(rent|sale|deposit|bhk|broker)\b/i.test(s)) return true;
-
-  // Post formatting with bullet emojis + recruitment keywords
-  if (/[📍🎓💰📅⏳🌟📩🚀👉🔥]/.test(text) && (s.includes('hiring') || s.includes('internship') || s.includes('batch') || s.includes('stipend') || s.includes('career') || s.includes('apply') || s.includes('opportunity') || s.includes('freshers'))) return true;
-
-  // Post engagement calls
-  if (/like\s+and\s+comment|repost\s+this|view\s+full\s+post|comment\s+below/i.test(s)) return true;
-
-  return false;
+// ─── Profile Synchronization & Change Detection ──────────────────────────────
+// Centralized queue to serialize background sync and popup approvals, eliminating race conditions.
+let profileSyncQueue = Promise.resolve();
+function runSequentially(fn) {
+  const next = profileSyncQueue.then(() => fn()).catch(err => {
+    console.error('[Hubloop Background Queue Error]:', err);
+  });
+  profileSyncQueue = next;
+  return next;
 }
 
-// ─── Profile Synchronization & Change Detection ──────────────────────────────
-// CRITICAL FIX: NEVER silently overwrite userName or userBio before user approval!
+const isFeedPostOrSpam = ProfileSync.isFeedPostOrSpam;
 
 async function handleOwnProfileDetected(profile) {
   if (!profile) return;
 
-  // Sanitize observed profile to ensure feed posts/job spam are never captured
-  if (isFeedPostOrSpam(profile.about)) profile.about = '';
-  if (isFeedPostOrSpam(profile.headline)) profile.headline = '';
+  return runSequentially(async () => {
+    // Sanitize observed profile so feed posts/job spam are never captured
+    if (isFeedPostOrSpam(profile.about)) profile.about = '';
+    if (isFeedPostOrSpam(profile.headline)) profile.headline = '';
 
-  return new Promise((resolve) => {
-    chrome.storage.local.get([
+    const res = await new Promise(r => chrome.storage.local.get([
       'userName', 'userBio', 'userLinkedinUrl', 'resumeLink', 'resumeJson',
       'approvedProfile', 'savedProfileHash', 'dismissedChanges', 'pendingProfileUpdate'
-    ], async (res) => {
-      const updates = {
-        observedProfile: profile,
-        selfProfileData: profile
-      };
+    ], r));
 
-      if (res.userBio && isFeedPostOrSpam(res.userBio)) {
-        res.userBio = '';
-        updates.userBio = '';
-      }
+    const updates = {
+      observedProfile: profile,
+      selfProfileData: profile
+    };
 
-      const existingApproved = res.approvedProfile || {
-        name: res.userName || '',
-        headline: res.userBio || '',
-        about: res.userBio || '',
-        experienceEntries: res.resumeJson?.experience || [],
-        educationEntries: res.resumeJson?.education || [],
-        skills: res.resumeJson?.skills || []
-      };
+    // Non-destructive: Existing approved user information is never cleared by spam filters
+    const existingApproved = res.approvedProfile || {
+      name: res.userName || '',
+      headline: res.approvedProfile?.headline || '',
+      about: res.approvedProfile?.about || res.userBio || '',
+      experienceEntries: res.resumeJson?.experience || [],
+      educationEntries: res.resumeJson?.education || [],
+      skills: res.resumeJson?.skills || []
+    };
 
-      if (existingApproved.about && isFeedPostOrSpam(existingApproved.about)) existingApproved.about = '';
-      if (existingApproved.headline && isFeedPostOrSpam(existingApproved.headline)) existingApproved.headline = '';
+    const newHash = await ProfileSync.calculateProfessionalFingerprint(profile);
 
-      const newHash = await ProfileSync.calculateProfessionalFingerprint(profile);
-      const oldHash = res.savedProfileHash || '0';
+    if (profile.profileUrl) {
+      updates.userLinkedinUrl = profile.profileUrl;
+    }
 
-      if (profile.profileUrl) {
-        updates.userLinkedinUrl = profile.profileUrl;
-      }
-
-      // Check if user has an existing approved profile
-      const hasExistingContext = Boolean(res.userName || res.userBio || res.approvedProfile || res.resumeJson);
-
-      if (hasExistingContext) {
-        // Detect pending changes without overwriting
-        const diffs = ProfileSync.computeProfileDiff(existingApproved, profile, {
-          sectionMeta: profile.sectionMeta || {},
-          dismissedChanges: res.dismissedChanges || {}
-        });
-
-        if (diffs.length > 0) {
-          updates.pendingProfileUpdate = {
-            diffs,
-            newProfile: profile,
-            newHash,
-            timestamp: Date.now()
-          };
-          chrome.action.setBadgeText({ text: String(diffs.length) });
-          chrome.action.setBadgeBackgroundColor({ color: '#2563EB' });
-        } else {
-          // No diffs found: update hash to acknowledge latest observed state
-          updates.savedProfileHash = newHash;
-          if (!res.pendingProfileUpdate || res.pendingProfileUpdate.diffs?.length === 0) {
-            chrome.action.setBadgeText({ text: '' });
-          }
-        }
-      } else {
-        // First visit / initial profile discovery: propose initial profile import via pending changes
-        const diffs = ProfileSync.computeProfileDiff({}, profile, {
-          sectionMeta: profile.sectionMeta || {},
-          dismissedChanges: {}
-        });
-
-        if (diffs.length > 0) {
-          updates.pendingProfileUpdate = {
-            diffs,
-            newProfile: profile,
-            newHash,
-            timestamp: Date.now()
-          };
-          chrome.action.setBadgeText({ text: String(diffs.length) });
-          chrome.action.setBadgeBackgroundColor({ color: '#2563EB' });
-        }
-      }
-
-      chrome.storage.local.set(updates, () => {
-        resolve();
-      });
+    // Check if user has an existing approved profile
+    const hasExistingContext = Boolean(res.userName || res.userBio || res.approvedProfile || res.resumeJson);
+    const rawDiffs = ProfileSync.computeProfileDiff(hasExistingContext ? existingApproved : {}, profile, {
+      sectionMeta: profile.sectionMeta || {},
+      dismissedChanges: res.dismissedChanges || {}
     });
+
+    const eligibleDiffs = ProfileSync.filterEligibleDiffs(rawDiffs);
+
+    if (eligibleDiffs.length > 0) {
+      updates.pendingProfileUpdate = {
+        diffs: eligibleDiffs,
+        newProfile: profile,
+        newHash,
+        timestamp: Date.now()
+      };
+      chrome.action.setBadgeText({ text: String(eligibleDiffs.length) });
+      chrome.action.setBadgeBackgroundColor({ color: '#2563EB' });
+    } else {
+      // Reconcile: If zero eligible diffs, clear any stale pending updates and badge
+      updates.pendingProfileUpdate = null;
+      updates.savedProfileHash = newHash;
+      chrome.action.setBadgeText({ text: '' });
+    }
+
+    await new Promise(r => chrome.storage.local.set(updates, r));
   });
 }
 
@@ -297,9 +249,11 @@ async function handleOwnProfileDetected(profile) {
 
 async function handleApproveChange(payload = {}, sendResponse) {
   const { changeId, customNewVal } = payload;
-  chrome.storage.local.get([
-    'approvedProfile', 'resumeJson', 'pendingProfileUpdate', 'userName', 'userBio'
-  ], async (res) => {
+  runSequentially(async () => {
+    const res = await new Promise(r => chrome.storage.local.get([
+      'approvedProfile', 'resumeJson', 'pendingProfileUpdate', 'userName', 'userBio'
+    ], r));
+
     const update = res.pendingProfileUpdate;
     if (!update || !update.diffs) {
       sendResponse({ success: false, error: 'No pending updates found.' });
@@ -315,8 +269,9 @@ async function handleApproveChange(payload = {}, sendResponse) {
     const currentApproved = res.approvedProfile || {
       userName: res.userName || '',
       name: res.userName || '',
+      headline: res.approvedProfile?.headline || '',
       userBio: res.userBio || '',
-      headline: res.userBio || '',
+      about: res.approvedProfile?.about || res.userBio || '',
       experienceEntries: res.resumeJson?.experience || [],
       educationEntries: res.resumeJson?.education || [],
       skills: res.resumeJson?.skills || []
@@ -335,7 +290,7 @@ async function handleApproveChange(payload = {}, sendResponse) {
       approvedProfile,
       resumeJson,
       userName: approvedProfile.userName || approvedProfile.name || res.userName || '',
-      userBio: approvedProfile.userBio || approvedProfile.about || approvedProfile.headline || res.userBio || ''
+      userBio: approvedProfile.userBio || approvedProfile.about || res.userBio || ''
     };
 
     if (remainingDiffs.length > 0) {
@@ -350,22 +305,23 @@ async function handleApproveChange(payload = {}, sendResponse) {
       chrome.action.setBadgeText({ text: '' });
     }
 
-    chrome.storage.local.set(storageUpdates, () => {
-      sendResponse({
-        success: true,
-        remainingCount: remainingDiffs.length,
-        approvedProfile,
-        resumeJson
-      });
+    await new Promise(r => chrome.storage.local.set(storageUpdates, r));
+    sendResponse({
+      success: true,
+      remainingCount: remainingDiffs.length,
+      approvedProfile,
+      resumeJson
     });
   });
 }
 
 async function handleRejectChange(payload = {}, sendResponse) {
   const { changeId } = payload;
-  chrome.storage.local.get([
-    'pendingProfileUpdate', 'dismissedChanges'
-  ], async (res) => {
+  runSequentially(async () => {
+    const res = await new Promise(r => chrome.storage.local.get([
+      'pendingProfileUpdate', 'dismissedChanges'
+    ], r));
+
     const update = res.pendingProfileUpdate;
     if (!update || !update.diffs) {
       sendResponse({ success: false, error: 'No pending updates found.' });
@@ -391,28 +347,39 @@ async function handleRejectChange(payload = {}, sendResponse) {
       chrome.action.setBadgeText({ text: '' });
     }
 
-    chrome.storage.local.set(storageUpdates, () => {
-      sendResponse({ success: true, remainingCount: remainingDiffs.length });
-    });
+    await new Promise(r => chrome.storage.local.set(storageUpdates, r));
+    sendResponse({ success: true, remainingCount: remainingDiffs.length });
   });
 }
 
 async function handleApproveAllChanges(payload = {}, sendResponse) {
   const edits = payload.edits || {};
-  chrome.storage.local.get([
-    'approvedProfile', 'resumeJson', 'pendingProfileUpdate', 'userName', 'userBio'
-  ], async (res) => {
+  runSequentially(async () => {
+    const res = await new Promise(r => chrome.storage.local.get([
+      'approvedProfile', 'resumeJson', 'pendingProfileUpdate', 'userName', 'userBio'
+    ], r));
+
     const update = res.pendingProfileUpdate;
     if (!update || !update.diffs || update.diffs.length === 0) {
       sendResponse({ success: false, error: 'No pending updates found.' });
       return;
     }
 
+    // Strictly approve only eligible diffs (prevents hidden diffs from being approved)
+    const eligibleDiffs = ProfileSync.filterEligibleDiffs(update.diffs);
+    if (eligibleDiffs.length === 0) {
+      await new Promise(r => chrome.storage.local.set({ pendingProfileUpdate: null }, r));
+      chrome.action.setBadgeText({ text: '' });
+      sendResponse({ success: true, remainingCount: 0 });
+      return;
+    }
+
     const currentApproved = res.approvedProfile || {
       userName: res.userName || '',
       name: res.userName || '',
+      headline: res.approvedProfile?.headline || '',
       userBio: res.userBio || '',
-      headline: res.userBio || '',
+      about: res.approvedProfile?.about || res.userBio || '',
       experienceEntries: res.resumeJson?.experience || [],
       educationEntries: res.resumeJson?.education || [],
       skills: res.resumeJson?.skills || []
@@ -421,7 +388,7 @@ async function handleApproveAllChanges(payload = {}, sendResponse) {
     const { approvedProfile, resumeJson } = ProfileSync.applyAllApprovedChanges(
       currentApproved,
       res.resumeJson,
-      update.diffs,
+      eligibleDiffs,
       edits
     );
 
@@ -429,24 +396,28 @@ async function handleApproveAllChanges(payload = {}, sendResponse) {
       approvedProfile,
       resumeJson,
       userName: approvedProfile.userName || approvedProfile.name || res.userName || '',
-      userBio: approvedProfile.userBio || approvedProfile.about || approvedProfile.headline || res.userBio || '',
+      userBio: approvedProfile.userBio || approvedProfile.about || res.userBio || '',
       savedProfileHash: update.newHash,
       pendingProfileUpdate: null
     };
 
     chrome.action.setBadgeText({ text: '' });
 
-    chrome.storage.local.set(storageUpdates, () => {
-      sendResponse({
-        success: true,
-        approvedProfile,
-        resumeJson
-      });
+    await new Promise(r => chrome.storage.local.set(storageUpdates, r));
+    sendResponse({
+      success: true,
+      approvedProfile,
+      resumeJson
     });
   });
 }
 
 // ─── Always-On Background Context & Auto-Drafting ───────────────────────────
+
+let lastDraftedUrl = '';
+let lastDraftedTime = 0;
+const DRAFT_COOLDOWN_MS = 60 * 1000; // 60s cooldown per URL
+const DRAFT_TTL_MS = 15 * 60 * 1000; // 15m TTL
 
 async function handleContextualIntent(url, tabId) {
   if (!url || typeof url !== 'string') return;
@@ -475,18 +446,50 @@ async function handleContextualIntent(url, tabId) {
     if (savedClean && savedClean === cleanUrl) return;
   }
 
+  // 60-second cooldown per URL to prevent duplicate triggering during SPA navigation
+  const now = Date.now();
+  if (lastDraftedUrl === cleanUrl && (now - lastDraftedTime) < DRAFT_COOLDOWN_MS) {
+    return;
+  }
+
+  // Prune expired drafts (> 15 minutes TTL)
+  const preGenerated = settings.preGeneratedDrafts || {};
+  let pruned = false;
+  for (const k of Object.keys(preGenerated)) {
+    if (now - (preGenerated[k].timestamp || 0) > DRAFT_TTL_MS) {
+      delete preGenerated[k];
+      pruned = true;
+    }
+  }
+  if (pruned) {
+    chrome.storage.local.set({ preGeneratedDrafts: preGenerated });
+  }
+
+  // Check if active draft exists and is valid
+  if (preGenerated[cleanUrl] && (now - preGenerated[cleanUrl].timestamp < DRAFT_TTL_MS)) {
+    chrome.action.setBadgeText({ tabId, text: 'AI' });
+    chrome.action.setBadgeBackgroundColor({ tabId, color: '#38BDF8' });
+    return;
+  }
+
   // If tabId is available, request scrape and pre-generate draft
   if (typeof tabId === 'number') {
+    lastDraftedUrl = cleanUrl;
+    lastDraftedTime = now;
+
     setTimeout(() => {
       chrome.tabs.sendMessage(tabId, { action: 'scrapeProfile' }, async (response) => {
-        if (chrome.runtime.lastError || !response || !response.name) return;
+        // Correctly read response.data or response to respect content script contract
+        const profile = response?.data || response;
+        if (chrome.runtime.lastError || !profile || !profile.name) return;
 
         try {
+          // Force free heuristic for automatic background drafting to protect against unexpected API costs
           const preResult = await AiEngine.generateMessage({
-            engineMode: settings.engineMode === 'claude' ? 'claude' : 'free',
-            apiKey: settings.userApiKey || '',
+            engineMode: 'free',
+            apiKey: '',
             webllmModel: settings.webllmModel || AiEngine.DEFAULT_WEBLLM_MODEL,
-            prospect: response,
+            prospect: profile,
             user: settings,
             messageType: 'Networking',
             tone: 'Neutral',
@@ -494,11 +497,10 @@ async function handleContextualIntent(url, tabId) {
           });
 
           if (preResult && preResult.text) {
-            const preGenerated = settings.preGeneratedDrafts || {};
             preGenerated[cleanUrl] = {
-              profile: response,
+              profile,
               draft: preResult.text,
-              engineUsed: preResult.engineUsed,
+              engineUsed: preResult.engineUsed || 'free',
               timestamp: Date.now()
             };
 
@@ -540,7 +542,7 @@ async function handleEnrich({ rawProfileData }, sendResponse) {
   }
 }
 
-async function handleDeepGenerate({ profileJSON, enrichmentJSON, messageType, tone, customPrompt }, sendResponse) {
+async function handleDeepGenerate({ profileJSON, enrichmentJSON, messageType, tone, customPrompt, extraContext }, sendResponse) {
   try {
     const settings = await new Promise(resolve => {
       chrome.storage.local.get([
@@ -552,6 +554,7 @@ async function handleDeepGenerate({ profileJSON, enrichmentJSON, messageType, to
     const engineMode = settings.engineMode || 'free';
     const apiKey = (settings.userApiKey || '').trim();
     const topHooks = enrichmentJSON?.topHooks || [];
+    const combinedContext = [extraContext, topHooks[0]].filter(Boolean).join('\n');
 
     let message = '';
     let engineUsed = engineMode;
@@ -562,6 +565,38 @@ async function handleDeepGenerate({ profileJSON, enrichmentJSON, messageType, to
           apiKey,
           prospect: profileJSON,
           user: settings,
+          messageType,
+          tone,
+          customPrompt: customPrompt || '',
+          extraContext: combinedContext
+        });
+      } catch (claudeErr) {
+        throw claudeErr;
+      }
+    } else {
+      // Free Deep synthesis
+      engineUsed = 'free';
+      message = AiEngine.generateDeepSynthesis({
+        prospect: profileJSON,
+        user: settings,
+        messageType,
+        tone,
+        topHooks,
+        customPrompt: customPrompt || '',
+        extraContext: combinedContext
+      });
+    }
+
+    const sanitized = AiEngine.sanitizeOutreach(message);
+    sendResponse({
+      status: 'generate_complete',
+      generatedMessage: sanitized,
+      engineUsed
+    });
+  } catch (err) {
+    sendResponse({ status: 'error', error: err.message });
+  }
+}
           messageType,
           tone,
           customPrompt: customPrompt || '',

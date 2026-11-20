@@ -716,6 +716,20 @@ const AiEngine = (() => {
     return false;
   }
 
+  function trimToLastCompleteSentence(text) {
+    if (!text || typeof text !== 'string') return '';
+    const cleanStr = text.trim();
+    const lastPeriod = cleanStr.lastIndexOf('.');
+    const lastQuestion = cleanStr.lastIndexOf('?');
+    const lastExclamation = cleanStr.lastIndexOf('!');
+    const lastPunct = Math.max(lastPeriod, lastQuestion, lastExclamation);
+
+    if (lastPunct > 25) {
+      return cleanStr.slice(0, lastPunct + 1).trim();
+    }
+    return '';
+  }
+
   async function getWebLlmLibrary() {
     if (typeof globalThis !== 'undefined' && globalThis.webllm) {
       return globalThis.webllm;
@@ -881,18 +895,27 @@ const AiEngine = (() => {
         const finishReason = reply.choices[0]?.finish_reason;
 
         if (isSafetyRefusal(rawText) || isFeedPostOrSpam(rawText)) {
-          return generateLocalFree({ prospect, user, messageType, tone, customPrompt, extraContext });
+          const fallback = generateLocalFree({ prospect, user, messageType, tone, customPrompt, extraContext });
+          return { text: fallback, wasFallback: true, fallbackReason: 'WebLLM safety refusal or invalid response' };
         }
 
-        const sanitized = sanitizeOutreach(rawText, { prospect, user, tone, messageType });
+        let candidateText = rawText;
+        if (finishReason === 'length') {
+          // Model hit max_tokens: cleanly trim to last complete sentence without busting cache
+          const trimmed = trimToLastCompleteSentence(rawText);
+          if (trimmed && !isHalfBakedOutput(trimmed)) {
+            candidateText = trimmed;
+          }
+        }
 
-        if (isHalfBakedOutput(sanitized) || finishReason === 'length') {
+        if (isHalfBakedOutput(candidateText)) {
           console.warn(`[AiEngine] WebLLM produced half-baked output (attempt ${attempt}):`, rawText);
           resetWebLlmEngine();
           lastErr = new Error('WebLLM generated incomplete or half-baked output');
           continue;
         }
 
+        const sanitized = sanitizeOutreach(candidateText, { prospect, user, tone, messageType });
         return sanitized;
       } catch (err) {
         lastErr = err;
@@ -1013,17 +1036,23 @@ const AiEngine = (() => {
           if (typeof onChunk === 'function') {
             onChunk(fallback, fallback);
           }
-          return fallback;
+          return { text: fallback, wasFallback: true, fallbackReason: 'WebLLM stream safety refusal or invalid response' };
         }
 
-        const sanitized = sanitizeOutreach(fullText, { prospect, user, tone, messageType });
-        if (isHalfBakedOutput(sanitized)) {
+        let candidateText = fullText;
+        const trimmed = trimToLastCompleteSentence(fullText);
+        if (trimmed && !isHalfBakedOutput(trimmed)) {
+          candidateText = trimmed;
+        }
+
+        if (isHalfBakedOutput(candidateText)) {
           console.warn(`[AiEngine] WebLLM stream produced half-baked output (attempt ${attempt}):`, fullText);
           resetWebLlmEngine();
           lastErr = new Error('WebLLM stream produced incomplete or half-baked output');
           continue;
         }
 
+        const sanitized = sanitizeOutreach(candidateText, { prospect, user, tone, messageType });
         return sanitized;
       } catch (err) {
         lastErr = err;
@@ -1230,7 +1259,8 @@ const AiEngine = (() => {
     const fullPrompt = `${systemPrompt}\n\n${userPrompt}`;
     const text = await callClaude(apiKey, fullPrompt, 400);
     if (isSafetyRefusal(text) || isFeedPostOrSpam(text)) {
-      return generateLocalFree({ prospect, user, messageType, tone, customPrompt, extraContext });
+      const fallback = generateLocalFree({ prospect, user, messageType, tone, customPrompt, extraContext });
+      return { text: fallback, wasFallback: true, fallbackReason: 'Claude safety refusal or invalid response' };
     }
     return sanitizeOutreach(text, { prospect: p, user, tone, messageType });
   }
@@ -1250,7 +1280,7 @@ const AiEngine = (() => {
       if (typeof onChunk === 'function') {
         onChunk(fallback, fallback);
       }
-      return fallback;
+      return { text: fallback, wasFallback: true, fallbackReason: 'Claude stream safety refusal or invalid response' };
     }
     return sanitizeOutreach(text, { prospect: p, user, tone, messageType });
   }
@@ -1277,8 +1307,11 @@ const AiEngine = (() => {
         throw new Error('Anthropic API key is not configured. Please add your key in Settings or switch to Free Mode.');
       }
       try {
-        const text = await generateWithClaude({ apiKey, prospect, user, messageType, tone, customPrompt, extraContext });
-        return { text, engineUsed: 'claude', wasFallback: false };
+        const res = await generateWithClaude({ apiKey, prospect, user, messageType, tone, customPrompt, extraContext });
+        if (typeof res === 'object' && res.wasFallback) {
+          return { text: res.text, engineUsed: 'free', wasFallback: true, fallbackReason: res.fallbackReason };
+        }
+        return { text: res, engineUsed: 'claude', wasFallback: false };
       } catch (err) {
         if (!allowFallback) throw err;
         const text = generateLocalFree({ prospect, user, messageType, tone, customPrompt, extraContext });
@@ -1288,7 +1321,7 @@ const AiEngine = (() => {
 
     if (engineMode === 'web_llm') {
       try {
-        const text = await generateWithWebLlm({
+        const res = await generateWithWebLlm({
           model: webllmModel || user?.webllmModel || DEFAULT_WEBLLM_MODEL,
           prospect,
           user,
@@ -1298,7 +1331,10 @@ const AiEngine = (() => {
           extraContext,
           onProgress
         });
-        return { text, engineUsed: 'web_llm', wasFallback: false };
+        if (typeof res === 'object' && res.wasFallback) {
+          return { text: res.text, engineUsed: 'free', wasFallback: true, fallbackReason: res.fallbackReason };
+        }
+        return { text: res, engineUsed: 'web_llm', wasFallback: false };
       } catch (err) {
         if (!allowFallback) throw err;
         const text = generateLocalFree({ prospect, user, messageType, tone, customPrompt, extraContext });
@@ -1333,8 +1369,11 @@ const AiEngine = (() => {
           throw new Error('Anthropic API key is not configured. Please add your key in Settings or switch to Free Mode.');
         }
         try {
-          const text = await generateWithClaudeStream({ apiKey, prospect, user, messageType, tone, customPrompt, extraContext, onChunk });
-          return { text, engineUsed: 'claude', wasFallback: false };
+          const res = await generateWithClaudeStream({ apiKey, prospect, user, messageType, tone, customPrompt, extraContext, onChunk });
+          if (typeof res === 'object' && res.wasFallback) {
+            return { text: res.text, engineUsed: 'free', wasFallback: true, fallbackReason: res.fallbackReason };
+          }
+          return { text: res, engineUsed: 'claude', wasFallback: false };
         } catch (err) {
           if (!allowFallback) throw err;
           const text = generateLocalFree({ prospect, user, messageType, tone, customPrompt, extraContext });
@@ -1347,7 +1386,7 @@ const AiEngine = (() => {
 
       if (engineMode === 'web_llm') {
         try {
-          const text = await generateWithWebLlmStream({
+          const res = await generateWithWebLlmStream({
             model: webllmModel || user?.webllmModel || DEFAULT_WEBLLM_MODEL,
             prospect,
             user,
@@ -1358,14 +1397,17 @@ const AiEngine = (() => {
             onProgress,
             onChunk
           });
-          return { text, engineUsed: 'web_llm', wasFallback: false };
+          if (typeof res === 'object' && res.wasFallback) {
+            return { text: res.text, engineUsed: 'free', wasFallback: true, fallbackReason: res.fallbackReason };
+          }
+          return { text: res, engineUsed: 'web_llm', wasFallback: false };
         } catch (err) {
           if (!allowFallback) throw err;
           const text = generateLocalFree({ prospect, user, messageType, tone, customPrompt, extraContext });
           if (typeof onChunk === 'function') {
             onChunk(text, text);
           }
-          return { text, engineUsed: 'free', wasFallback: true, fallbackReason: `WebLLM error: ${err.message}` };
+          return { text, engineUsed: 'free', wasFallback: true, fallbackReason: `WebLLM stream error: ${err.message}` };
         }
       }
 
