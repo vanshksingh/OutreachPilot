@@ -686,4 +686,45 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
     assert.match(bgCode, /engineMode:\s*['"]free['"]/, 'background.js must use free engine for auto-drafting to protect user costs');
   });
 
+  it('guarantees background.js and popup.js have valid syntax without orphaned code blocks', () => {
+    const { execFileSync } = require('child_process');
+    const path = require('path');
+
+    // Should not throw SyntaxError
+    assert.doesNotThrow(() => {
+      execFileSync(process.execPath, ['-c', path.join(__dirname, '../background.js')]);
+    }, 'background.js must compile without syntax errors');
+
+    assert.doesNotThrow(() => {
+      execFileSync(process.execPath, ['-c', path.join(__dirname, '../popup.js')]);
+    }, 'popup.js must compile without syntax errors');
+  });
+
+  it('guarantees popup.js NEVER wipes userBio in storage on load and does not overwrite headline with bio', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const popupCode = fs.readFileSync(path.join(__dirname, '../popup.js'), 'utf8');
+
+    // Never wipe userBio in storage
+    assert.doesNotMatch(
+      popupCode,
+      /chrome\.storage\.local\.set\(\s*\{\s*userBio:\s*['"]['"]\s*\}\s*\)/,
+      'loadStoredState in popup.js must NEVER write userBio: "" to chrome.storage.local'
+    );
+
+    // Never overwrite headline with multi-paragraph userBio in handleSaveProfile
+    assert.doesNotMatch(
+      popupCode,
+      /approvedProfile\.headline\s*=\s*userBio/,
+      'handleSaveProfile must NEVER set approvedProfile.headline = userBio'
+    );
+
+    // isFeedPostOrSpam in popup.js must delegate to ProfileSync.isFeedPostOrSpam
+    assert.match(
+      popupCode,
+      /ProfileSync\.isFeedPostOrSpam/,
+      'popup.js must delegate isFeedPostOrSpam to ProfileSync'
+    );
+  });
+
 });

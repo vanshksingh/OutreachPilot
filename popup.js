@@ -416,7 +416,7 @@ async function checkCurrentPageAndAutoActivate() {
     let profile = null;
     try {
       profile = await sendToBackground({ action: 'scrapeProfile' });
-    } catch (_) {}
+    } catch (_) { }
 
     if (!profile) {
       stopLoaderAnimation();
@@ -469,6 +469,20 @@ async function checkCurrentPageAndAutoActivate() {
       }
       if (profile.connectionStatus === 'pending') {
         stopLoaderAnimation();
+        return;
+      }
+
+      // Check if a pre-generated background draft exists for this profile (< 15 mins TTL)
+      const cleanUrl = (profile.profileUrl || tab.url || '').split('?')[0].replace(/\/+$/, '').toLowerCase();
+      const storedDrafts = settings.preGeneratedDrafts || {};
+      const activePreDraft = settings.activePreDraft;
+      const matchedDraft = (activePreDraft && (activePreDraft.profile?.profileUrl || '').toLowerCase().includes(cleanUrl))
+        ? activePreDraft
+        : storedDrafts[cleanUrl];
+
+      if (matchedDraft && matchedDraft.draft && (Date.now() - (matchedDraft.timestamp || 0) < 15 * 60 * 1000)) {
+        stopLoaderAnimation();
+        renderMessage(matchedDraft.draft, matchedDraft.engineUsed || 'free');
         return;
       }
 
@@ -960,46 +974,19 @@ function safeString(val) {
 function isFeedPostOrSpam(val) {
   const text = safeString(val);
   if (!text) return false;
-  const s = text.toLowerCase();
-  // Check for hashtags commonly in social/job posts (or multiple hashtags)
-  if (/#\w+/.test(text) && (s.includes('#hiring') || s.includes('#freshers') || s.includes('#job') || s.includes('#ai') || s.includes('#career') || s.includes('#opportunity') || s.includes('#manpower') || s.includes('#recruitment') || s.includes('#vacancy'))) return true;
-  if ((text.match(/#\w+/g) || []).length >= 2) return true;
-
-  // Check for job advertisement markers
-  if (/stipend\s*:/i.test(s) || /eligible\s+batches/i.test(s) || /who\s+can\s+apply\??/i.test(s)) return true;
-  if (/we['’]re\s+hiring|we\s+are\s+hiring|freshers\s+hiring|hiring\s+alert|job\s+alert/i.test(s)) return true;
-  if (/kick-start\s+your\s+career|kickstart\s+your\s+career/i.test(s)) return true;
-  if (/interested\s+candidates\s+can\s+(share|email|send|apply)/i.test(s)) return true;
-  if (/share\s+(your\s+)?(updated\s+)?(resume|resumes|cv)|send\s+(your\s+)?(updated\s+)?(resume|cv)/i.test(s)) return true;
-  if (/tag\s+(them|someone)|share\s+this\s+opportunity/i.test(s)) return true;
-  if (/know\s+someone\s+who\s+fits/i.test(s)) return true;
-
-  // Real estate & rental spam
-  if (/\b(flat|flats|apartment|apartments|house|houses|rent|renting|rental|broker|brokerage|without broker|bhk|pg|roommate|roommates)\b/i.test(s) && /\b(rent|sale|deposit|bhk|broker)\b/i.test(s)) return true;
-
-  // Post formatting with bullet emojis + recruitment keywords
-  if (/[📍🎓💰📅⏳🌟📩🚀👉🔥]/.test(text) && (s.includes('hiring') || s.includes('internship') || s.includes('batch') || s.includes('stipend') || s.includes('career') || s.includes('apply') || s.includes('opportunity') || s.includes('freshers'))) return true;
-
-  // Post engagement calls
-  if (/like\s+and\s+comment|repost\s+this|view\s+full\s+post|comment\s+below/i.test(s)) return true;
-
+  if (typeof ProfileSync !== 'undefined' && ProfileSync.isFeedPostOrSpam) {
+    return ProfileSync.isFeedPostOrSpam(text);
+  }
   return false;
 }
 
 async function checkProfileSyncNotice() {
   const stored = await new Promise(r => chrome.storage.local.get(['pendingProfileUpdate'], r));
   const dot = document.getElementById('profile-dot');
-  let diffs = (stored.pendingProfileUpdate?.diffs || []).filter(d => !isFeedPostOrSpam(d.fullNewVal || d.newVal));
-
-  // Purge any stored diffs that contain feed posts or spam
-  if (stored.pendingProfileUpdate && diffs.length !== stored.pendingProfileUpdate.diffs?.length) {
-    if (diffs.length === 0) {
-      await new Promise(r => chrome.storage.local.remove('pendingProfileUpdate', r));
-    } else {
-      stored.pendingProfileUpdate.diffs = diffs;
-      await new Promise(r => chrome.storage.local.set({ pendingProfileUpdate: stored.pendingProfileUpdate }, r));
-    }
-  }
+  const rawDiffs = stored.pendingProfileUpdate?.diffs || [];
+  const diffs = typeof ProfileSync !== 'undefined' && ProfileSync.filterEligibleDiffs
+    ? ProfileSync.filterEligibleDiffs(rawDiffs)
+    : rawDiffs.filter(d => !isFeedPostOrSpam(d.fullNewVal || d.newVal));
 
   const count = diffs.length;
   if (count > 0) {
@@ -1021,7 +1008,7 @@ async function renderProfileModalData() {
   // Non-destructive: approved user information is never cleared by spam filters.
   // Fallbacks: if userName or userBio are not explicitly stored, fall back across approvedProfile, selfProfileData, observedProfile, or resumeJson
   const effectiveName = safeString(s.userName || s.approvedProfile?.name || s.selfProfileData?.name || s.observedProfile?.name || s.resumeJson?.name || '');
-  let effectiveBio = safeString(s.userBio || s.approvedProfile?.about || s.approvedProfile?.headline || s.resumeJson?.summary || '');
+  let effectiveBio = safeString(s.userBio || s.approvedProfile?.about || s.resumeJson?.summary || '');
   if (!effectiveBio) {
     const candidateSource = s.selfProfileData || s.observedProfile || {};
     const bioParts = [];
@@ -1232,7 +1219,6 @@ async function handleSaveProfile() {
   const approvedProfile = stored.approvedProfile || {};
   if (userName) approvedProfile.name = userName;
   if (userBio) {
-    approvedProfile.headline = userBio;
     approvedProfile.about = userBio;
   }
   if (payload.resumeJson?.experience) approvedProfile.experienceEntries = payload.resumeJson.experience;
@@ -1981,10 +1967,6 @@ async function loadStoredState() {
   if (s.customPrompt && customPromptEl) customPromptEl.value = s.customPrompt;
   const userNameEl = document.getElementById('user-name');
   if (s.userName && userNameEl) userNameEl.value = s.userName;
-  if (s.userBio && isFeedPostOrSpam(s.userBio)) {
-    s.userBio = '';
-    chrome.storage.local.set({ userBio: '' });
-  }
   const userBioEl = document.getElementById('user-bio');
   if (s.userBio && userBioEl) userBioEl.value = s.userBio;
   if (s.userLinkedinUrl) {

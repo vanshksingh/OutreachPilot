@@ -597,34 +597,4 @@ async function handleDeepGenerate({ profileJSON, enrichmentJSON, messageType, to
     sendResponse({ status: 'error', error: err.message });
   }
 }
-          messageType,
-          tone,
-          customPrompt: customPrompt || '',
-          extraContext: topHooks[0] || ''
-        });
-      } catch (claudeErr) {
-        throw claudeErr;
-      }
-    } else {
-      // Free Deep synthesis
-      engineUsed = 'free';
-      message = AiEngine.generateDeepSynthesis({
-        prospect: profileJSON,
-        user: settings,
-        messageType,
-        tone,
-        topHooks,
-        customPrompt: customPrompt || ''
-      });
-    }
 
-    const sanitized = AiEngine.sanitizeOutreach(message);
-    sendResponse({
-      status: 'generate_complete',
-      generatedMessage: sanitized,
-      engineUsed
-    });
-  } catch (err) {
-    sendResponse({ status: 'error', error: err.message });
-  }
-}
