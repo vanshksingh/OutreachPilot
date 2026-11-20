@@ -263,6 +263,158 @@ const AiEngine = (() => {
     return { systemPrompt, userPrompt };
   }
 
+  const CLOSING_PHRASES = [
+    'Kind regards',
+    'Best regards',
+    'Warm regards',
+    'Thank you',
+    'Sincerely',
+    'Regards',
+    'Thanks',
+    'Cheers',
+    'Best'
+  ];
+
+  function canonicalizeClosing(str, defaultClosing = 'Regards') {
+    if (!str) return defaultClosing;
+    const clean = str.trim().replace(/[,:]+$/, '').trim();
+    for (const c of CLOSING_PHRASES) {
+      if (clean.toLowerCase() === c.toLowerCase()) return c;
+    }
+    return defaultClosing;
+  }
+
+  function isLikelyName(str, senderVal) {
+    if (!str) return false;
+    const s = str.trim();
+    if (/[.!?]$/.test(s)) return false;
+    if (senderVal && (
+      s.toLowerCase() === senderVal.toLowerCase() ||
+      senderVal.toLowerCase().includes(s.toLowerCase()) ||
+      s.toLowerCase().includes(senderVal.toLowerCase())
+    )) {
+      return true;
+    }
+    const words = s.split(/\s+/);
+    if (words.length === 0 || words.length > 4) return false;
+    const stopWords = new Set(['for', 'to', 'with', 'and', 'the', 'a', 'an', 'in', 'on', 'at', 'your', 'my', 'this', 'that', 'from', 'as', 'is', 'it', 'me', 'you', 'connecting', 'sharing', 'reaching', 'considering']);
+    for (const w of words) {
+      if (stopWords.has(w.toLowerCase())) return false;
+      if (!/^[A-Z][a-zA-Z'-]*$/.test(w)) return false;
+    }
+    return true;
+  }
+
+  /**
+   * Centralized sign-off and closing normalization.
+   * Guarantees exactly one closing and exactly one sender name in proper two-line format.
+   */
+  function normalizeSignOff(text, context = {}) {
+    if (!text || typeof text !== 'string') return '';
+    const user = context.user || {};
+    const senderVal = (user.userName || '').trim();
+    const defaultClosing = context.closing || (context.tone === 'Formal' ? 'Kind regards' : 'Regards');
+
+    const closingRegexStr = '(?:Kind\\s+regards|Best\\s+regards|Warm\\s+regards|Thank\\s+you|Sincerely|Regards|Thanks|Cheers|Best)';
+
+    let working = text.trim();
+
+    // 1. Check if there is an inline sign-off at the very end of the text on the final sentence:
+    // e.g. '...would love to connect. Thanks, Vansh' or '...would love to connect. Regards, Vansh'
+    const inlineSignoffRegex = new RegExp('([.!?])\\s*(' + closingRegexStr + ')(?:[,:]?\\s+([^\n.!?]+))?\\s*$', 'i');
+    const inlineMatch = working.match(inlineSignoffRegex);
+    if (inlineMatch) {
+      const closing = inlineMatch[2];
+      const candidateName = (inlineMatch[3] || '').trim();
+      if (!candidateName || isLikelyName(candidateName, senderVal)) {
+        const before = working.slice(0, inlineMatch.index + 1);
+        working = before + '\n\n' + closing + (candidateName ? ',\n' + candidateName : '');
+      }
+    }
+
+    // 2. Parse from the end of the text backwards to collect all trailing sign-off items (closings and sender names)
+    const lines = working.split('\n');
+    const trailingSignoffs = [];
+    const bodyLines = [...lines];
+
+    const singleClosingRegex = new RegExp('^\\s*(' + closingRegexStr + ')[,:]?\\s*$', 'i');
+    const closingWithNameRegex = new RegExp('^\\s*(' + closingRegexStr + ')[,:]?\\s+([^\n]+)\\s*$', 'i');
+
+    while (bodyLines.length > 0) {
+      const lastLine = bodyLines[bodyLines.length - 1].trim();
+      if (!lastLine) {
+        bodyLines.pop();
+        continue;
+      }
+
+      // A. Check if lastLine is a closing alone (e.g. 'Thanks,' or 'Regards')
+      const matchSingle = lastLine.match(singleClosingRegex);
+      if (matchSingle) {
+        trailingSignoffs.unshift({ type: 'closing', value: matchSingle[1] });
+        bodyLines.pop();
+        continue;
+      }
+
+      // B. Check if lastLine is closing with name (e.g. 'Thanks, Vansh' or 'Regards Vansh')
+      const matchClosingName = lastLine.match(closingWithNameRegex);
+      if (matchClosingName && isLikelyName(matchClosingName[2], senderVal)) {
+        trailingSignoffs.unshift({ type: 'name', value: matchClosingName[2] });
+        trailingSignoffs.unshift({ type: 'closing', value: matchClosingName[1] });
+        bodyLines.pop();
+        continue;
+      }
+
+      // C. Check if lastLine is just the sender name
+      if (isLikelyName(lastLine, senderVal)) {
+        const isSender = senderVal && (
+          lastLine.toLowerCase() === senderVal.toLowerCase() ||
+          senderVal.toLowerCase().includes(lastLine.toLowerCase()) ||
+          lastLine.toLowerCase().includes(senderVal.toLowerCase())
+        );
+        if (isSender || trailingSignoffs.length > 0) {
+          trailingSignoffs.unshift({ type: 'name', value: lastLine });
+          bodyLines.pop();
+          continue;
+        }
+      }
+
+      // If neither closing nor name, we have reached the end of the message body!
+      break;
+    }
+
+    // Determine the chosen closing: preserve the FIRST valid closing in the trailing block
+    let chosenClosing = '';
+    let chosenName = '';
+
+    for (const item of trailingSignoffs) {
+      if (item.type === 'closing' && !chosenClosing) {
+        chosenClosing = canonicalizeClosing(item.value, defaultClosing);
+      } else if (item.type === 'name' && !chosenName) {
+        chosenName = item.value.trim();
+      }
+    }
+
+    if (!chosenClosing) {
+      chosenClosing = defaultClosing;
+    }
+
+    // Determine final sender name
+    let finalSender = senderVal || chosenName;
+    if (senderVal && chosenName) {
+      if (senderVal.toLowerCase().includes(chosenName.toLowerCase()) || chosenName.toLowerCase().includes(senderVal.toLowerCase())) {
+        finalSender = senderVal;
+      }
+    }
+
+    const cleanBody = bodyLines.join('\n').trim();
+
+    if (finalSender) {
+      return cleanBody + '\n\n' + chosenClosing + ',\n' + finalSender;
+    } else {
+      return cleanBody + '\n\n' + chosenClosing + ',';
+    }
+  }
+
   /**
    * Strictly sanitize generated outreach to ensure no em dashes, ugly unicode artifacts,
    * meta-talk, inbound confusion, reprompt leakage, or emojis survive.
@@ -347,50 +499,8 @@ const AiEngine = (() => {
     cleaned = cleaned.replace(/[ \t]+([,.:;!?])/g, '$1');
     cleaned = cleaned.replace(/[ \t]{2,}/g, ' ');
 
-    // Format sign-off cleanly (e.g. "Regards,\nSender Name" with clean break)
-    cleaned = cleaned.replace(/([.!?])\s*(Regards|Kind regards|Best regards|Best|Sincerely|Cheers|Warm regards)[,:]?[ \t]+([A-Z][a-zA-Z .'-]+)$/im, '$1\n\n$2,\n$3');
-    cleaned = cleaned.replace(/\n+\s*(Regards|Kind regards|Best regards|Best|Sincerely|Cheers|Warm regards)[,:]?\s*\n+/gi, '\n\n$1,\n');
-    cleaned = cleaned.replace(/\n+\s*(Regards|Kind regards|Best regards|Best|Sincerely|Cheers|Warm regards)[,:]?[ \t]+([A-Z][a-zA-Z .'-]+)$/im, '\n\n$1,\n$2');
-
-    // Cut off any reprompt text following the signature line
-    const signoffRegex = /(?:^|\n)[ \t]*(?:Regards|Kind regards|Best regards|Best|Sincerely|Cheers|Warm regards)[,:]?[ \t]*\n+[ \t]*[A-Z][a-zA-Z .'-]+/i;
-    const signoffMatch = cleaned.match(signoffRegex);
-    if (signoffMatch && signoffMatch.index !== undefined) {
-      const end = signoffMatch.index + signoffMatch[0].length;
-      cleaned = cleaned.slice(0, end).trim();
-    }
-
-    // Clean multiple consecutive blank lines (limit to double newline for paragraph spacing)
-    cleaned = cleaned.replace(/[ \t]+\n/g, '\n');
-    cleaned = cleaned.replace(/\n{3,}/g, '\n\n').trim();
-
-    const defaultClosing = (context.closing || (context.tone === 'Formal' ? 'Kind regards' : 'Regards'));
-
-    // Deduplicate trailing sender names if repeated (e.g. "Vansh Kumar Singh\n\nRegards,\nVANSH KUMAR SINGH")
-    const escapedSender = senderVal ? senderVal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : '';
-    if (escapedSender) {
-      const duplicatePattern = new RegExp(`(?:^|\\n)[ \\t]*${escapedSender}\\s*\\n+\\s*(?:Regards|Kind regards|Best regards|Best|Sincerely|Cheers|Warm regards)[,:]?\\s*\\n+\\s*${escapedSender}\\s*$`, 'i');
-      if (duplicatePattern.test(cleaned)) {
-        cleaned = cleaned.replace(duplicatePattern, `\n\n${defaultClosing},\n${senderVal}`);
-      }
-
-      const hasFullSignoff = new RegExp(`(?:^|\\n)[ \\t]*(?:Regards|Kind regards|Best regards|Best|Sincerely|Cheers|Warm regards)[,:]?\\s*\\n+\\s*${escapedSender}\\s*$`, 'i').test(cleaned);
-      const endsWithJustSender = new RegExp(`(?:^|\\n)[ \\t]*${escapedSender}\\s*$`, 'i').test(cleaned);
-
-      if (hasFullSignoff) {
-        // Preserve whatever valid closing was already used (e.g. "Kind regards", "Sincerely", "Best regards")
-        cleaned = cleaned.replace(new RegExp(`(?:^|\\n)[ \\t]*(Regards|Kind regards|Best regards|Best|Sincerely|Cheers|Warm regards)[,:]?\\s*\\n+\\s*${escapedSender}\\s*$`, 'i'), `\n\n$1,\n${senderVal}`);
-      } else if (endsWithJustSender) {
-        cleaned = cleaned.replace(new RegExp(`(?:^|\\n)[ \\t]*${escapedSender}\\s*$`, 'i'), `\n\n${defaultClosing},\n${senderVal}`);
-      } else if (/\b(Regards|Kind regards|Best regards|Best|Sincerely|Cheers|Warm regards),?\s*$/i.test(cleaned)) {
-        cleaned = cleaned.replace(/\b(Regards|Kind regards|Best regards|Best|Sincerely|Cheers|Warm regards),?\s*$/i, `${defaultClosing},\n${senderVal}`);
-      } else if (!/\b(Regards|Kind regards|Best regards|Best|Sincerely|Cheers|Warm regards)\b/i.test(cleaned)) {
-        cleaned = cleaned.trim() + `\n\n${defaultClosing},\n` + senderVal;
-      }
-    }
-
-    cleaned = cleaned.replace(/[ \t]+\n/g, '\n');
-    cleaned = cleaned.replace(/\n{3,}/g, '\n\n').trim();
+    // Normalize trailing sign-off and closings cleanly
+    cleaned = normalizeSignOff(cleaned, context);
 
     return cleaned;
   }
@@ -1656,6 +1766,7 @@ const AiEngine = (() => {
       resetWebLlmEngine,
       bustAndReloadModelCache,
       sanitizeOutreach,
+      normalizeSignOff,
       normalizeProfile,
       formatSenderName,
       isDateString,

@@ -886,4 +886,72 @@ VANSH KUMAR SINGH`;
     }
   });
 
+  it('guarantees robust sign-off normalization across Deep and Quick generation without duplicate closings', () => {
+    const user = { userName: 'Vansh Kumar Singh' };
+    const prospect = { firstName: 'Alex' };
+
+    // 1. Thanks, Vansh followed by Regards, Vansh
+    const msg1 = 'Hi Alex,\n\nI noticed your work at Acme and would love to connect.\n\nThanks,\nVansh\n\nRegards,\nVansh';
+    const res1 = AiEngine.sanitizeOutreach(msg1, { user: { userName: 'Vansh' }, prospect });
+    assert.strictEqual(
+      res1,
+      'Hi Alex,\n\nI noticed your work at Acme and would love to connect.\n\nThanks,\nVansh'
+    );
+
+    // 2. Thank you, Vansh followed by Best regards, Vansh
+    const msg2 = 'Hi Alex,\n\nI noticed your work at Acme and would love to connect.\n\nThank you, Vansh\n\nBest regards, Vansh';
+    const res2 = AiEngine.sanitizeOutreach(msg2, { user: { userName: 'Vansh' }, prospect });
+    assert.strictEqual(
+      res2,
+      'Hi Alex,\n\nI noticed your work at Acme and would love to connect.\n\nThank you,\nVansh'
+    );
+
+    // 3. Duplicate sender names with different capitalization
+    const msg3 = 'Hi Alex,\n\nI noticed your work at Acme and would love to connect.\n\nThanks,\nvansh kumar singh\n\nRegards,\nVANSH KUMAR SINGH';
+    const res3 = AiEngine.sanitizeOutreach(msg3, { user, prospect });
+    assert.strictEqual(
+      res3,
+      'Hi Alex,\n\nI noticed your work at Acme and would love to connect.\n\nThanks,\nVansh Kumar Singh'
+    );
+
+    // 4. Inline sign-offs
+    const msg4 = 'Hi Alex,\n\nI noticed your work at Acme and would love to connect. Regards, Vansh';
+    const res4 = AiEngine.sanitizeOutreach(msg4, { user: { userName: 'Vansh' }, prospect });
+    assert.strictEqual(
+      res4,
+      'Hi Alex,\n\nI noticed your work at Acme and would love to connect.\n\nRegards,\nVansh'
+    );
+
+    const msg4b = 'Hi Alex,\n\nI noticed your work at Acme and would love to connect. Thanks, Vansh';
+    const res4b = AiEngine.sanitizeOutreach(msg4b, { user: { userName: 'Vansh' }, prospect });
+    assert.strictEqual(
+      res4b,
+      'Hi Alex,\n\nI noticed your work at Acme and would love to connect.\n\nThanks,\nVansh'
+    );
+
+    // 5. Multiline sign-offs
+    const msg5 = 'Hi Alex,\n\nI noticed your work at Acme and would love to connect.\n\nWarm regards,\n\nVansh';
+    const res5 = AiEngine.sanitizeOutreach(msg5, { user: { userName: 'Vansh' }, prospect });
+    assert.strictEqual(
+      res5,
+      'Hi Alex,\n\nI noticed your work at Acme and would love to connect.\n\nWarm regards,\nVansh'
+    );
+
+    // 6. Missing sign-offs
+    const msg6 = 'Hi Alex,\n\nI noticed your work at Acme and would love to connect.';
+    const res6 = AiEngine.sanitizeOutreach(msg6, { user: { userName: 'Vansh' }, prospect, tone: 'Neutral' });
+    assert.strictEqual(
+      res6,
+      'Hi Alex,\n\nI noticed your work at Acme and would love to connect.\n\nRegards,\nVansh'
+    );
+
+    // 7. Body text containing ordinary phrases such as "Thanks for sharing your experience"
+    const msg7 = 'Hi Alex,\n\nThanks for sharing your experience with the team. I found your insights on distributed systems fascinating. Would love to connect!\n\nBest regards,\nVansh';
+    const res7 = AiEngine.sanitizeOutreach(msg7, { user: { userName: 'Vansh' }, prospect });
+    assert.strictEqual(
+      res7,
+      'Hi Alex,\n\nThanks for sharing your experience with the team. I found your insights on distributed systems fascinating. Would love to connect!\n\nBest regards,\nVansh'
+    );
+  });
+
 });
