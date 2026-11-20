@@ -104,13 +104,14 @@
             <span class="char-count" id="char-count">0 chars</span>
           </div>
           <div class="message-toolbar-actions">
-            <button type="button" id="enrich-btn" class="deep-mode-btn" title="Multi-Stage Synthesis">
-              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <button type="button" id="enrich-btn" class="deep-mode-btn hidden" title="Upgrade Draft">
+              <svg class="deep-btn-icon" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <circle cx="11" cy="11" r="8" />
                 <path d="m21 21-4.35-4.35" />
                 <path d="M11 8v6M8 11h6" />
               </svg>
-              <span>Deep Mode</span>
+              <span id="enrich-spinner" class="spinner hidden" style="width: 10px; height: 10px; border-width: 1.5px;"></span>
+              <span id="enrich-btn-label">Deep Upgrade</span>
             </button>
             <button type="button" id="copy-btn" class="copy-btn" title="Copy to clipboard">
               <svg class="copy-svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -128,57 +129,6 @@
         </div>
         <textarea id="generated-message" class="message-textarea" rows="7" spellcheck="true"
           placeholder="Outreach draft will appear here..."></textarea>
-      </div>
-
-      <!-- Multi-Stage Pipeline Status (Appears when Deep Mode is triggered) -->
-      <div class="pipeline-panel hidden" id="deep-mode-ui">
-        <div class="pipeline-header">Multi-Stage Profile Synthesis</div>
-        <div class="layer-row">
-          <div class="layer-badge l1">L1</div>
-          <div class="layer-info">
-            <div class="layer-title">Profile Normalizer</div>
-            <div class="layer-desc">Structures LinkedIn DOM into standardized career context</div>
-          </div>
-          <div class="layer-status-wrap">
-            <div class="status-dot" id="l1-dot"></div>
-            <span class="layer-status-text" id="l1-text">Ready</span>
-          </div>
-        </div>
-        <div class="layer-row">
-          <div class="layer-badge l2">L2</div>
-          <div class="layer-info">
-            <div class="layer-title">Context &amp; Hook Mining</div>
-            <div class="layer-desc">Analyzes role trajectory, shared domains &amp; post snippets</div>
-          </div>
-          <div class="layer-status-wrap">
-            <div class="status-dot" id="l2-dot"></div>
-            <span class="layer-status-text" id="l2-text">Ready</span>
-          </div>
-        </div>
-        <div class="layer-row">
-          <div class="layer-badge l3">L3</div>
-          <div class="layer-info">
-            <div class="layer-title">Strategic Synthesis</div>
-            <div class="layer-desc">Synthesizes extracted hooks and context into tailored outreach</div>
-          </div>
-          <div class="layer-status-wrap">
-            <div class="status-dot" id="l3-dot"></div>
-            <span class="layer-status-text" id="l3-text">Waiting</span>
-          </div>
-        </div>
-        <div class="hooks-panel hidden" id="hooks-panel">
-          <div class="hooks-label">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
-            </svg>
-            <span>Top Context Hooks Identified</span>
-          </div>
-          <div id="hooks-list"></div>
-        </div>
-        <button id="deep-generate-btn" class="btn btn-primary btn-full" disabled>
-          <span id="deep-gen-label">Write Deep Message</span>
-          <span id="deep-gen-spinner" class="spinner hidden"></span>
-        </button>
       </div>
 
       <!-- Unified Prompt Input Row (ALWAYS VISIBLE in all modes) -->
@@ -445,24 +395,7 @@
             <div class="key-validation-status hidden" id="key-validation-status"></div>
           </div>
 
-          <!-- 2. Activation Trigger -->
-          <div class="settings-group">
-            <div class="group-header-row" style="display: flex; justify-content: space-between; align-items: center;">
-              <div>
-                <div class="group-title" style="margin-bottom: 2px;">Activation Trigger</div>
-                <div class="settings-field-hint" id="activation-mode-desc">
-                  Auto-draft when extension opens on a profile
-                </div>
-              </div>
-              <label class="switch" style="margin-left: 12px;" title="Toggle between On-Click auto-draft and Manual generation">
-                <input type="checkbox" id="activation-mode-toggle" checked />
-                <span class="switch-slider"></span>
-              </label>
-            </div>
-            <input type="hidden" id="activation-mode" value="click" />
-          </div>
-
-          <!-- 3. Color Palette Themes -->
+          <!-- Color Palette Themes -->
           <div class="settings-group">
             <div class="group-title">Color Palette</div>
             <div class="theme-options-grid" id="theme-btn-group">

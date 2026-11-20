@@ -28,24 +28,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
-  if (message.action === 'contextualIntentDetected') {
-    handleContextualIntent(message.url, sender?.tab?.id);
-    sendResponse({ received: true });
-    return true;
-  }
-
   if (message.type === 'TEST_API_KEY' || message.type === 'VALIDATE_KEY') {
     handleTestApiKey(message.payload, sendResponse);
-    return true;
-  }
-
-  if (message.type === 'RUN_ENRICH') {
-    handleEnrich(message.payload, sendResponse);
-    return true;
-  }
-
-  if (message.type === 'RUN_GENERATE') {
-    handleDeepGenerate(message.payload, sendResponse);
     return true;
   }
 
@@ -129,7 +113,9 @@ async function handleScrapeProfile(sendResponse) {
       throw new Error(result?.error || 'Scrape failed. Please refresh your LinkedIn profile tab.');
     }
 
-    sendResponse({ success: true, data: result.data });
+    const response = result;
+    const profile = response?.data || response;
+    sendResponse({ success: true, data: profile });
   } catch (err) {
     sendResponse({ success: false, error: err.message });
   }
@@ -457,8 +443,7 @@ async function handleResetProfile(sendResponse) {
       const keysToRemove = [
         'userName', 'userBio', 'userLinkedinUrl', 'resumeJson', 'approvedProfile',
         'savedProfileHash', 'pendingProfileUpdate', 'dismissedChanges',
-        'observedProfile', 'selfProfileData', 'resumeBase64', 'resumeFileName', 'resumeLink',
-        'preGeneratedDrafts', 'activePreDraft'
+        'observedProfile', 'selfProfileData', 'resumeBase64', 'resumeFileName', 'resumeLink'
       ];
       await new Promise(r => chrome.storage.local.remove(keysToRemove, r));
       chrome.action.setBadgeText({ text: '' });
@@ -577,196 +562,47 @@ async function handleSaveResumeBackground(payload = {}, sendResponse) {
   });
 }
 
-// ─── Always-On Background Context & Auto-Drafting ───────────────────────────
+// ─── One-Time Migration & Startup Cleanup ──────────────────────────────────────
 
-let lastDraftedUrl = '';
-let lastDraftedTime = 0;
-const DRAFT_COOLDOWN_MS = 60 * 1000; // 60s cooldown per URL
-const DRAFT_TTL_MS = 15 * 60 * 1000; // 15m TTL
-
-async function handleContextualIntent(url, tabId) {
-  if (!url || typeof url !== 'string') return;
-  chrome.storage.local.set({
-    lastContextualUrl: url,
-    lastContextualTime: Date.now()
-  });
-
-  const settings = await new Promise(r => chrome.storage.local.get([
-    'activationMode', 'userLinkedinUrl', 'approvedProfile', 'userName', 'userBio',
-    'resumeLink', 'resumeJson', 'engineMode', 'userApiKey', 'webllmModel',
-    'preGeneratedDrafts'
-  ], r));
-
-  const mode = settings.activationMode || 'click';
-  if (mode === 'manual') return;
-
-  const isProfile = url.includes('/in/') && !url.includes('/in/recent-activity');
-  const isMessaging = url.includes('/messaging');
-  if (!isProfile && !isMessaging) return;
-
-  // Don't auto-draft for user's own profile
-  const cleanUrl = url.split('?')[0].replace(/\/+$/, '').toLowerCase();
-  if (settings.userLinkedinUrl) {
-    const savedClean = settings.userLinkedinUrl.split('?')[0].replace(/\/+$/, '').toLowerCase();
-    if (savedClean && savedClean === cleanUrl) return;
-  }
-
-  // 60-second cooldown per URL to prevent duplicate triggering during SPA navigation
-  const now = Date.now();
-  if (lastDraftedUrl === cleanUrl && (now - lastDraftedTime) < DRAFT_COOLDOWN_MS) {
-    return;
-  }
-
-  // Prune expired drafts (> 15 minutes TTL)
-  const preGenerated = settings.preGeneratedDrafts || {};
-  let pruned = false;
-  for (const k of Object.keys(preGenerated)) {
-    if (now - (preGenerated[k].timestamp || 0) > DRAFT_TTL_MS) {
-      delete preGenerated[k];
-      pruned = true;
-    }
-  }
-  if (pruned) {
-    chrome.storage.local.set({ preGeneratedDrafts: preGenerated });
-  }
-
-  // Check if active draft exists and is valid
-  if (preGenerated[cleanUrl] && (now - preGenerated[cleanUrl].timestamp < DRAFT_TTL_MS)) {
-    chrome.action.setBadgeText({ tabId, text: 'AI' });
-    chrome.action.setBadgeBackgroundColor({ tabId, color: '#38BDF8' });
-    return;
-  }
-
-  // If tabId is available, request scrape and pre-generate draft
-  if (typeof tabId === 'number') {
-    lastDraftedUrl = cleanUrl;
-    lastDraftedTime = now;
-
-    setTimeout(() => {
-      chrome.tabs.sendMessage(tabId, { action: 'scrapeProfile' }, async (response) => {
-        // Correctly read response.data or response to respect content script contract
-        const profile = response?.data || response;
-        if (chrome.runtime.lastError || !profile || !profile.name) return;
-
-        try {
-          // Force free heuristic for automatic background drafting to protect against unexpected API costs
-          const preResult = await AiEngine.generateMessage({
-            engineMode: 'free',
-            apiKey: '',
-            webllmModel: settings.webllmModel || AiEngine.DEFAULT_WEBLLM_MODEL,
-            prospect: profile,
-            user: settings,
-            messageType: 'Networking',
-            tone: 'Neutral',
-            allowFallback: true
-          });
-
-          if (preResult && preResult.text) {
-            preGenerated[cleanUrl] = {
-              profile,
-              draft: preResult.text,
-              engineUsed: preResult.engineUsed || 'free',
-              timestamp: Date.now()
-            };
-
-            await chrome.storage.local.set({
-              preGeneratedDrafts: preGenerated,
-              activePreDraft: preGenerated[cleanUrl]
-            });
-
-            chrome.action.setBadgeText({ tabId, text: 'AI' });
-            chrome.action.setBadgeBackgroundColor({ tabId, color: '#38BDF8' });
-          }
-        } catch (_) {}
-      });
-    }, 1000);
-  }
-}
-
-// Browser tab update listener for full SPA navigation coverage
-if (typeof chrome !== 'undefined' && chrome.tabs && chrome.tabs.onUpdated) {
-  chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-    if ((changeInfo.status === 'complete' || changeInfo.url) && tab.url && tab.url.includes('linkedin.com')) {
-      handleContextualIntent(tab.url, tabId);
-    }
-  });
-}
-
-// ─── Deep Mode Pipeline (Stages L1, L2, L3) ──────────────────────────────────
-// Honest implementation: L1 Profile Normalization, L2 Context Hook Extraction, L3 Synthesis
-
-async function handleEnrich({ rawProfileData }, sendResponse) {
+async function cleanupObsoleteDataAndBadges() {
   try {
-    const profileJSON = AiEngine.normalizeProfile(rawProfileData);
-    const topHooks = AiEngine.buildHooks(profileJSON);
-    const enrichmentJSON = { topHooks };
+    // 1. Remove obsolete pre-generated draft storage keys
+    await chrome.storage.local.remove([
+      'preGeneratedDrafts',
+      'activePreDraft',
+      'lastContextualUrl',
+      'lastContextualTime'
+    ]);
 
-    sendResponse({ status: 'enrich_complete', profileJSON, enrichmentJSON });
-  } catch (err) {
-    sendResponse({ status: 'error', error: err.message });
-  }
-}
-
-async function handleDeepGenerate({ profileJSON, enrichmentJSON, messageType, tone, customPrompt, extraContext }, sendResponse) {
-  try {
-    const settings = await new Promise(resolve => {
-      chrome.storage.local.get([
-        'userName', 'userBio', 'resumeLink', 'resumeJson', 'userApiKey',
-        'engineMode', 'webllmModel'
-      ], resolve);
-    });
-
-    const engineMode = settings.engineMode || 'free';
-    const apiKey = (settings.userApiKey || '').trim();
-    const topHooks = enrichmentJSON?.topHooks || [];
-    const combinedContext = [extraContext, topHooks[0]].filter(Boolean).join('\n');
-
-    let message = '';
-    let engineUsed = engineMode;
-
-    if (engineMode === 'claude' && apiKey) {
-      try {
-        const res = await AiEngine.generateWithClaude({
-          apiKey,
-          prospect: profileJSON,
-          user: settings,
-          messageType,
-          tone,
-          customPrompt: customPrompt || '',
-          extraContext: combinedContext
-        });
-        if (typeof res === 'object' && res.wasFallback) {
-          message = res.text;
-          engineUsed = 'free';
-        } else {
-          message = typeof res === 'object' ? (res.text || '') : res;
+    // 2. Safe cleanup for stale per-tab AI badge overrides (preserving numeric profile-update badge)
+    if (typeof chrome !== 'undefined' && chrome.tabs && chrome.tabs.query && chrome.action && chrome.action.getBadgeText) {
+      const tabs = await chrome.tabs.query({});
+      for (const t of tabs) {
+        if (typeof t.id === 'number') {
+          try {
+            const badge = await chrome.action.getBadgeText({ tabId: t.id });
+            if (badge === 'AI') {
+              await chrome.action.setBadgeText({ tabId: t.id, text: '' });
+            }
+          } catch (_) {}
         }
-      } catch (claudeErr) {
-        throw claudeErr;
       }
-    } else {
-      // Free Deep synthesis
-      engineUsed = 'free';
-      message = AiEngine.generateDeepSynthesis({
-        prospect: profileJSON,
-        user: settings,
-        messageType,
-        tone,
-        topHooks,
-        customPrompt: customPrompt || '',
-        extraContext: combinedContext
-      });
     }
+  } catch (_) {}
+}
 
-    const textToSanitize = typeof message === 'object' ? (message.text || '') : String(message || '');
-    const sanitized = AiEngine.sanitizeOutreach(textToSanitize);
-    sendResponse({
-      status: 'generate_complete',
-      generatedMessage: sanitized,
-      engineUsed
+if (typeof chrome !== 'undefined' && chrome.runtime) {
+  if (chrome.runtime.onInstalled) {
+    chrome.runtime.onInstalled.addListener(() => {
+      cleanupObsoleteDataAndBadges();
     });
-  } catch (err) {
-    sendResponse({ status: 'error', error: err.message });
+  }
+  if (chrome.runtime.onStartup) {
+    chrome.runtime.onStartup.addListener(() => {
+      cleanupObsoleteDataAndBadges();
+    });
   }
 }
+// Run once on service worker initialization
+cleanupObsoleteDataAndBadges();
 

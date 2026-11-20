@@ -474,11 +474,6 @@
       } catch (err) {
         console.warn('[Hubloop] Own profile detection error:', err?.message || err);
       }
-    } else if (window.location.href.includes('/in/') || window.location.href.includes('/messaging/')) {
-      await safeSendMessage({
-        action: 'contextualIntentDetected',
-        url: window.location.href
-      });
     }
   }
 

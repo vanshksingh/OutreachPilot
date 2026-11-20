@@ -444,7 +444,7 @@ const AiEngine = (() => {
   /**
    * Build contextual hooks from profile data
    */
-  function buildHooks(p) {
+  function buildHooks(p, maxHooks = 5) {
     const hooks = [];
 
     const title = (p.currentTitle && !isDateString(p.currentTitle)) ? p.currentTitle.trim() : null;
@@ -486,7 +486,15 @@ const AiEngine = (() => {
       }
     }
 
-    return hooks.slice(0, 3);
+    if (p.educationEntries && p.educationEntries.length) {
+      const firstEdu = p.educationEntries[0];
+      const schoolStr = typeof firstEdu === 'string' ? firstEdu : (firstEdu.school || firstEdu.degree || '');
+      if (schoolStr && schoolStr.length > 2 && !isDateString(schoolStr)) {
+        hooks.push(`Alumni of ${truncate(schoolStr, 50)}`);
+      }
+    }
+
+    return hooks.slice(0, maxHooks);
   }
 
   function truncate(s, n) {
@@ -648,23 +656,10 @@ const AiEngine = (() => {
   }
 
   /**
-   * Deep synthesis combining multiple extracted hooks into structured outreach
-   */
-  function generateDeepSynthesis({ prospect, user, messageType = 'Networking', tone = 'Neutral', topHooks = [], customPrompt = '', extraContext = '' }) {
-    return generateLocalFree({
-      prospect,
-      user,
-      messageType,
-      tone,
-      customPrompt,
-      extraContext: extraContext || (topHooks.length > 0 ? topHooks[0] : '')
-    });
-  }
-
-  /**
    * Real On-Device WebLLM Integration (Hardware-accelerated via WebGPU)
    */
   const DEFAULT_WEBLLM_MODEL = 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC';
+  const DEEP_WEBLLM_MODEL = 'Qwen2.5-0.5B-Instruct-q4f16_1-MLC';
   let activeWebLlmEngine = null;
   let activeWebLlmModelId = null;
 
@@ -1427,11 +1422,234 @@ const AiEngine = (() => {
       return { text, engineUsed: 'free', wasFallback: false };
     }
 
+    /**
+     * Build comprehensive contextual prompts for Deep upgrade mode.
+     * Leverages full prospect profile, all extracted hooks, about snippet, past companies,
+     * skills, education, sender context, and initial quick draft.
+     */
+    function buildDeepPrompts({
+      prospect = {},
+      user = {},
+      messageType = 'Networking',
+      tone = 'Neutral',
+      customPrompt = '',
+      extraContext = '',
+      quickDraft = ''
+    } = {}) {
+      const p = normalizeProfile(prospect);
+      const pFirstName = p.firstName || 'there';
+      const pTitle = (p.currentTitle && !isDateString(p.currentTitle)) ? p.currentTitle.trim() : (p.headline || '');
+      const pCompany = (p.currentCompany && !isDateString(p.currentCompany)) ? p.currentCompany.trim() : '';
+      const uName = formatSenderName((user.userName || '').trim()) || '';
+      const rawBio = user.userBio || (user.resumeJson ? user.resumeJson.summary : '') || '';
+      const uBio = isFeedPostOrSpam(rawBio) ? '' : rawBio.slice(0, 160);
+      const uResume = (user.resumeLink || '').trim();
+
+      // Extract all relevant context hooks (not just topHooks[0])
+      const allHooks = buildHooks(p, 5);
+
+      // Filtered about summary
+      let aboutSnippet = '';
+      if (p.about && !isFeedPostOrSpam(p.about)) {
+        aboutSnippet = truncate(p.about, 180);
+      }
+
+      // Filtered recent post
+      let postSnippet = '';
+      if (p.recentPosts && p.recentPosts.length && isRealPost(p.recentPosts[0], p.headline)) {
+        postSnippet = truncate(p.recentPosts[0], 100);
+      }
+
+      // Past companies, skills, and education
+      const pastCos = (p.pastCompanies && p.pastCompanies.length)
+        ? p.pastCompanies.filter(c => c && !isDateString(c)).slice(0, 3).join(', ')
+        : '';
+      const validSkills = (p.skills && p.skills.length)
+        ? p.skills.filter(s => s && !isDateString(s)).slice(0, 5).join(', ')
+        : '';
+      const validEdu = (p.educationEntries && p.educationEntries.length)
+        ? p.educationEntries.map(e => typeof e === 'string' ? e : (e.school || e.degree || '')).filter(Boolean).slice(0, 2).join(', ')
+        : '';
+
+      const systemPrompt = [
+        'You are a high-level executive communication strategist.',
+        'Your task is to write an exceptional, highly contextual, and concise LinkedIn outreach message.',
+        'Mandatory guidelines:',
+        '- Strict length: Under 75 words (approximately 300-380 characters).',
+        '- Personalization: Explicitly integrate genuine background details (e.g., current role/company, past experience, key skills, recent post topic, or alumni connection).',
+        '- Authenticity: NEVER invent or hallucinate unverified titles, degrees, or mutual contacts.',
+        '- Goal alignment: Include a clear, low-friction, polite closing ask tailored to the specified outreach goal.',
+        `- Requested tone: ${tone}.`,
+        '- Format: Natural single or two-paragraph flow with greeting and sender sign-off. NO emojis, NO em dashes, and NO robotic templates like "I hope this email finds you well".'
+      ].join('\n');
+
+      const userPromptParts = [
+        `PROSPECT CONTEXT:`,
+        `- Name: ${p.name || pFirstName}`,
+        pTitle && pCompany ? `- Current Role: ${pTitle} at ${pCompany}` : (pTitle ? `- Title: ${pTitle}` : (pCompany ? `- Company: ${pCompany}` : '')),
+        aboutSnippet ? `- Profile Summary: "${aboutSnippet}"` : '',
+        postSnippet ? `- Recent Post: "${postSnippet}"` : '',
+        pastCos ? `- Prior Background: ${pastCos}` : '',
+        validSkills ? `- Areas of Expertise: ${validSkills}` : '',
+        validEdu ? `- Education: ${validEdu}` : '',
+        allHooks.length ? `- Extracted Context Hooks:\n  * ${allHooks.join('\n  * ')}` : '',
+        '',
+        `SENDER CONTEXT:`,
+        `- Name: ${uName || 'Professional'}`,
+        uBio ? `- Background: ${uBio}` : '',
+        uResume ? `- Portfolio / Resume: ${uResume}` : '',
+        '',
+        `OUTREACH GOAL: ${messageType || 'Networking'}`,
+        extraContext ? `SPECIFIC FOCUS / JOB ID: ${extraContext}` : '',
+        customPrompt ? `CUSTOM PERSONA INSTRUCTIONS: ${customPrompt}` : ''
+      ];
+
+      if (quickDraft) {
+        userPromptParts.push(
+          '',
+          `INITIAL QUICK DRAFT TO UPGRADE:`,
+          `"${quickDraft}"`,
+          '',
+          `TASK: Upgrade and refine this initial draft into a superior, more personalized, and compelling message using the detailed context hooks above. Keep it concise, natural, and punchy.`
+        );
+      } else {
+        userPromptParts.push(
+          '',
+          `TASK: Craft a personalized, compelling outreach message utilizing the detailed context hooks above. Keep it concise, natural, and punchy.`
+        );
+      }
+
+      const userPrompt = userPromptParts.filter(Boolean).join('\n');
+
+      return { systemPrompt, userPrompt, allHooks };
+    }
+
+    /**
+     * Deep neural upgrade engine.
+     * Generates or streams upgraded message via Claude or WebLLM (Qwen 0.5B).
+     * Strictly avoids falling back to heuristics on failure.
+     */
+    async function generateDeepUpgrade({
+      provider,
+      apiKey = '',
+      prospect,
+      user,
+      messageType,
+      tone,
+      customPrompt = '',
+      extraContext = '',
+      quickDraft = '',
+      onProgress,
+      onChunk
+    }) {
+      if (provider !== 'claude' && provider !== 'web_llm') {
+        throw new Error(`Unsupported Deep provider: ${provider}`);
+      }
+
+      const p = normalizeProfile(prospect);
+      const { systemPrompt, userPrompt, allHooks } = buildDeepPrompts({
+        prospect: p,
+        user,
+        messageType,
+        tone,
+        customPrompt,
+        extraContext,
+        quickDraft
+      });
+
+      if (provider === 'claude') {
+        const cleanKey = (apiKey || user?.userApiKey || '').trim();
+        if (!cleanKey) {
+          throw new Error('Anthropic API key is not configured for Claude Deep upgrade.');
+        }
+
+        const fullPrompt = `${systemPrompt}\n\n${userPrompt}`;
+        let text = '';
+
+        if (typeof onChunk === 'function') {
+          text = await callClaudeStream(cleanKey, fullPrompt, 400, (token, accum) => {
+            if (!isSafetyRefusal(accum) && !isFeedPostOrSpam(accum) && typeof onChunk === 'function') {
+              onChunk(token, sanitizeOutreach(accum, { prospect: p, user, tone, messageType }));
+            }
+          });
+        } else {
+          text = await callClaude(cleanKey, fullPrompt, 400);
+        }
+
+        if (!text || isSafetyRefusal(text) || isFeedPostOrSpam(text) || isHalfBakedOutput(text)) {
+          throw new Error('Claude returned an invalid, safety-refused, or incomplete response.');
+        }
+
+        const sanitized = sanitizeOutreach(text, { prospect: p, user, tone, messageType });
+        return {
+          text: sanitized,
+          engineUsed: 'claude',
+          wasFallback: false,
+          allHooks
+        };
+      }
+
+      if (provider === 'web_llm') {
+        if (!isWebGPUSupported()) {
+          throw new Error('WebGPU is not supported or not enabled in your browser. Deep with WebLLM requires WebGPU.');
+        }
+
+        // Automatically download / initialize the 0.5B Deep model if not already ready
+        const engine = await getOrInitWebLlmEngine(DEEP_WEBLLM_MODEL, onProgress);
+
+        let text = '';
+        if (typeof onChunk === 'function') {
+          const stream = await engine.chat.completions.create({
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: userPrompt }
+            ],
+            stream: true,
+            temperature: 0.65,
+            max_tokens: 380
+          });
+
+          let accumulated = '';
+          for await (const chunk of stream) {
+            const delta = chunk.choices[0]?.delta?.content || '';
+            accumulated += delta;
+            if (typeof onChunk === 'function') {
+              onChunk(delta, sanitizeOutreach(accumulated, { prospect: p, user, tone, messageType }));
+            }
+          }
+          text = accumulated;
+        } else {
+          const completion = await engine.chat.completions.create({
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: userPrompt }
+            ],
+            temperature: 0.65,
+            max_tokens: 380
+          });
+          text = completion.choices[0]?.message?.content || '';
+        }
+
+        if (!text || isHalfBakedOutput(text) || isSafetyRefusal(text) || isFeedPostOrSpam(text)) {
+          throw new Error('WebLLM returned an empty or truncated response.');
+        }
+
+        const sanitized = sanitizeOutreach(text, { prospect: p, user, tone, messageType });
+        return {
+          text: sanitized,
+          engineUsed: 'web_llm',
+          wasFallback: false,
+          allHooks
+        };
+      }
+    }
+
     return {
       predictOutreachAttributes,
       buildSystemPrompt,
       buildUserPrompt,
       buildWebLlmPrompts,
+      buildDeepPrompts,
       isSafetyRefusal,
       isHalfBakedOutput,
       requestPersistentStorage,
@@ -1444,7 +1662,8 @@ const AiEngine = (() => {
       isRealPost,
       buildHooks,
       generateLocalFree,
-      generateDeepSynthesis,
+      DEEP_WEBLLM_MODEL,
+      generateDeepUpgrade,
       DEFAULT_WEBLLM_MODEL,
       isWebGPUSupported,
       isWebGpuSupported: isWebGPUSupported,

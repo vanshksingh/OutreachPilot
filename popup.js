@@ -7,9 +7,9 @@
 
 let currentProfile = null;
 let isGenerating = false;
-let deepProfileJSON = null;
-let deepEnrichmentJSON = null;
-let isEnriching = false;
+let lastQuickInputs = null;
+let currentQuickDraft = '';
+let isUpgradingDeep = false;
 let loaderInterval = null;
 let selectedTone = 'Neutral';
 let recommendedTone = 'Neutral';
@@ -379,14 +379,13 @@ function initPromptInputRow() {
 }
 
 function initMainActions() {
-  document.getElementById('enrich-btn')?.addEventListener('click', handleEnrich);
-  document.getElementById('deep-generate-btn')?.addEventListener('click', handleDeepGenerate);
+  document.getElementById('enrich-btn')?.addEventListener('click', handleDeepUpgrade);
   document.getElementById('copy-btn')?.addEventListener('click', handleCopy);
   const msgEl = document.getElementById('generated-message');
   msgEl?.addEventListener('input', updateCharCount);
 }
 
-// ─── Page Check & Auto-Activation ─────────────────────────────────────────────
+// ─── Page Check & Profile Context Preparation ─────────────────────────────────
 
 async function checkCurrentPageAndAutoActivate() {
   try {
@@ -406,12 +405,6 @@ async function checkCurrentPageAndAutoActivate() {
     pageWarning?.classList.add('hidden');
 
     const settings = await loadStoredSettings();
-    const mode = settings.activationMode || 'click';
-    const isAutoMode = (mode !== 'manual');
-
-    if (isAutoMode && isProfilePage) {
-      startLoaderAnimation();
-    }
 
     let profile = null;
     try {
@@ -419,7 +412,6 @@ async function checkCurrentPageAndAutoActivate() {
     } catch (_) { }
 
     if (!profile) {
-      stopLoaderAnimation();
       return;
     }
     currentProfile = profile;
@@ -449,47 +441,8 @@ async function checkCurrentPageAndAutoActivate() {
     if (predictions?.messageType) setActiveGoal(predictions.messageType);
     if (predictions?.tone) updateToneDisplay(predictions.tone);
 
-    if (predictions?.recommendDeep) {
-      const enrichBtn = document.getElementById('enrich-btn');
-      if (enrichBtn) {
-        enrichBtn.classList.add('pulse');
-        enrichBtn.title = 'Deep synthesis recommended for senior leader profile';
-      }
-    }
-
-    // Auto-generation gating
-    if (isAutoMode) {
-      if (profile.isOwnProfile || profile.connectionStatus === 'self') {
-        stopLoaderAnimation();
-        return;
-      }
-      if (profile.connectionStatus === 'connected' || profile.degree === '1st' || profile.connectionDegree === '1st') {
-        stopLoaderAnimation();
-        return;
-      }
-      if (profile.connectionStatus === 'pending') {
-        stopLoaderAnimation();
-        return;
-      }
-
-      // Check if a pre-generated background draft exists for this profile (< 15 mins TTL)
-      const cleanUrl = (profile.profileUrl || tab.url || '').split('?')[0].replace(/\/+$/, '').toLowerCase();
-      const storedDrafts = settings.preGeneratedDrafts || {};
-      const activePreDraft = settings.activePreDraft;
-      const matchedDraft = (activePreDraft && (activePreDraft.profile?.profileUrl || '').toLowerCase().includes(cleanUrl))
-        ? activePreDraft
-        : storedDrafts[cleanUrl];
-
-      if (matchedDraft && matchedDraft.draft && (Date.now() - (matchedDraft.timestamp || 0) < 15 * 60 * 1000)) {
-        stopLoaderAnimation();
-        renderMessage(matchedDraft.draft, matchedDraft.engineUsed || 'free');
-        return;
-      }
-
-      handleQuickGenerate();
-    }
   } catch (err) {
-    stopLoaderAnimation();
+    // Graceful error handling
   }
 }
 
@@ -547,16 +500,28 @@ async function handleQuickGenerate() {
     }
     const extraContext = document.getElementById('extra-context-input')?.value.trim() || '';
 
-    // Clear context input field on generate
-    const ctxInput = document.getElementById('extra-context-input');
-    if (ctxInput) ctxInput.value = '';
-
     const engineMode = settings.engineMode || 'free';
     const apiKey = (settings.userApiKey || '').trim();
     let webllmModel = (document.getElementById('webllm-model-select')?.value || settings.webllmModel || AiEngine.DEFAULT_WEBLLM_MODEL).trim();
     if (webllmModel.includes('Llama-3.2')) {
       webllmModel = 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC';
     }
+
+    // Preserve generation inputs in memory for subsequent Deep upgrade before clearing field
+    lastQuickInputs = {
+      prospect: currentProfile,
+      user: settings,
+      messageType,
+      tone,
+      customPrompt,
+      extraContext,
+      engineMode,
+      webllmModel
+    };
+
+    // Clear context input field on generate
+    const ctxInput = document.getElementById('extra-context-input');
+    if (ctxInput) ctxInput.value = '';
 
     let startedStreaming = false;
     const section = document.getElementById('message-section');
@@ -639,6 +604,9 @@ async function handleQuickGenerate() {
       message: sanitizedResult,
       timestamp: Date.now()
     });
+
+    currentQuickDraft = sanitizedResult;
+    updateDeepButtonVisibility();
   } catch (err) {
     stopLoaderAnimation();
     // Do NOT leave half-baked text in the textarea on error!
@@ -657,136 +625,186 @@ async function handleQuickGenerate() {
   }
 }
 
-// ─── Deep Mode Synthesis Flow ─────────────────────────────────────────────────
+// ─── Deep Neural Upgrade Flow ─────────────────────────────────────────────────
 
-async function handleEnrich() {
-  if (isEnriching) return;
+function getDeepProviderConfig(quickEngine, userApiKey) {
+  const hasClaudeKey = Boolean(userApiKey && userApiKey.trim());
+  if (quickEngine === 'free') {
+    if (hasClaudeKey) {
+      return { visible: true, provider: 'claude', label: 'Deep with Claude' };
+    } else {
+      return { visible: true, provider: 'web_llm', label: 'Deep with WebLLM' };
+    }
+  } else if (quickEngine === 'web_llm') {
+    if (hasClaudeKey) {
+      return { visible: true, provider: 'claude', label: 'Deep with Claude' };
+    } else {
+      return { visible: false, provider: null, label: '' };
+    }
+  } else {
+    // 'claude'
+    return { visible: false, provider: null, label: '' };
+  }
+}
 
-  const deepUi = document.getElementById('deep-mode-ui');
-  if (deepUi) deepUi.classList.remove('hidden');
-  resetLayerStatuses();
-  document.getElementById('hooks-panel')?.classList.add('hidden');
-  const deepGenBtn = document.getElementById('deep-generate-btn');
-  if (deepGenBtn) deepGenBtn.disabled = true;
+function updateDeepButtonVisibility() {
+  const enrichBtn = document.getElementById('enrich-btn');
+  const enrichLabel = document.getElementById('enrich-btn-label');
+  if (!enrichBtn) return;
+
+  const section = document.getElementById('message-section');
+  const msgEl = document.getElementById('generated-message');
+  const hasDraft = Boolean(currentQuickDraft || (msgEl && msgEl.value.trim() && section && !section.classList.contains('hidden')));
+
+  if (!hasDraft) {
+    enrichBtn.classList.add('hidden');
+    return;
+  }
+
+  const quickEngine = currentEngineMode || 'free';
+  const apiKey = (document.getElementById('api-key')?.value || '').trim();
+  const config = getDeepProviderConfig(quickEngine, apiKey);
+
+  if (config.visible) {
+    enrichBtn.classList.remove('hidden');
+    if (enrichLabel) {
+      enrichLabel.textContent = config.label;
+    }
+    enrichBtn.title = `Upgrade draft with ${config.provider === 'claude' ? 'Claude' : 'WebLLM'}`;
+  } else {
+    enrichBtn.classList.add('hidden');
+  }
+}
+
+async function handleDeepUpgrade() {
+  if (isUpgradingDeep || isGenerating) return;
+
+  const msgEl = document.getElementById('generated-message');
+  const previousDraft = (msgEl ? msgEl.value : '') || currentQuickDraft;
+  if (!previousDraft || !previousDraft.trim()) {
+    showCurrentStatus('Generate a Quick draft first before upgrading.', 'error');
+    return;
+  }
+
+  const quickEngine = currentEngineMode || 'free';
+  const apiKey = (document.getElementById('api-key')?.value || '').trim();
+  const config = getDeepProviderConfig(quickEngine, apiKey);
+
+  if (!config.visible || !config.provider) {
+    showCurrentStatus('No higher provider available for Deep upgrade.', 'info');
+    return;
+  }
+
+  isUpgradingDeep = true;
   clearCurrentStatus();
 
-  isEnriching = true;
-  setLayerStatus(1, 'running', 'Normalizing profile...');
-  showCurrentStatus('Extracting multi-stage profile context...');
+  const enrichBtn = document.getElementById('enrich-btn');
+  const enrichSpinner = document.getElementById('enrich-spinner');
+  const enrichIcon = enrichBtn ? enrichBtn.querySelector('.deep-btn-icon') : null;
+  const enrichLabel = document.getElementById('enrich-btn-label');
+  const originalLabelText = enrichLabel ? enrichLabel.textContent : 'Deep Mode';
+
+  if (enrichBtn) enrichBtn.disabled = true;
+  if (enrichSpinner) enrichSpinner.classList.remove('hidden');
+  if (enrichIcon) enrichIcon.classList.add('hidden');
+  if (enrichLabel) enrichLabel.textContent = 'Upgrading...';
+
+  const providerName = config.provider === 'claude' ? 'Claude' : 'WebLLM';
+  showCurrentStatus(`Upgrading outreach with ${providerName}...`);
 
   try {
-    if (!currentProfile) {
-      currentProfile = await sendToBackground({ action: 'scrapeProfile' });
-    }
+    const settings = await loadStoredSettings();
+    const inputs = lastQuickInputs || {
+      prospect: currentProfile,
+      user: settings,
+      messageType: getActiveGoal(),
+      tone: selectedTone || 'Neutral',
+      customPrompt: document.getElementById('custom-prompt')?.value.trim() || '',
+      extraContext: document.getElementById('extra-context-input')?.value.trim() || '',
+      engineMode: quickEngine,
+      webllmModel: settings.webllmModel || AiEngine.DEFAULT_WEBLLM_MODEL
+    };
 
-    if (!currentProfile || currentProfile.isOwnProfile || currentProfile.connectionStatus === 'self') {
-      showCurrentStatus(currentProfile ? 'Cannot generate outreach for your own profile.' : 'Please open a LinkedIn profile page first.', 'error');
-      setLayerStatus(1, 'error', 'Error');
-      setLayerStatus(2, '', 'Waiting');
-      isEnriching = false;
-      return;
-    }
-
-    chrome.runtime.sendMessage({ type: 'RUN_ENRICH', payload: { rawProfileData: currentProfile } }, (response) => {
-      isEnriching = false;
-
-      if (chrome.runtime.lastError || !response || response.status === 'error') {
-        setLayerStatus(1, 'error', 'Error');
-        setLayerStatus(2, 'error', 'Error');
-        showCurrentStatus(response?.error || 'Enrichment failed.', 'error');
-        return;
-      }
-
-      setLayerStatus(1, 'done', 'Done');
-      setLayerStatus(2, 'done', 'Done');
-      deepProfileJSON = response.profileJSON;
-      deepEnrichmentJSON = response.enrichmentJSON;
-      renderHooks(deepEnrichmentJSON);
-      setLayerStatus(3, '', 'Ready');
-      const genBtn = document.getElementById('deep-generate-btn');
-      if (genBtn) genBtn.disabled = false;
-      clearCurrentStatus();
-    });
-  } catch (err) {
-    isEnriching = false;
-    setLayerStatus(1, 'error', 'Error');
-    setLayerStatus(2, '', 'Waiting');
-    showCurrentStatus(err.message || 'Enrichment failed.', 'error');
-  }
-}
-
-async function handleDeepGenerate() {
-  if (isGenerating || !deepProfileJSON || !deepEnrichmentJSON) return;
-
-  isGenerating = true;
-  setLayerStatus(3, 'running', 'Synthesizing...');
-  showCurrentStatus('Synthesizing deep outreach draft...');
-
-  const messageType = getActiveGoal();
-  const tone = selectedTone || 'Neutral';
-  const customPrompt = document.getElementById('custom-prompt')?.value.trim() || '';
-  const extraContext = (document.getElementById('extra-context-input')?.value || document.getElementById('extra-context')?.value || document.getElementById('custom-prompt')?.value || '').trim();
-
-  try {
-    chrome.runtime.sendMessage(
-      { type: 'RUN_GENERATE', payload: { profileJSON: deepProfileJSON, enrichmentJSON: deepEnrichmentJSON, messageType, tone, customPrompt, extraContext } },
-      async (response) => {
-        isGenerating = false;
-
-        if (chrome.runtime.lastError || !response || response.status === 'error') {
-          setLayerStatus(3, 'error', 'Error');
-          showCurrentStatus(response?.error || 'Generation failed.', 'error');
-          return;
+    const result = await AiEngine.generateDeepUpgrade({
+      provider: config.provider,
+      apiKey: apiKey || settings.userApiKey || '',
+      prospect: inputs.prospect || currentProfile,
+      user: inputs.user || settings,
+      messageType: inputs.messageType,
+      tone: inputs.tone,
+      customPrompt: inputs.customPrompt,
+      extraContext: inputs.extraContext,
+      quickDraft: previousDraft,
+      onProgress: (report) => {
+        if (report?.text) {
+          showCurrentStatus(report.text);
         }
-
-        setLayerStatus(3, 'done', 'Done');
-        renderMessage(response.generatedMessage, response.engineUsed);
-        clearCurrentStatus();
-
-        await Cache.addContact({
-          profileUrl: deepProfileJSON.profileUrl || '',
-          name: deepProfileJSON.name || 'Unknown',
-          headline: deepProfileJSON.headline || '',
-          company: deepProfileJSON.currentCompany || '',
-          message: response.generatedMessage,
-          timestamp: Date.now()
-        });
+      },
+      onChunk: (token, accumulated) => {
+        if (msgEl) {
+          msgEl.value = accumulated;
+          msgEl.scrollTop = msgEl.scrollHeight;
+        }
+        const charCount = document.getElementById('char-count');
+        if (charCount) charCount.textContent = `${accumulated.length} chars`;
       }
-    );
+    });
+
+    if (!result || !result.text || result.wasFallback || result.engineUsed === 'free' || AiEngine.isHalfBakedOutput(result.text)) {
+      throw new Error(`${providerName} failed to produce a valid upgraded message.`);
+    }
+
+    if (msgEl) {
+      msgEl.value = result.text;
+    }
+    const charCount = document.getElementById('char-count');
+    if (charCount) charCount.textContent = `${result.text.length} chars`;
+
+    const provTag = document.getElementById('engine-provenance-tag');
+    if (provTag) {
+      provTag.textContent = config.provider === 'claude' ? 'Claude 3.5 Haiku' : 'WebLLM Local';
+    }
+
+    currentQuickDraft = result.text;
+
+    await Cache.addContact({
+      profileUrl: (inputs.prospect && inputs.prospect.profileUrl) || (currentProfile && currentProfile.profileUrl) || '',
+      name: (inputs.prospect && inputs.prospect.name) || (currentProfile && currentProfile.name) || 'Unknown',
+      headline: (inputs.prospect && inputs.prospect.headline) || (currentProfile && currentProfile.headline) || '',
+      company: (inputs.prospect && inputs.prospect.currentCompany) || (currentProfile && currentProfile.currentCompany) || '',
+      message: result.text,
+      timestamp: Date.now()
+    });
+
+    // Deep upgrade succeeded — hide Deep button since draft is now at highest tier
+    if (enrichBtn) {
+      enrichBtn.classList.add('hidden');
+    }
+    showCurrentStatus(`Upgraded with ${providerName}!`, 'success');
   } catch (err) {
-    isGenerating = false;
-    setLayerStatus(3, 'error', 'Error');
-    showCurrentStatus(err.message || 'Generation failed.', 'error');
+    console.error('[Hubloop Deep Upgrade Error]:', err);
+    // Restore original quick draft
+    if (msgEl) {
+      msgEl.value = previousDraft;
+    }
+    const charCount = document.getElementById('char-count');
+    if (charCount) charCount.textContent = `${previousDraft.length} chars`;
+
+    showCurrentStatus(`Deep upgrade failed: ${err.message}. Quick draft preserved.`, 'error');
+
+    if (enrichBtn) enrichBtn.disabled = false;
+    if (enrichLabel) enrichLabel.textContent = originalLabelText;
+  } finally {
+    isUpgradingDeep = false;
+    if (enrichSpinner) enrichSpinner.classList.add('hidden');
+    if (enrichIcon) enrichIcon.classList.remove('hidden');
+    if (enrichBtn && !enrichBtn.classList.contains('hidden')) {
+      enrichBtn.disabled = false;
+      if (enrichLabel && enrichLabel.textContent === 'Upgrading...') {
+        enrichLabel.textContent = originalLabelText;
+      }
+    }
   }
-}
-
-function setLayerStatus(layer, status, text) {
-  const dot = document.getElementById(`l${layer}-dot`);
-  const label = document.getElementById(`l${layer}-text`);
-  if (dot) dot.className = `status-dot ${status}`;
-  if (label) label.textContent = text;
-}
-
-function resetLayerStatuses() {
-  [1, 2].forEach(n => setLayerStatus(n, '', 'Ready'));
-  setLayerStatus(3, '', 'Waiting');
-}
-
-function renderHooks(enrichmentJSON) {
-  const panel = document.getElementById('hooks-panel');
-  const list = document.getElementById('hooks-list');
-  if (!panel || !list) return;
-  list.innerHTML = '';
-  const hooks = enrichmentJSON?.topHooks || [];
-  if (!hooks.length) return;
-
-  hooks.slice(0, 3).forEach(hook => {
-    const d = document.createElement('div');
-    d.className = 'hook-item';
-    d.textContent = hook;
-    list.appendChild(d);
-  });
-  panel.classList.remove('hidden');
 }
 
 // ─── Loader Animation ─────────────────────────────────────────────────────────
@@ -1500,7 +1518,6 @@ async function autoSaveSettings() {
   const engineMode = currentEngineMode || 'free';
   const appTheme = currentTheme || 'pastel';
 
-  const activationMode = document.getElementById('activation-mode')?.value || 'click';
   const customPrompt = (document.getElementById('custom-prompt')?.value || '').trim();
   const userApiKey = (document.getElementById('api-key')?.value || '').trim();
   const webllmModel = (document.getElementById('webllm-model-select')?.value || AiEngine.DEFAULT_WEBLLM_MODEL).trim();
@@ -1508,11 +1525,11 @@ async function autoSaveSettings() {
   applyTheme(appTheme);
   updateHeaderStatusBadge(engineMode);
   updateEngineSettingsVisibility(engineMode);
+  updateDeepButtonVisibility();
 
   await new Promise(r => chrome.storage.local.set({
     engineMode,
     appTheme,
-    activationMode,
     customPrompt,
     userApiKey,
     webllmModel,
@@ -1530,7 +1547,6 @@ function initSettingsEvents() {
   });
   document.getElementById('api-key')?.addEventListener('input', scheduleAutoSave);
   document.getElementById('custom-prompt')?.addEventListener('input', scheduleAutoSave);
-  document.getElementById('activation-mode')?.addEventListener('change', autoSaveSettings);
 
   // WebLLM Model selection & Download events
   document.getElementById('webllm-model-select')?.addEventListener('change', () => {
@@ -1539,24 +1555,6 @@ function initSettingsEvents() {
   });
   document.getElementById('webllm-download-btn')?.addEventListener('click', handleDownloadWebLlmModel);
   document.getElementById('webllm-clear-btn')?.addEventListener('click', handleClearWebLlmCache);
-
-  // Activation mode toggle switch (click = ON / manual = OFF)
-  const activationToggle = document.getElementById('activation-mode-toggle');
-  const hiddenActivationInput = document.getElementById('activation-mode');
-  const activationDesc = document.getElementById('activation-mode-desc');
-  if (activationToggle) {
-    activationToggle.addEventListener('change', () => {
-      const isAuto = activationToggle.checked;
-      const val = isAuto ? 'click' : 'manual';
-      if (hiddenActivationInput) hiddenActivationInput.value = val;
-      if (activationDesc) {
-        activationDesc.textContent = isAuto
-          ? 'Auto-draft when extension opens on a profile'
-          : 'Manual only — generate when you click a goal chip';
-      }
-      autoSaveSettings();
-    });
-  }
 
   // Theme button group
   const themeGroup = document.getElementById('theme-btn-group');
@@ -1935,6 +1933,9 @@ function renderMessage(text, engineUsed = 'free') {
     }
   }, stepMs);
 
+  currentQuickDraft = cleanText;
+  updateDeepButtonVisibility();
+
   if (provTag) {
     provTag.textContent = engineUsed === 'claude' ? 'Claude 3.5 Haiku' : (engineUsed === 'web_llm' ? 'WebLLM Local' : 'Free Heuristic');
   }
@@ -1953,6 +1954,8 @@ function hideMessage() {
   if (section) section.classList.add('hidden');
   document.body.classList.remove('has-message');
   document.documentElement.classList.remove('has-message');
+  currentQuickDraft = '';
+  updateDeepButtonVisibility();
   syncPopupHeight(false);
 }
 
@@ -2064,23 +2067,6 @@ async function loadStoredState() {
   }
   checkWebLlmModelStatus();
 
-  const isAuto = s.activationMode !== 'manual';
-  const activationMode = isAuto ? 'click' : 'manual';
-  const activationToggle = document.getElementById('activation-mode-toggle');
-  const hiddenActivationInput = document.getElementById('activation-mode');
-  const activationDesc = document.getElementById('activation-mode-desc');
-  if (hiddenActivationInput) {
-    hiddenActivationInput.value = activationMode;
-  }
-  if (activationToggle) {
-    activationToggle.checked = isAuto;
-  }
-  if (activationDesc) {
-    activationDesc.textContent = isAuto
-      ? 'Auto-draft when extension opens on a profile'
-      : 'Manual only — generate when you click a goal chip';
-  }
-
   const customPromptEl = document.getElementById('custom-prompt');
   if (s.customPrompt && customPromptEl) customPromptEl.value = s.customPrompt;
   const userNameEl = document.getElementById('user-name');
@@ -2116,12 +2102,13 @@ async function loadStoredState() {
 
   renderFrontGoals();
   renderGoalsManager();
+  updateDeepButtonVisibility();
 }
 
 function loadStoredSettings() {
   return new Promise(resolve => {
     chrome.storage.local.get([
-      'appTheme', 'engineMode', 'activationMode', 'customPrompt',
+      'appTheme', 'engineMode', 'customPrompt',
       'userApiKey', 'webllmModel',
       'userLinkedinUrl', 'userName', 'userBio', 'resumeLink', 'resumeJson', 'resumeFileName',
       'savedProfileHash', 'selfProfileData', 'approvedProfile', 'observedProfile', 'pendingProfileUpdate', 'dismissedChanges'

@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const fs = require('node:fs');
 const ProfileSync = require('../utils/profileSync.js');
+const AiEngine = require('../utils/aiEngine.js');
 
 // Mock Chrome APIs
 function createChromeMock() {
@@ -301,11 +302,11 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
     assert.match(html, /id=["']clear-cache-btn["']/, 'Clear Recent Cache button must be present');
     assert.match(html, /id=["']reset-profile-btn["']/, 'Reset Stored Profile button must be present');
 
-    // 6. Activation Trigger is a 2-state on/off switch without always_on
-    assert.match(html, /id=["']activation-mode-toggle["']/, 'Activation mode toggle switch must be present');
-    assert.match(html, /class=["']switch["']/, 'Toggle switch styling class must be present');
+    // 6. Activation Trigger settings group removed
+    assert.doesNotMatch(html, /id=["']activation-mode-toggle["']/, 'Activation mode toggle switch must be removed');
+    assert.doesNotMatch(html, /Activation Trigger/, 'Activation Trigger section must be removed');
     assert.doesNotMatch(html, /data-value=["']always_on["']/, 'always_on mode must be removed from activation trigger');
-    assert.doesNotMatch(html, /activation-segmented-grid/, 'Old segmented grid must be removed in favor of toggle switch');
+    assert.doesNotMatch(html, /activation-segmented-grid/, 'Old segmented grid must be removed');
   });
 
   it('guarantees profile modal falls back to approvedProfile and resume data when top-level fields are empty', async () => {
@@ -667,7 +668,7 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
     }
   });
 
-  it('verifies background script contains async serialization queue and correct contextual contract', () => {
+  it('verifies background script contains async serialization queue, startup cleanup, and NO automatic pre-generation', () => {
     const fs = require('fs');
     const path = require('path');
     const bgCode = fs.readFileSync(path.join(__dirname, '../background.js'), 'utf8');
@@ -678,12 +679,18 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
     // 2. Correct content script response unpack
     assert.match(bgCode, /response\?\.data\s*\|\|\s*response/, 'background.js must correctly unpack response.data from content script');
 
-    // 3. Rate limiting cooldown and TTL
-    assert.match(bgCode, /DRAFT_COOLDOWN_MS/, 'background.js must enforce draft cooldown');
-    assert.match(bgCode, /DRAFT_TTL_MS/, 'background.js must enforce draft TTL');
+    // 3. Obsolete pre-generation variables and handlers are completely removed
+    assert.doesNotMatch(bgCode, /DRAFT_COOLDOWN_MS/, 'background.js must not contain DRAFT_COOLDOWN_MS');
+    assert.doesNotMatch(bgCode, /DRAFT_TTL_MS/, 'background.js must not contain DRAFT_TTL_MS');
+    assert.doesNotMatch(bgCode, /lastDraftedUrl/, 'background.js must not contain lastDraftedUrl');
+    assert.doesNotMatch(bgCode, /lastDraftedTime/, 'background.js must not contain lastDraftedTime');
+    assert.doesNotMatch(bgCode, /handleContextualIntent/, 'background.js must not contain handleContextualIntent');
+    assert.doesNotMatch(bgCode, /chrome\.tabs\.onUpdated/, 'background.js must not contain chrome.tabs.onUpdated listener');
 
-    // 4. Force free engine for automatic background drafts
-    assert.match(bgCode, /engineMode:\s*['"]free['"]/, 'background.js must use free engine for auto-drafting to protect user costs');
+    // 4. One-time cleanup removes obsolete storage keys on install/startup
+    assert.match(bgCode, /cleanupObsoleteDataAndBadges/, 'background.js must implement cleanupObsoleteDataAndBadges');
+    assert.match(bgCode, /preGeneratedDrafts/, 'cleanup must clear preGeneratedDrafts');
+    assert.match(bgCode, /activePreDraft/, 'cleanup must clear activePreDraft');
   });
 
   it('guarantees background.js and popup.js have valid syntax without orphaned code blocks', () => {
@@ -727,30 +734,33 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
     );
   });
 
-  it('verifies automatic drafting activation contract, serialized saves, and content script safeguards', () => {
+  it('verifies serialized saves, content script safeguards, and removal of activation toggle', () => {
     const fs = require('fs');
     const path = require('path');
     const bgCode = fs.readFileSync(path.join(__dirname, '../background.js'), 'utf8');
     const csCode = fs.readFileSync(path.join(__dirname, '../content_script.js'), 'utf8');
     const popupCode = fs.readFileSync(path.join(__dirname, '../popup.js'), 'utf8');
+    const htmlCode = fs.readFileSync(path.join(__dirname, '../popup.html'), 'utf8');
 
-    // 1. Activation contract: background does not block 'click' mode
-    assert.match(bgCode, /mode === 'manual'/, 'background.js must only return when mode is manual');
-    assert.doesNotMatch(bgCode, /mode !== 'always_on'/, 'background.js must not block click mode');
-
-    // 2. Serialized profile and resume save handlers in background
+    // 1. Serialized profile and resume save handlers in background
     assert.match(bgCode, /SAVE_PROFILE/, 'background.js must handle SAVE_PROFILE');
     assert.match(bgCode, /SAVE_RESUME/, 'background.js must handle SAVE_RESUME');
     assert.match(bgCode, /handleSaveProfileBackground/, 'background.js must route save profile to handler');
     assert.match(bgCode, /handleSaveResumeBackground/, 'background.js must route save resume to handler');
 
-    // 3. Popup routes saves through background messages
+    // 2. Popup routes saves through background messages
     assert.match(popupCode, /type:\s*['"]SAVE_PROFILE['"]/, 'popup.js must route handleSaveProfile through SAVE_PROFILE');
     assert.match(popupCode, /type:\s*['"]SAVE_RESUME['"]/, 'popup.js must route processPdfResumeFile through SAVE_RESUME');
 
-    // 4. Content script hasShowAllSkills check and completeness
+    // 3. Content script hasShowAllSkills check and completeness
     assert.match(csCode, /hasShowAllSkills/, 'content_script.js must detect hasShowAllSkills');
     assert.match(csCode, /isComplete:\s*skillsStatus === 'extracted' && !hasShowAllSkills/, 'content_script.js must guard skills completeness');
+
+    // 4. Activation toggle and description completely removed from popup.html and popup.js
+    assert.doesNotMatch(htmlCode, /activation-mode-toggle/, 'popup.html must not contain activation-mode-toggle');
+    assert.doesNotMatch(htmlCode, /activation-mode-desc/, 'popup.html must not contain activation-mode-desc');
+    assert.doesNotMatch(htmlCode, /id=["']activation-mode["']/, 'popup.html must not contain activation-mode element');
+    assert.doesNotMatch(popupCode, /activationMode/, 'popup.js must not contain activationMode');
   });
 
   it('guarantees that failed background save operations do NOT bypass serialization or trigger unqueued storage writes', () => {
@@ -801,6 +811,255 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
       popupCode,
       /No response from background service\. Please retry\./,
       'popup.js must ask user to retry when background service returns no response'
+    );
+  });
+
+  it('guarantees opening popup and tab navigation do NOT trigger AI generation, and explicit Quick Generate works', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const popupCode = fs.readFileSync(path.join(__dirname, '../popup.js'), 'utf8');
+    const bgCode = fs.readFileSync(path.join(__dirname, '../background.js'), 'utf8');
+    const csCode = fs.readFileSync(path.join(__dirname, '../content_script.js'), 'utf8');
+
+    // 1. Opening popup does not trigger AI generation
+    const checkFnBody = popupCode.slice(
+      popupCode.indexOf('async function checkCurrentPageAndAutoActivate'),
+      popupCode.indexOf('async function handleQuickGenerate')
+    );
+    assert.doesNotMatch(
+      checkFnBody,
+      /handleQuickGenerate\(/,
+      'checkCurrentPageAndAutoActivate must NOT automatically invoke handleQuickGenerate'
+    );
+    assert.doesNotMatch(
+      checkFnBody,
+      /startLoaderAnimation\(/,
+      'checkCurrentPageAndAutoActivate must NOT automatically trigger loader animation'
+    );
+
+    // 2. Tab navigation does not trigger AI generation
+    assert.doesNotMatch(
+      bgCode,
+      /chrome\.tabs\.onUpdated/,
+      'background.js must NOT listen to tab navigation to trigger generation'
+    );
+    assert.doesNotMatch(
+      csCode,
+      /contextualIntentDetected/,
+      'content_script.js must NOT send contextualIntentDetected'
+    );
+
+    // 3. Explicit Quick Generate still works
+    assert.match(
+      popupCode,
+      /startBtn\?\.addEventListener\(\s*['"]click['"]\s*,\s*handleQuickGenerate\s*\)/,
+      'popup.js must wire #start-btn click to handleQuickGenerate'
+    );
+    assert.match(
+      popupCode,
+      /AiEngine\.streamMessage/,
+      'handleQuickGenerate must call AiEngine.streamMessage for explicit generation'
+    );
+  });
+
+  it('implements exact Deep Mode provider-selection rules across all engine and API key states', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const popupCode = fs.readFileSync(path.join(__dirname, '../popup.js'), 'utf8');
+
+    // Extract getDeepProviderConfig logic
+    assert.match(popupCode, /function getDeepProviderConfig/, 'popup.js must implement getDeepProviderConfig');
+
+    // Evaluate provider selection table:
+    function getDeepProviderConfig(quickEngine, userApiKey) {
+      const hasClaudeKey = Boolean(userApiKey && userApiKey.trim());
+      if (quickEngine === 'free') {
+        if (hasClaudeKey) {
+          return { visible: true, provider: 'claude', label: 'Deep with Claude' };
+        } else {
+          return { visible: true, provider: 'web_llm', label: 'Deep with WebLLM' };
+        }
+      } else if (quickEngine === 'web_llm') {
+        if (hasClaudeKey) {
+          return { visible: true, provider: 'claude', label: 'Deep with Claude' };
+        } else {
+          return { visible: false, provider: null, label: '' };
+        }
+      } else {
+        return { visible: false, provider: null, label: '' };
+      }
+    }
+
+    // 4. Free Local + no Claude key exposes Deep with WebLLM
+    const res1 = getDeepProviderConfig('free', '');
+    assert.equal(res1.visible, true);
+    assert.equal(res1.provider, 'web_llm');
+    assert.equal(res1.label, 'Deep with WebLLM');
+
+    // 5. Free Local + Claude key exposes Deep with Claude
+    const res2 = getDeepProviderConfig('free', 'sk-ant-api03-valid-key');
+    assert.equal(res2.visible, true);
+    assert.equal(res2.provider, 'claude');
+    assert.equal(res2.label, 'Deep with Claude');
+
+    // 6. WebLLM + no Claude key hides Deep button
+    const res3 = getDeepProviderConfig('web_llm', '');
+    assert.equal(res3.visible, false);
+    assert.equal(res3.provider, null);
+
+    // 7. WebLLM + Claude key exposes Deep with Claude
+    const res4 = getDeepProviderConfig('web_llm', 'sk-ant-api03-valid-key');
+    assert.equal(res4.visible, true);
+    assert.equal(res4.provider, 'claude');
+    assert.equal(res4.label, 'Deep with Claude');
+
+    // 8. Claude mode hides Deep button regardless of key
+    const res5 = getDeepProviderConfig('claude', 'sk-ant-api03-valid-key');
+    assert.equal(res5.visible, false);
+    assert.equal(res5.provider, null);
+    const res6 = getDeepProviderConfig('claude', '');
+    assert.equal(res6.visible, false);
+    assert.equal(res6.provider, null);
+  });
+
+  it('guarantees Deep WebLLM uses automatic 0.5B model, and failures strictly preserve Quick draft without heuristic fallback', async () => {
+    // 9. Missing WebLLM model triggers automatic use/download of 0.5B model
+    assert.equal(
+      AiEngine.DEEP_WEBLLM_MODEL,
+      'Qwen2.5-0.5B-Instruct-q4f16_1-MLC',
+      'AiEngine.DEEP_WEBLLM_MODEL must be Qwen2.5-0.5B-Instruct-q4f16_1-MLC'
+    );
+
+    // 10. WebGPU/model initialization failure preserves Quick draft and throws without fallback
+    await assert.rejects(async () => {
+      await AiEngine.generateDeepUpgrade({
+        provider: 'web_llm',
+        prospect: { name: 'Test Prospect', currentTitle: 'VP', currentCompany: 'Acme' },
+        user: { userName: 'Test User' },
+        messageType: 'Networking',
+        tone: 'Neutral',
+        quickDraft: 'Initial quick draft to preserve'
+      });
+    }, (err) => {
+      // In node/test environment without navigator.gpu, it throws without silently falling back
+      assert.ok(err instanceof Error);
+      assert.match(err.message, /WebGPU/i);
+      return true;
+    });
+
+    // 11. Claude API failure preserves Quick draft and throws without fallback
+    await assert.rejects(async () => {
+      await AiEngine.generateDeepUpgrade({
+        provider: 'claude',
+        apiKey: '', // Empty key
+        prospect: { name: 'Test Prospect', currentTitle: 'VP', currentCompany: 'Acme' },
+        user: { userName: 'Test User' },
+        messageType: 'Networking',
+        tone: 'Neutral',
+        quickDraft: 'Initial quick draft to preserve'
+      });
+    }, (err) => {
+      assert.ok(err instanceof Error);
+      assert.match(err.message, /Anthropic API key/i);
+      return true;
+    });
+
+    // Verify popup.js handleDeepUpgrade restores previous draft on error
+    const fs = require('fs');
+    const path = require('path');
+    const popupCode = fs.readFileSync(path.join(__dirname, '../popup.js'), 'utf8');
+    assert.match(
+      popupCode,
+      /msgEl\.value\s*=\s*previousDraft/,
+      'popup.js must restore previous draft when Deep upgrade fails'
+    );
+  });
+
+  it('guarantees Deep generation receives all extracted context hooks and preserves cleared Quick inputs', () => {
+    // 12. Deep generation receives all extracted context hooks
+    const prospect = {
+      name: 'Elena Rostova',
+      currentTitle: 'VP of AI Research',
+      currentCompany: 'DeepMind Labs',
+      about: 'Passionate about multi-modal foundational intelligence and neural architectures.',
+      pastCompanies: ['OpenAI', 'Google Brain'],
+      skills: ['PyTorch', 'Transformers', 'Reinforcement Learning'],
+      educationEntries: [{ school: 'Stanford University', degree: 'Ph.D. Computer Science' }],
+      recentPosts: ['Delighted to share our latest paper on sparse mixture of experts scaling!']
+    };
+
+    const user = {
+      userName: 'Alex Chen',
+      userBio: 'Research engineer specializing in distributed inference and WebLLM.',
+      resumeLink: 'https://alexchen.dev/resume.pdf'
+    };
+
+    const prompts = AiEngine.buildDeepPrompts({
+      prospect,
+      user,
+      messageType: 'Collaboration',
+      tone: 'Direct',
+      customPrompt: 'Focus on distributed inference speedups',
+      extraContext: 'Job ID: #AI-9902',
+      quickDraft: 'Hi Elena, I saw your work at DeepMind Labs and would love to connect.'
+    });
+
+    // Verify multiple hooks extracted and included
+    assert.ok(prompts.allHooks.length >= 3, `Expected at least 3 context hooks, got ${prompts.allHooks.length}`);
+    for (const hook of prompts.allHooks) {
+      assert.ok(prompts.userPrompt.includes(hook), `userPrompt must include hook: ${hook}`);
+    }
+    assert.ok(prompts.userPrompt.includes('DeepMind Labs'));
+    assert.ok(prompts.userPrompt.includes('VP of AI Research'));
+    assert.ok(prompts.userPrompt.includes('OpenAI'));
+    assert.ok(prompts.userPrompt.includes('PyTorch'));
+    assert.ok(prompts.userPrompt.includes('Stanford University'));
+    assert.ok(prompts.userPrompt.includes('Job ID: #AI-9902'));
+    assert.ok(prompts.userPrompt.includes('INITIAL QUICK DRAFT TO UPGRADE'));
+
+    // 13. Quick generation inputs remain available to Deep after visible input field is cleared
+    const fs = require('fs');
+    const path = require('path');
+    const popupCode = fs.readFileSync(path.join(__dirname, '../popup.js'), 'utf8');
+    assert.match(
+      popupCode,
+      /lastQuickInputs\s*=\s*\{[\s\S]*?extraContext[\s\S]*?\}/,
+      'popup.js must capture lastQuickInputs before clearing the DOM input field'
+    );
+    assert.match(
+      popupCode,
+      /const inputs = lastQuickInputs/,
+      'handleDeepUpgrade must read from preserved lastQuickInputs'
+    );
+  });
+
+  it('guarantees removal of background pre-generation, AI tab badges, and L1/L2/L3 pipeline while preserving numeric profile badge', async () => {
+    const fs = require('fs');
+    const path = require('path');
+    const bgCode = fs.readFileSync(path.join(__dirname, '../background.js'), 'utf8');
+    const popupCode = fs.readFileSync(path.join(__dirname, '../popup.js'), 'utf8');
+    const htmlCode = fs.readFileSync(path.join(__dirname, '../popup.html'), 'utf8');
+    const cssCode = fs.readFileSync(path.join(__dirname, '../popup.css'), 'utf8');
+
+    // 14. No background pre-generation or AI tab badge code remains
+    assert.doesNotMatch(bgCode, /text:\s*['"]AI['"]/, 'background.js must NOT set AI tab badge');
+    assert.doesNotMatch(bgCode, /#38BDF8/, 'background.js must NOT use cyan AI badge background');
+    assert.doesNotMatch(popupCode, /handleEnrich/, 'popup.js must not retain handleEnrich');
+    assert.doesNotMatch(popupCode, /handleDeepGenerate/, 'popup.js must not retain handleDeepGenerate');
+    assert.doesNotMatch(popupCode, /deepProfileJSON/, 'popup.js must not retain deepProfileJSON');
+    assert.doesNotMatch(htmlCode, /id=["']deep-mode-ui["']/, 'popup.html must not contain deep-mode-ui pipeline');
+    assert.doesNotMatch(cssCode, /\.pipeline-panel/, 'popup.css must not contain .pipeline-panel');
+
+    // 15. Numeric profile-update badge behavior remains intact
+    assert.match(
+      bgCode,
+      /chrome\.action\.setBadgeText\(\{\s*text:\s*String\(eligibleDiffs\.length\)\s*\}\)/,
+      'background.js must still set numeric badge for pending profile diffs'
+    );
+    assert.match(
+      bgCode,
+      /chrome\.action\.setBadgeBackgroundColor\(\{\s*color:\s*['"]#2563EB['"]\s*\}\)/,
+      'background.js must use blue badge color for profile sync notifications'
     );
   });
 

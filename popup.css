@@ -71,7 +71,6 @@
 [data-theme="slate"] .group-title,
 [data-theme="slate"] .field-label,
 [data-theme="slate"] .engine-desc,
-[data-theme="slate"] .activation-card-desc,
 [data-theme="slate"] .char-count,
 [data-theme="slate"] .profile-company,
 [data-theme="slate"] .diff-card-desc,
@@ -1057,124 +1056,6 @@ body.has-message .app {
   background: var(--border-focus);
 }
 
-/* ── Deep Mode Pipeline (Shown post-quick mode on demand) ──────────────────── */
-.pipeline-panel {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 10px 12px;
-  margin-bottom: 10px;
-}
-
-.pipeline-header {
-  font-size: 10.5px;
-  font-weight: 700;
-  color: var(--text-3);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  margin-bottom: 6px;
-}
-
-.layer-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 0;
-  border-bottom: 1px solid var(--border);
-}
-
-.layer-badge {
-  font-size: 9px;
-  font-weight: 700;
-  padding: 2px 5px;
-  border-radius: 4px;
-  background: var(--surface-2);
-  color: var(--text-2);
-}
-
-.layer-badge.l1 {
-  background: var(--primary-bg);
-  color: var(--primary-text);
-}
-
-.layer-badge.l2 {
-  background: var(--success-bg);
-  color: var(--success);
-}
-
-.layer-badge.l3 {
-  background: var(--warning-bg);
-  color: var(--warning);
-}
-
-.layer-info {
-  flex: 1;
-}
-
-.layer-title {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text);
-}
-
-.layer-desc {
-  font-size: 9.5px;
-  color: var(--text-3);
-}
-
-.layer-status-wrap {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.status-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--text-3);
-}
-
-.status-dot.running {
-  background: var(--warning);
-  animation: pulse-dot 1s infinite;
-}
-
-.status-dot.done {
-  background: var(--success);
-}
-
-.status-dot.error {
-  background: var(--error);
-}
-
-.layer-status-text {
-  font-size: 9.5px;
-  color: var(--text-3);
-}
-
-.hooks-panel {
-  margin-top: 6px;
-  padding-top: 6px;
-  border-top: 1px solid var(--border);
-}
-
-.hooks-label {
-  font-size: 10px;
-  font-weight: 600;
-  color: var(--primary);
-  margin-bottom: 4px;
-}
-
-.hook-item {
-  font-size: 10.5px;
-  color: var(--text-2);
-  background: var(--surface-2);
-  padding: 4px 6px;
-  border-radius: 4px;
-  margin-bottom: 3px;
-}
-
 /* ── Modals / Slide-in Panels ──────────────────────────────────────────────── */
 .modal-overlay {
   position: absolute;
@@ -1454,54 +1335,6 @@ body.has-message .app {
   flex-direction: column;
   gap: 6px;
   margin-bottom: 8px;
-}
-
-/* ── Activation Trigger Segmented Cards ────────────────────────────────────── */
-.activation-segmented-grid {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.activation-card-btn {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  padding: 8px 11px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  text-align: left;
-  transition: all 0.16s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.activation-card-btn:hover {
-  background: var(--surface-hover);
-  border-color: var(--border-focus);
-}
-
-.activation-card-btn.active {
-  background: var(--primary-bg);
-  border-color: var(--primary);
-  box-shadow: 0 1px 3px rgba(99, 102, 241, 0.12);
-}
-
-.activation-card-title {
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--text);
-  margin-bottom: 2px;
-}
-
-.activation-card-btn.active .activation-card-title {
-  color: var(--primary-text);
-}
-
-.activation-card-desc {
-  font-size: 10.5px;
-  color: var(--text-3);
-  line-height: 1.35;
 }
 
 /* ── Goal Modes Manager ────────────────────────────────────────────────────── */
