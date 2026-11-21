@@ -870,17 +870,17 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
     );
   });
 
-  it('guarantees goal chip selection is preserved across popups, clicking triggers auto-generation, and predictions do not override', () => {
+  it('guarantees goal chip selection is preserved across popups, clicking updates active selection without auto-generation, and predictions do not override', () => {
     const fs = require('fs');
     const path = require('path');
     const popupCode = fs.readFileSync(path.join(__dirname, '../popup.js'), 'utf8');
 
-    // 1. Goal clicking automatically triggers handleQuickGenerate
+    // 1. Goal clicking updates active goal without auto-generating
     const initGoalBody = popupCode.slice(
       popupCode.indexOf('function initGoalRow'),
       popupCode.indexOf('function getEnabledGoals')
     );
-    assert.match(initGoalBody, /handleQuickGenerate\(\)/, 'Clicking goal chip must automatically invoke handleQuickGenerate');
+    assert.doesNotMatch(initGoalBody, /handleQuickGenerate\(\)/, 'Clicking goal chip must NOT auto-generate');
     assert.match(initGoalBody, /activeGoalId\s*=/, 'Clicking goal chip must set activeGoalId');
     assert.match(initGoalBody, /saveGoalsConfig\(\)/, 'Clicking goal chip must persist selection');
 
@@ -1371,7 +1371,8 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
     assert.match(js, /function getDeterministicAvatarColor/, 'getDeterministicAvatarColor must be defined');
     assert.match(js, /function getInitials/, 'getInitials must be defined');
     assert.match(js, /class=["']history-avatar-placeholder["']/, 'Avatar placeholder must be rendered');
-    assert.match(js, /onerror=/, 'Image error fallback handler must be present');
+    assert.match(js, /addEventListener\(['"]error['"]/, 'CSP-safe error listener must be attached');
+    assert.doesNotMatch(js, /onerror=/, 'Inline onerror attributes must NOT be present (violates MV3 CSP)');
 
     // Clickable LinkedIn URLs
     assert.match(js, /function isValidLinkedInProfileUrl/, 'isValidLinkedInProfileUrl must validate HTTPS and path');
@@ -1398,7 +1399,7 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
 
     // 2. Clear Model Cache
     assert.match(js, /getElementById\(['"]clear-cache-btn['"]\)/, 'clear-cache-btn event listener must exist');
-    assert.match(js, /AiEngine\.deleteModelCache\(\)/, 'Clear cache must call AiEngine.deleteModelCache');
+    assert.match(js, /AiEngine\.(deleteAllModelCache|deleteModelCache)\(\)/, 'Clear cache must call AiEngine.deleteAllModelCache');
 
     // 3. Reset All Settings
     assert.match(js, /getElementById\(['"]reset-profile-btn['"]\)/, 'reset-profile-btn event listener must exist');
@@ -1418,6 +1419,62 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
     // 1.2s (1200ms) timer for feedback
     assert.match(js, /1200/, 'Copy feedback timeout must be approximately 1.2s (1200ms)');
     assert.match(js, /copyToClipboardWithFeedback/, 'copyToClipboardWithFeedback helper must be defined');
+  });
+
+  describe('v26 Concurrency Locks, Approval Integrity & Badge Restoration', () => {
+    it('guarantees generation concurrency lock guards both Quick and Deep flows', () => {
+      const fs = require('fs');
+      const path = require('path');
+      const js = fs.readFileSync(path.join(__dirname, '../popup.js'), 'utf8');
+
+      assert.match(js, /function isGenerationInProgress\(\)/);
+      assert.match(js, /async function handleQuickGenerate\(\)\s*\{[\s\S]*?if\s*\(isGenerationInProgress\(\)\)\s*return;/);
+      assert.match(js, /async function handleDeepUpgrade\(\)\s*\{[\s\S]*?if\s*\(isGenerationInProgress\(\)\)\s*return;/);
+    });
+
+    it('guarantees exactly one Approve listener with in-flight lock to prevent duplicate dispatches', () => {
+      const fs = require('fs');
+      const path = require('path');
+      const js = fs.readFileSync(path.join(__dirname, '../popup.js'), 'utf8');
+
+      const renderDiffsFn = js.slice(
+        js.indexOf('async function renderPendingDiffs'),
+        js.indexOf('async function handleApproveAllDiffs')
+      );
+
+      // Must have isApproving flag
+      assert.match(renderDiffsFn, /let isApproving\s*=\s*false;/);
+      assert.match(renderDiffsFn, /approveBtn\.disabled\s*=\s*true;/);
+
+      // Count occurrences of APPROVE_CHANGE in per-change listener (should only be in approveBtn and saveEditBtn)
+      const matches = renderDiffsFn.match(/type:\s*['"]APPROVE_CHANGE['"]/g) || [];
+      assert.equal(matches.length, 2, 'Must have exactly 2 dispatches: 1 for direct approve, 1 for save edit');
+    });
+
+    it('guarantees manifest restricts web accessible resources to linkedin.com only', () => {
+      const fs = require('fs');
+      const path = require('path');
+      const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '../manifest.json'), 'utf8'));
+
+      assert.ok(Array.isArray(manifest.web_accessible_resources));
+      manifest.web_accessible_resources.forEach(res => {
+        assert.ok(Array.isArray(res.matches));
+        res.matches.forEach(m => {
+          assert.equal(m.includes('<all_urls>'), false, 'Manifest web_accessible_resources must NOT expose all URLs');
+          assert.match(m, /^https:\/\/www\.linkedin\.com\/\*/, 'Must be restricted to linkedin.com');
+        });
+      });
+    });
+
+    it('guarantees background restores pending badge on startup and install', () => {
+      const fs = require('fs');
+      const path = require('path');
+      const bg = fs.readFileSync(path.join(__dirname, '../background.js'), 'utf8');
+
+      assert.match(bg, /function restorePendingProfileBadge\(\)/);
+      assert.match(bg, /chrome\.runtime\.onInstalled\.addListener\([\s\S]*?restorePendingProfileBadge\(\)/);
+      assert.match(bg, /chrome\.runtime\.onStartup\.addListener\([\s\S]*?restorePendingProfileBadge\(\)/);
+    });
   });
 
 });

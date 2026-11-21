@@ -14,8 +14,8 @@
 const AiEngine = (() => {
 
   const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';
-  const ANTHROPIC_MODEL = 'claude-3-5-haiku-20241022';
-  const ANTHROPIC_FALLBACK_MODEL = 'claude-3-5-sonnet-20241022';
+  const ANTHROPIC_MODEL = 'claude-haiku-4-5-20251001';
+  const ANTHROPIC_MODEL_LABEL = 'Claude Haiku 4.5';
 
   const OLLAMA_DEFAULT_URL = 'http://localhost:11434';
   const OLLAMA_DEFAULT_MODEL = 'llama3.2';
@@ -74,27 +74,30 @@ const AiEngine = (() => {
   function isFeedPostOrSpam(text) {
     if (!text || typeof text !== 'string') return false;
     const s = text.toLowerCase();
-    // Check for hashtags commonly in social/job posts (or multiple hashtags)
-    if (/#\w+/.test(text) && (s.includes('#hiring') || s.includes('#freshers') || s.includes('#job') || s.includes('#ai') || s.includes('#career') || s.includes('#opportunity') || s.includes('#manpower') || s.includes('#recruitment') || s.includes('#vacancy'))) return true;
-    if ((text.match(/#\w+/g) || []).length >= 2) return true;
 
-    // Check for job advertisement markers
+    // 1. Social hiring posts / recruitment blasts with hashtags
+    if (/#\w+/.test(text) && (s.includes('#hiring') || s.includes('#freshers') || s.includes('#manpower') || s.includes('#recruitment') || s.includes('#vacancy'))) return true;
+    // 3 or more hashtags strongly indicates a social media feed post rather than an About bio
+    if ((text.match(/#\w+/g) || []).length >= 3) return true;
+
+    // 2. Clear job advertisement / hiring markers
     if (/stipend\s*:/i.test(s) || /eligible\s+batches/i.test(s) || /who\s+can\s+apply\??/i.test(s)) return true;
     if (/we['’]re\s+hiring|we\s+are\s+hiring|freshers\s+hiring|hiring\s+alert|job\s+alert/i.test(s)) return true;
-    if (/kick-start\s+your\s+career|kickstart\s+your\s+career/i.test(s)) return true;
     if (/interested\s+candidates\s+can\s+(share|email|send|apply)/i.test(s)) return true;
     if (/share\s+(your\s+)?(updated\s+)?(resume|resumes|cv)|send\s+(your\s+)?(updated\s+)?(resume|cv)/i.test(s)) return true;
     if (/tag\s+(them|someone)|share\s+this\s+opportunity/i.test(s)) return true;
     if (/know\s+someone\s+who\s+fits/i.test(s)) return true;
 
-    // Real estate & rental spam
+    // 3. Real estate & rental spam
     if (/\b(flat|flats|apartment|apartments|house|houses|rent|renting|rental|broker|brokerage|without broker|bhk|pg|roommate|roommates)\b/i.test(s) && /\b(rent|sale|deposit|bhk|broker)\b/i.test(s)) return true;
 
-    // Post formatting with bullet emojis + recruitment keywords
-    if (/[📍🎓💰📅⏳🌟📩🚀👉🔥]/.test(text) && (s.includes('hiring') || s.includes('internship') || s.includes('batch') || s.includes('stipend') || s.includes('career') || s.includes('apply') || s.includes('opportunity') || s.includes('freshers'))) return true;
+    // 4. Bullet emojis + explicit recruitment terms (e.g. stipend, apply, batches)
+    if (/[📍🎓💰📅⏳🌟📩👉]/.test(text) && (s.includes('hiring') || s.includes('internship') || s.includes('eligible batch') || s.includes('stipend') || s.includes('freshers hiring'))) return true;
 
-    // Post engagement calls
+    // 5. Post engagement calls and sponsored / promoted markers
     if (/like\s+and\s+comment|repost\s+this|view\s+full\s+post|comment\s+below/i.test(s)) return true;
+    if (/\b(promoted\s+post|sponsored\s+post)\b/i.test(s) || /promoted\s*·/i.test(s) || /sponsored\s*·/i.test(s)) return true;
+    if (/\bagree\??\b/i.test(s) && (s.includes('comment') || s.includes('share') || s.includes('thoughts') || s.includes('below'))) return true;
 
     return false;
   }
@@ -427,6 +430,42 @@ const AiEngine = (() => {
     }
   }
 
+  function trimForConnectionNote(text, maxChars = 200) {
+    if (!text || text.length <= maxChars) return text;
+    const parts = text.split('\n\n');
+    if (parts.length < 2) {
+      const sentences = text.match(/[^.!?]+[.!?]+/g) || [text];
+      let accum = '';
+      for (const s of sentences) {
+        if ((accum + s).length <= maxChars) {
+          accum += s;
+        } else break;
+      }
+      return accum.trim() || text.slice(0, maxChars);
+    }
+    const greeting = parts[0];
+    const signoff = parts[parts.length - 1];
+    const middle = parts.slice(1, parts.length - 1);
+    const availableForMiddle = maxChars - greeting.length - signoff.length - 4;
+    if (availableForMiddle <= 15) {
+      return `${greeting}\n\n${signoff}`;
+    }
+    const bodyText = middle.join('\n\n');
+    const sentences = bodyText.match(/[^.!?]+[.!?]+/g) || [bodyText];
+    let kept = '';
+    for (const s of sentences) {
+      if ((kept + (kept ? ' ' : '') + s.trim()).length <= availableForMiddle) {
+        kept += (kept ? ' ' : '') + s.trim();
+      } else {
+        break;
+      }
+    }
+    if (kept) {
+      return `${greeting}\n\n${kept}\n\n${signoff}`;
+    }
+    return `${greeting}\n\n${signoff}`;
+  }
+
   /**
    * Strictly sanitize generated outreach to ensure no em dashes, ugly unicode artifacts,
    * meta-talk, inbound confusion, reprompt leakage, or emojis survive.
@@ -513,6 +552,10 @@ const AiEngine = (() => {
 
     // Normalize trailing sign-off and closings cleanly
     cleaned = normalizeSignOff(cleaned, context);
+
+    if (context.isConnectionNote) {
+      cleaned = trimForConnectionNote(cleaned, 200);
+    }
 
     return cleaned;
   }
@@ -889,6 +932,33 @@ const AiEngine = (() => {
     }
   }
 
+  async function deleteAllModelCache() {
+    resetWebLlmEngine();
+    try {
+      const lib = await getWebLlmLibrary();
+      const modelsToDelete = [
+        DEFAULT_WEBLLM_MODEL,
+        DEEP_WEBLLM_MODEL,
+        'Llama-3.2-1B-Instruct-q4f16_1-MLC',
+        'Llama-3.2-3B-Instruct-q4f16_1-MLC',
+        'SmolLM2-1.7B-Instruct-q4f16_1-MLC'
+      ];
+      for (const m of modelsToDelete) {
+        if (typeof lib.deleteModelAllInfoInCache === 'function') {
+          await lib.deleteModelAllInfoInCache(m).catch(() => {});
+        }
+      }
+      if (typeof caches !== 'undefined' && typeof caches.delete === 'function') {
+        await caches.delete('webllm/model').catch(() => {});
+        await caches.delete('webllm/wasm').catch(() => {});
+        await caches.delete('tvmjs').catch(() => {});
+      }
+      return { success: true };
+    } catch (_) {
+      return { success: false };
+    }
+  }
+
   async function bustAndReloadModelCache(modelId = DEFAULT_WEBLLM_MODEL, onProgress) {
     if (typeof onProgress === 'function') {
       onProgress({ progress: 0.05, text: 'Clearing stale or corrupted model cache...' });
@@ -1252,7 +1322,7 @@ const AiEngine = (() => {
   async function callClaude(apiKey, prompt, maxTokens = 400) {
     if (!apiKey) throw new Error('No Anthropic API key provided. Please configure your key in Settings.');
 
-    let res = await fetch(ANTHROPIC_URL, {
+    const res = await fetch(ANTHROPIC_URL, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -1267,23 +1337,6 @@ const AiEngine = (() => {
       })
     });
 
-    if (!res.ok && (res.status === 404 || res.status === 400)) {
-      res = await fetch(ANTHROPIC_URL, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': apiKey,
-          'anthropic-version': '2023-06-01',
-          'anthropic-dangerous-direct-browser-access': 'true'
-        },
-        body: JSON.stringify({
-          model: ANTHROPIC_FALLBACK_MODEL,
-          max_tokens: maxTokens,
-          messages: [{ role: 'user', content: prompt }]
-        })
-      });
-    }
-
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       throw new Error(data?.error?.message || `Anthropic API error (${res.status})`);
@@ -1296,7 +1349,7 @@ const AiEngine = (() => {
   async function callClaudeStream(apiKey, prompt, maxTokens = 400, onChunk = null) {
     if (!apiKey) throw new Error('No Anthropic API key provided.');
 
-    let res = await fetch(ANTHROPIC_URL, {
+    const res = await fetch(ANTHROPIC_URL, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -1311,24 +1364,6 @@ const AiEngine = (() => {
         messages: [{ role: 'user', content: prompt }]
       })
     });
-
-    if (!res.ok && (res.status === 404 || res.status === 400)) {
-      res = await fetch(ANTHROPIC_URL, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': apiKey,
-          'anthropic-version': '2023-06-01',
-          'anthropic-dangerous-direct-browser-access': 'true'
-        },
-        body: JSON.stringify({
-          model: ANTHROPIC_FALLBACK_MODEL,
-          max_tokens: maxTokens,
-          stream: true,
-          messages: [{ role: 'user', content: prompt }]
-        })
-      });
-    }
 
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
@@ -1795,16 +1830,21 @@ const AiEngine = (() => {
       isWebGpuSupported: isWebGPUSupported,
       checkModelInCache,
       deleteModelCache,
+      deleteAllModelCache,
       getOrInitWebLlmEngine,
       generateWithWebLlm,
       generateWithWebLlmStream,
+      ANTHROPIC_MODEL,
+      ANTHROPIC_MODEL_LABEL,
       callClaude,
       callClaudeStream,
       testAnthropicKey,
       generateWithClaude,
       generateWithClaudeStream,
       generateMessage,
-      streamMessage
+      streamMessage,
+      isFeedPostOrSpam,
+      trimForConnectionNote
     };
   }) ();
 

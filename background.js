@@ -462,7 +462,7 @@ async function handleSaveProfileBackground(payload = {}, sendResponse) {
   runSequentially(async () => {
     try {
       const stored = await new Promise(r => chrome.storage.local.get([
-        'approvedProfile', 'userName', 'userBio', 'resumeJson'
+        'approvedProfile', 'userName', 'userBio', 'resumeJson', 'observedProfile', 'selfProfileData', 'dismissedChanges'
       ], r));
       const approvedProfile = stored.approvedProfile || {};
 
@@ -493,6 +493,32 @@ async function handleSaveProfileBackground(payload = {}, sendResponse) {
         updates.savedProfileHash = await ProfileSync.calculateProfessionalFingerprint(approvedProfile);
       }
 
+      // Reconcile pending changes against the newly approved profile
+      const observed = stored.observedProfile || stored.selfProfileData || null;
+      if (observed && (observed.name || observed.headline)) {
+        const rawDiffs = ProfileSync.computeProfileDiff(approvedProfile, observed, {
+          sectionMeta: observed.sectionMeta || {},
+          dismissedChanges: stored.dismissedChanges || {}
+        });
+        const eligibleDiffs = ProfileSync.filterEligibleDiffs(rawDiffs);
+        if (eligibleDiffs.length > 0) {
+          updates.pendingProfileUpdate = {
+            diffs: eligibleDiffs,
+            newProfile: observed,
+            newHash: updates.savedProfileHash,
+            timestamp: Date.now()
+          };
+          chrome.action.setBadgeText({ text: String(eligibleDiffs.length) });
+          chrome.action.setBadgeBackgroundColor({ color: '#2563EB' });
+        } else {
+          updates.pendingProfileUpdate = null;
+          chrome.action.setBadgeText({ text: '' });
+        }
+      } else {
+        updates.pendingProfileUpdate = null;
+        chrome.action.setBadgeText({ text: '' });
+      }
+
       await new Promise((resolve, reject) => {
         chrome.storage.local.set(updates, () => {
           if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
@@ -514,9 +540,21 @@ async function handleSaveResumeBackground(payload = {}, sendResponse) {
   runSequentially(async () => {
     try {
       const stored = await new Promise(r => chrome.storage.local.get([
-        'approvedProfile', 'userName', 'userBio'
+        'approvedProfile', 'userName', 'userBio', 'observedProfile', 'selfProfileData', 'dismissedChanges'
       ], r));
       const approvedProfile = stored.approvedProfile || {};
+
+      // Mark source: 'resume' for provenance tracking
+      if (payload.resumeJson?.experience && Array.isArray(payload.resumeJson.experience)) {
+        payload.resumeJson.experience.forEach(e => {
+          if (typeof e === 'object' && e && !e.source) e.source = 'resume';
+        });
+      }
+      if (payload.resumeJson?.education && Array.isArray(payload.resumeJson.education)) {
+        payload.resumeJson.education.forEach(e => {
+          if (typeof e === 'object' && e && !e.source) e.source = 'resume';
+        });
+      }
 
       if (payload.userName !== undefined && payload.userName) {
         approvedProfile.name = payload.userName;
@@ -545,6 +583,32 @@ async function handleSaveResumeBackground(payload = {}, sendResponse) {
         updates.savedProfileHash = await ProfileSync.calculateProfessionalFingerprint(approvedProfile);
       }
 
+      // Reconcile pending changes against the newly approved profile
+      const observed = stored.observedProfile || stored.selfProfileData || null;
+      if (observed && (observed.name || observed.headline)) {
+        const rawDiffs = ProfileSync.computeProfileDiff(approvedProfile, observed, {
+          sectionMeta: observed.sectionMeta || {},
+          dismissedChanges: stored.dismissedChanges || {}
+        });
+        const eligibleDiffs = ProfileSync.filterEligibleDiffs(rawDiffs);
+        if (eligibleDiffs.length > 0) {
+          updates.pendingProfileUpdate = {
+            diffs: eligibleDiffs,
+            newProfile: observed,
+            newHash: updates.savedProfileHash,
+            timestamp: Date.now()
+          };
+          chrome.action.setBadgeText({ text: String(eligibleDiffs.length) });
+          chrome.action.setBadgeBackgroundColor({ color: '#2563EB' });
+        } else {
+          updates.pendingProfileUpdate = null;
+          chrome.action.setBadgeText({ text: '' });
+        }
+      } else {
+        updates.pendingProfileUpdate = null;
+        chrome.action.setBadgeText({ text: '' });
+      }
+
       await new Promise((resolve, reject) => {
         chrome.storage.local.set(updates, () => {
           if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
@@ -563,6 +627,24 @@ async function handleSaveResumeBackground(payload = {}, sendResponse) {
 }
 
 // ─── One-Time Migration & Startup Cleanup ──────────────────────────────────────
+
+async function restorePendingProfileBadge() {
+  try {
+    const res = await new Promise(r => chrome.storage.local.get(['pendingProfileUpdate'], r));
+    const update = res.pendingProfileUpdate;
+    if (update && Array.isArray(update.diffs)) {
+      const eligible = typeof ProfileSync !== 'undefined' && ProfileSync.filterEligibleDiffs
+        ? ProfileSync.filterEligibleDiffs(update.diffs)
+        : update.diffs;
+      if (eligible.length > 0) {
+        chrome.action.setBadgeText({ text: String(eligible.length) });
+        chrome.action.setBadgeBackgroundColor({ color: '#2563EB' });
+        return;
+      }
+    }
+    chrome.action.setBadgeText({ text: '' });
+  } catch (_) {}
+}
 
 async function cleanupObsoleteDataAndBadges() {
   try {
@@ -588,6 +670,9 @@ async function cleanupObsoleteDataAndBadges() {
         }
       }
     }
+
+    // 3. Restore persisted profile sync badge count
+    await restorePendingProfileBadge();
   } catch (_) {}
 }
 
@@ -595,11 +680,13 @@ if (typeof chrome !== 'undefined' && chrome.runtime) {
   if (chrome.runtime.onInstalled) {
     chrome.runtime.onInstalled.addListener(() => {
       cleanupObsoleteDataAndBadges();
+      restorePendingProfileBadge();
     });
   }
   if (chrome.runtime.onStartup) {
     chrome.runtime.onStartup.addListener(() => {
       cleanupObsoleteDataAndBadges();
+      restorePendingProfileBadge();
     });
   }
 }

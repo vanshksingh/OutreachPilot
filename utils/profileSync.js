@@ -106,33 +106,147 @@ const ProfileSync = (() => {
     return false;
   }
 
-  /**
-   * Conservative job title normalization
-   */
+  const TITLE_SYNONYMS = {
+    'sr': 'senior',
+    'snr': 'senior',
+    'jr': 'junior',
+    'dev': 'engineer',
+    'developer': 'engineer',
+    'eng': 'engineer',
+    'mgr': 'manager',
+    'mngr': 'manager',
+    'ai': 'ai',
+    'ml': 'ml',
+    'vp': 'vp',
+    'artificial intelligence': 'ai',
+    'machine learning': 'ml',
+    'vice president': 'vp'
+  };
+
+  const TITLE_STOP_WORDS = new Set(['of', 'and', '&', 'at', 'in', 'the', 'for']);
+
+  function normalizeTitleTokens(title) {
+    if (!title) return [];
+    let s = cleanLower(title);
+    s = s.replace(/\bartificial\s+intelligence\b/g, 'ai')
+         .replace(/\bmachine\s+learning\b/g, 'ml')
+         .replace(/\bvice\s+president\b/g, 'vp')
+         .replace(/\bfront\s+end\b/g, 'frontend')
+         .replace(/\bback\s+end\b/g, 'backend')
+         .replace(/\bfull\s+stack\b/g, 'fullstack')
+         .replace(/[^\w\s]/g, ' ');
+    const rawTokens = s.split(/\s+/).filter(Boolean);
+    const tokens = [];
+    for (const t of rawTokens) {
+      if (TITLE_STOP_WORDS.has(t)) continue;
+      const canonical = TITLE_SYNONYMS[t] || t;
+      tokens.push(canonical);
+    }
+    return tokens;
+  }
+
   function normalizeTitle(title) {
     if (!title) return '';
-    let s = cleanLower(title);
-    s = s.replace(/\b(sr|snr)\b\.?/gi, 'senior')
-         .replace(/\b(jr)\b\.?/gi, 'junior')
-         .replace(/[^\w\s]/g, ' ')
-         .replace(/\s+/g, ' ')
-         .trim();
-    return s;
+    return normalizeTitleTokens(title).join(' ');
   }
 
   function areTitlesMatching(t1, t2) {
-    const n1 = normalizeTitle(t1);
-    const n2 = normalizeTitle(t2);
-    if (!n1 || !n2) return false;
-    if (n1 === n2) return true;
-
-    const tokens1 = n1.split(' ').filter(t => t.length > 2);
-    const tokens2 = n2.split(' ').filter(t => t.length > 2);
+    if (!t1 || !t2) return false;
+    if (cleanLower(t1) === cleanLower(t2)) return true;
+    const tokens1 = normalizeTitleTokens(t1);
+    const tokens2 = normalizeTitleTokens(t2);
     if (tokens1.length === 0 || tokens2.length === 0) return false;
+    if (tokens1.length !== tokens2.length) return false;
+    return tokens1.every((t, i) => t === tokens2[i]);
+  }
 
-    const set2 = new Set(tokens2);
-    const intersection = tokens1.filter(t => set2.has(t));
-    return intersection.length >= Math.min(tokens1.length, tokens2.length) && intersection.length >= 2;
+  const MONTH_MAP = {
+    'jan': 1, 'january': 1, '01': 1, '1': 1,
+    'feb': 2, 'february': 2, '02': 2, '2': 2,
+    'mar': 3, 'march': 3, '03': 3, '3': 3,
+    'apr': 4, 'april': 4, '04': 4, '4': 4,
+    'may': 5, '05': 5, '5': 5,
+    'jun': 6, 'june': 6, '06': 6, '6': 6,
+    'jul': 7, 'july': 7, '07': 7, '7': 7,
+    'aug': 8, 'august': 8, '08': 8, '8': 8,
+    'sep': 9, 'september': 9, 'sept': 9, '09': 9, '9': 9,
+    'oct': 10, 'october': 10, '10': 10,
+    'nov': 11, 'november': 11, '11': 11,
+    'dec': 12, 'december': 12, '12': 12
+  };
+
+  function parseDatePoint(str) {
+    if (!str) return null;
+    const s = cleanLower(str);
+    if (/present|current|now/i.test(s)) {
+      return { isCurrent: true, year: null, month: null };
+    }
+    const yearMatch = s.match(/\b(19\d\d|20\d\d)\b/);
+    const year = yearMatch ? parseInt(yearMatch[1], 10) : null;
+    let month = null;
+    for (const [mName, mNum] of Object.entries(MONTH_MAP)) {
+      const re = new RegExp(`\\b${mName}\\b`, 'i');
+      if (re.test(s)) {
+        month = mNum;
+        break;
+      }
+    }
+    if (!year && !month) return null;
+    return { isCurrent: false, year, month };
+  }
+
+  function stripTenureSuffix(durStr) {
+    if (!durStr) return '';
+    let s = clean(durStr);
+    s = s.replace(/\s*[·•|]\s*\d+\s*(?:yrs?|years?|mos?|months?).*$/i, '');
+    s = s.replace(/\s*\(\s*\d+\s*(?:yrs?|years?|mos?|months?)[^)]*\)/i, '');
+    return s.trim();
+  }
+
+  function parseDateRange(durStr) {
+    if (!durStr) return null;
+    const stripped = stripTenureSuffix(durStr);
+    const parts = stripped.split(/\s*(?:-|–|—|\bto\b)\s*/i);
+    if (parts.length === 1) {
+      const p = parseDatePoint(parts[0]);
+      return { start: p, end: null, raw: stripped };
+    }
+    const start = parseDatePoint(parts[0]);
+    const end = parseDatePoint(parts[1]);
+    return { start, end, raw: stripped };
+  }
+
+  function areDurationsEqual(dur1, dur2) {
+    const c1 = clean(dur1);
+    const c2 = clean(dur2);
+    if (!c1 && !c2) return true;
+    if (!c1 || !c2) return false;
+    if (c1 === c2) return true;
+
+    const r1 = parseDateRange(c1);
+    const r2 = parseDateRange(c2);
+    if (!r1 || !r2) {
+      return stripTenureSuffix(c1).toLowerCase() === stripTenureSuffix(c2).toLowerCase();
+    }
+
+    if (r1.start && r2.start) {
+      if (r1.start.year !== r2.start.year) return false;
+      if (r1.start.month && r2.start.month && r1.start.month !== r2.start.month) return false;
+    } else if (r1.start || r2.start) {
+      return false;
+    }
+
+    if (r1.end && r2.end) {
+      if (r1.end.isCurrent !== r2.end.isCurrent) return false;
+      if (!r1.end.isCurrent) {
+        if (r1.end.year !== r2.end.year) return false;
+        if (r1.end.month && r2.end.month && r1.end.month !== r2.end.month) return false;
+      }
+    } else if (r1.end || r2.end) {
+      return false;
+    }
+
+    return true;
   }
 
   function hasMeaningfulDurationEvidence(d1, d2) {
@@ -173,6 +287,72 @@ const ProfileSync = (() => {
     const coMatch = areCompaniesMatching(exp1.company, exp2.company);
     const titleMatch = areTitlesMatching(exp1.title, exp2.title) || cleanLower(exp1.title) === cleanLower(exp2.title);
     return coMatch && titleMatch;
+  }
+
+  function findBestExperienceIndex(list, target, targetIndex = -1) {
+    if (!Array.isArray(list) || !target) return -1;
+    // 1. If targetIndex is valid and matches target company & title
+    if (targetIndex >= 0 && targetIndex < list.length) {
+      const candidate = list[targetIndex];
+      if (candidate && cleanLower(candidate.company) === cleanLower(target.company) &&
+          cleanLower(candidate.title) === cleanLower(target.title)) {
+        return targetIndex;
+      }
+    }
+
+    // 2. Exact match: title + company + duration
+    const exactMatches = [];
+    list.forEach((e, idx) => {
+      if (cleanLower(e.company) === cleanLower(target.company) &&
+          cleanLower(e.title) === cleanLower(target.title) &&
+          areDurationsEqual(e.duration, target.duration)) {
+        exactMatches.push(idx);
+      }
+    });
+    if (exactMatches.length === 1) return exactMatches[0];
+
+    // 3. Exact title + company
+    const titleAndCoMatches = [];
+    list.forEach((e, idx) => {
+      if (cleanLower(e.company) === cleanLower(target.company) && cleanLower(e.title) === cleanLower(target.title)) {
+        titleAndCoMatches.push(idx);
+      }
+    });
+    if (titleAndCoMatches.length === 1) return titleAndCoMatches[0];
+    if (titleAndCoMatches.length > 1) {
+      const durMatches = titleAndCoMatches.filter(idx => areDurationsEqual(list[idx].duration, target.duration));
+      if (durMatches.length === 1) return durMatches[0];
+      return -1; // Ambiguous: multiple matching roles
+    }
+
+    // 4. Normalized title match at same company
+    const normMatches = [];
+    list.forEach((e, idx) => {
+      if (areCompaniesMatching(e.company, target.company) && (areTitlesMatching(e.title, target.title) || cleanLower(e.title) === cleanLower(target.title))) {
+        normMatches.push(idx);
+      }
+    });
+    if (normMatches.length === 1) return normMatches[0];
+
+    return -1;
+  }
+
+  function buildNonEmptyPatch(existingOrPatch, incoming) {
+    if (incoming && typeof incoming === 'object') {
+      const existing = typeof existingOrPatch === 'object' && existingOrPatch !== null ? existingOrPatch : {};
+      const patch = {};
+      Object.assign(patch, existing);
+      for (const [k, v] of Object.entries(incoming)) {
+        if (v !== undefined && v !== null && v !== '') {
+          patch[k] = v;
+        }
+      }
+      return patch;
+    }
+    if (!existingOrPatch || typeof existingOrPatch !== 'object') return {};
+    return Object.fromEntries(
+      Object.entries(existingOrPatch).filter(([, v]) => v !== undefined && v !== null && v !== '')
+    );
   }
 
   /**
@@ -279,8 +459,10 @@ const ProfileSync = (() => {
     // 4. Bullet emojis + explicit recruitment terms (e.g. stipend, apply, batches)
     if (/[📍🎓💰📅⏳🌟📩👉]/.test(text) && (s.includes('hiring') || s.includes('internship') || s.includes('eligible batch') || s.includes('stipend') || s.includes('freshers hiring'))) return true;
 
-    // 5. Post engagement calls
+    // 5. Post engagement calls and sponsored / promoted markers
     if (/like\s+and\s+comment|repost\s+this|view\s+full\s+post|comment\s+below/i.test(s)) return true;
+    if (/\b(promoted\s+post|sponsored\s+post)\b/i.test(s) || /promoted\s*·/i.test(s) || /sponsored\s*·/i.test(s)) return true;
+    if (/\bagree\??\b/i.test(s) && (s.includes('comment') || s.includes('share') || s.includes('thoughts') || s.includes('below'))) return true;
 
     return false;
   }
@@ -681,7 +863,7 @@ const ProfileSync = (() => {
         const oldIdx = oldExps.findIndex((oldExp, idx) => !matchedOldIndices.has(idx) && isExperienceMatch(oldExp, newExp));
         if (oldIdx >= 0) {
           matchedOldIndices.add(oldIdx);
-          newExpMatches.set(newExp, { type: 'EXACT', match: oldExps[oldIdx] });
+          newExpMatches.set(newExp, { type: 'EXACT', match: oldExps[oldIdx], oldIndex: oldIdx });
         }
       }
 
@@ -711,7 +893,7 @@ const ProfileSync = (() => {
           if (compatibleCandidates.length === 1) {
             const chosen = compatibleCandidates[0];
             matchedOldIndices.add(chosen.idx);
-            newExpMatches.set(newExp, { type: 'TITLE_UPDATE', match: chosen.exp });
+            newExpMatches.set(newExp, { type: 'TITLE_UPDATE', match: chosen.exp, oldIndex: chosen.idx });
           }
         }
       }
@@ -739,19 +921,21 @@ const ProfileSync = (() => {
         } else if (matchInfo.type === 'EXACT') {
           // UPDATE: Check if duration changed
           const match = matchInfo.match;
-          const durChanged = clean(newExp.duration) && clean(match.duration) && clean(newExp.duration) !== clean(match.duration);
+          const durChanged = clean(newExp.duration) && clean(match.duration) && !areDurationsEqual(newExp.duration, match.duration);
           if (durChanged) {
             const updId = `upd_${entryId}`;
             if (!wasDismissed(updId, 'experience', 'UPDATE', newExp)) {
               diffs.push({
                 id: updId,
                 type: 'UPDATE',
+                updateKind: 'duration',
                 section: 'experience',
                 label: `Updated Position Duration: ${newExp.company}`,
                 oldVal: match.duration || 'Unspecified',
                 newVal: newExp.duration,
                 entry: newExp,
                 oldEntry: match,
+                targetIndex: matchInfo.oldIndex,
                 status: 'pending'
               });
             }
@@ -760,7 +944,7 @@ const ProfileSync = (() => {
           // UPDATE: Title changed (and possibly duration as well) at same company
           const match = matchInfo.match;
           const hasTitleChange = cleanLower(match.title) !== cleanLower(newExp.title);
-          const hasDurChange = clean(newExp.duration) && clean(match.duration) && clean(newExp.duration) !== clean(match.duration);
+          const hasDurChange = clean(newExp.duration) && clean(match.duration) && !areDurationsEqual(newExp.duration, match.duration);
           if (hasTitleChange || hasDurChange) {
             const updId = `upd_${entryId}`;
             if (!wasDismissed(updId, 'experience', 'UPDATE', newExp)) {
@@ -769,15 +953,18 @@ const ProfileSync = (() => {
                 : hasTitleChange
                   ? `Updated Role Title: ${newExp.company}`
                   : `Updated Position Duration: ${newExp.company}`;
+              const updateKind = hasTitleChange && hasDurChange ? 'both' : (hasTitleChange ? 'title' : 'duration');
               diffs.push({
                 id: updId,
                 type: 'UPDATE',
+                updateKind,
                 section: 'experience',
                 label,
                 oldVal: `${match.title || 'Role'}${match.duration ? ' (' + match.duration + ')' : ''}`,
                 newVal: `${newExp.title || 'Role'}${newExp.duration ? ' (' + newExp.duration + ')' : ''}`,
                 entry: newExp,
                 oldEntry: match,
+                targetIndex: matchInfo.oldIndex,
                 status: 'pending'
               });
             }
@@ -792,6 +979,10 @@ const ProfileSync = (() => {
           if (!matchedOldIndices.has(j)) {
             const oldExp = oldExps[j];
             if (oldExp && oldExp.company) {
+              // PROVENANCE SAFETY: Resume-sourced entries are strictly protected against auto-deletion proposals
+              if (oldExp.source === 'resume') {
+                continue;
+              }
               const delId = `del_${generateEntryId('exp', oldExp)}`;
               if (!wasDismissed(delId, 'experience', 'DELETE', oldExp)) {
                 diffs.push({
@@ -802,6 +993,7 @@ const ProfileSync = (() => {
                   oldVal: `${oldExp.title} at ${oldExp.company}`,
                   newVal: 'Removed from LinkedIn profile',
                   entry: oldExp,
+                  targetIndex: j,
                   status: 'pending'
                 });
               }
@@ -889,6 +1081,10 @@ const ProfileSync = (() => {
         for (let j = 0; j < oldEdus.length; j++) {
           if (!matchedOldEduIndices.has(j)) {
             const oldEdu = oldEdus[j];
+            // PROVENANCE SAFETY: Only entries explicitly originating from LinkedIn are eligible for DELETE proposals
+            if (typeof oldEdu !== 'object' || oldEdu === null || oldEdu.source !== 'linkedin') {
+              continue;
+            }
             const delEduId = `del_${generateEntryId('edu', oldEdu)}`;
             if (!wasDismissed(delEduId, 'education', 'DELETE', oldEdu)) {
               const nOld = normalizeEducation(oldEdu);
@@ -903,6 +1099,7 @@ const ProfileSync = (() => {
                 oldVal: displayVal,
                 newVal: 'Removed from LinkedIn profile',
                 entry: oldEdu,
+                targetIndex: j,
                 status: 'pending'
               });
             }
@@ -928,6 +1125,7 @@ const ProfileSync = (() => {
             label: `Added ${addedSkills.length} New Skill${addedSkills.length > 1 ? 's' : ''}`,
             oldVal: '',
             newVal: addedSkills.slice(0, 6).join(', ') + (addedSkills.length > 6 ? ` (+${addedSkills.length - 6} more)` : ''),
+            fullNewVal: addedSkills.join(', '),
             skills: addedSkills,
             status: 'pending'
           });
@@ -1015,6 +1213,7 @@ const ProfileSync = (() => {
 
         if (change.type === 'ADD' && change.entry) {
           let newEntry = typeof change.entry === 'object' ? { ...change.entry } : { title: String(valueToApply), company: '' };
+          newEntry.source = 'linkedin'; // Track provenance
           if (customNewVal) {
             newEntry = parseEditedExperience(customNewVal, newEntry);
           }
@@ -1023,23 +1222,34 @@ const ProfileSync = (() => {
         } else if (change.type === 'UPDATE' && change.entry) {
           let updatedEntry = { ...change.entry };
           if (customNewVal) {
-            if (change.section === 'experience' && (change.id.startsWith('upd_') || change.label?.includes('Duration'))) {
+            if (change.updateKind === 'duration') {
+              updatedEntry.duration = clean(customNewVal);
+              if (change.oldEntry?.title) updatedEntry.title = change.oldEntry.title;
+              if (change.oldEntry?.company) updatedEntry.company = change.oldEntry.company;
+            } else if (change.updateKind === 'title') {
               if (String(customNewVal).includes(' at ')) {
-                updatedEntry = parseEditedExperience(customNewVal, updatedEntry);
+                const parsed = parseEditedExperience(customNewVal, updatedEntry);
+                updatedEntry.title = parsed.title;
+                if (parsed.company) updatedEntry.company = parsed.company;
               } else {
-                updatedEntry.duration = clean(customNewVal);
+                updatedEntry.title = clean(customNewVal);
               }
-            } else {
+              if (change.oldEntry?.duration && !change.entry.duration) {
+                updatedEntry.duration = change.oldEntry.duration;
+              }
+            } else if (change.updateKind === 'both') {
               updatedEntry = parseEditedExperience(customNewVal, updatedEntry);
+            } else {
+              if (change.label?.toLowerCase().includes('duration')) {
+                updatedEntry.duration = clean(customNewVal);
+              } else {
+                updatedEntry = parseEditedExperience(customNewVal, updatedEntry);
+              }
             }
           }
 
           // Update in resumeJson.experience
-          const rIndex = updatedResume.experience.findIndex(e =>
-            (change.oldEntry && (isExperienceMatch(e, change.oldEntry) || (cleanLower(e.company) === cleanLower(change.oldEntry.company) && cleanLower(e.title) === cleanLower(change.oldEntry.title)))) ||
-            isExperienceMatch(e, change.entry) ||
-            (cleanLower(e.company) === cleanLower(change.entry.company) && cleanLower(e.title) === cleanLower(change.entry.title))
-          );
+          const rIndex = findBestExperienceIndex(updatedResume.experience, change.oldEntry || change.entry, change.targetIndex);
           if (rIndex >= 0) {
             updatedResume.experience[rIndex] = { ...updatedResume.experience[rIndex], ...updatedEntry };
           } else {
@@ -1047,24 +1257,22 @@ const ProfileSync = (() => {
           }
 
           // Dual-representation consistency fix: Update in approvedProfile.experienceEntries
-          const aIndex = updatedApproved.experienceEntries.findIndex(e =>
-            (change.oldEntry && (isExperienceMatch(e, change.oldEntry) || (cleanLower(e.company) === cleanLower(change.oldEntry.company) && cleanLower(e.title) === cleanLower(change.oldEntry.title)))) ||
-            isExperienceMatch(e, change.entry) ||
-            (cleanLower(e.company) === cleanLower(change.entry.company) && cleanLower(e.title) === cleanLower(change.entry.title))
-          );
+          const aIndex = findBestExperienceIndex(updatedApproved.experienceEntries, change.oldEntry || change.entry, change.targetIndex);
           if (aIndex >= 0) {
             updatedApproved.experienceEntries[aIndex] = { ...updatedApproved.experienceEntries[aIndex], ...updatedEntry };
           } else {
             updatedApproved.experienceEntries.unshift(updatedEntry);
           }
-        } else if (change.type === 'DELETE' && change.entry) {
-          const matchTarget = change.entry;
-          updatedResume.experience = updatedResume.experience.filter(e =>
-            !(isExperienceMatch(e, matchTarget) || (cleanLower(e.company) === cleanLower(matchTarget.company) && cleanLower(e.title) === cleanLower(matchTarget.title)))
-          );
-          updatedApproved.experienceEntries = updatedApproved.experienceEntries.filter(e =>
-            !(isExperienceMatch(e, matchTarget) || (cleanLower(e.company) === cleanLower(matchTarget.company) && cleanLower(e.title) === cleanLower(matchTarget.title)))
-          );
+        } else if (change.type === 'DELETE' || change.action === 'DELETE') {
+          const matchTarget = change.entry || change.oldEntry || change.oldVal;
+          const rIdx = findBestExperienceIndex(updatedResume.experience, matchTarget, change.targetIndex);
+          if (rIdx >= 0) {
+            updatedResume.experience.splice(rIdx, 1);
+          }
+          const aIdx = findBestExperienceIndex(updatedApproved.experienceEntries, matchTarget, change.targetIndex);
+          if (aIdx >= 0) {
+            updatedApproved.experienceEntries.splice(aIdx, 1);
+          }
         }
         break;
       }
@@ -1085,38 +1293,48 @@ const ProfileSync = (() => {
         const matchTarget = change.oldEntry || change.entry;
 
         if (change.type === 'ADD' && change.entry) {
+          newEduObj.source = 'linkedin';
           updatedResume.education.push(newEduObj);
           const approvedVal = typeof change.entry === 'string' && !customNewVal
             ? change.entry
             : newEduObj;
           updatedApproved.educationEntries.push(approvedVal);
         } else if (change.type === 'UPDATE' && change.entry) {
-          // 1. Update in resumeJson.education (structured object)
+          const patch = buildNonEmptyPatch(newEduObj);
+
+          // 1. Update in resumeJson.education (structured object) - preserves graduation year
           const rIdx = updatedResume.education.findIndex(e => isEducationMatch(e, matchTarget));
           if (rIdx >= 0) {
             const existing = updatedResume.education[rIdx];
             updatedResume.education[rIdx] = typeof existing === 'object' && existing !== null
-              ? { ...existing, ...newEduObj }
-              : newEduObj;
+              ? { ...existing, ...patch }
+              : { ...patch };
           } else {
             updatedResume.education.push(newEduObj);
           }
 
-          // 2. Update in approvedProfile.educationEntries
+          // 2. Update in approvedProfile.educationEntries - preserves graduation year
           const aIdx = updatedApproved.educationEntries.findIndex(e => isEducationMatch(e, matchTarget));
           if (aIdx >= 0) {
             const existing = updatedApproved.educationEntries[aIdx];
             if (typeof existing === 'string') {
-              updatedApproved.educationEntries[aIdx] = customNewVal || (newEduObj.degree ? `${newEduObj.institution} - ${newEduObj.degree}` : newEduObj.institution);
+              const existingNorm = normalizeEducation(existing);
+              const merged = { ...existingNorm, ...patch };
+              const parts = [merged.institution || merged.school, merged.degree].filter(Boolean);
+              let str = parts.join(' - ');
+              if (merged.year) str += ` (${merged.year})`;
+              updatedApproved.educationEntries[aIdx] = customNewVal || str || existing;
             } else {
-              updatedApproved.educationEntries[aIdx] = { ...existing, ...newEduObj };
+              updatedApproved.educationEntries[aIdx] = { ...existing, ...patch };
             }
           } else {
             updatedApproved.educationEntries.push(typeof change.entry === 'string' && !customNewVal ? change.entry : newEduObj);
           }
         } else if (change.type === 'DELETE' && change.entry) {
-          updatedResume.education = updatedResume.education.filter(e => !isEducationMatch(e, matchTarget));
-          updatedApproved.educationEntries = updatedApproved.educationEntries.filter(e => !isEducationMatch(e, matchTarget));
+          const rIdx = updatedResume.education.findIndex(e => isEducationMatch(e, matchTarget));
+          if (rIdx >= 0) updatedResume.education.splice(rIdx, 1);
+          const aIdx = updatedApproved.educationEntries.findIndex(e => isEducationMatch(e, matchTarget));
+          if (aIdx >= 0) updatedApproved.educationEntries.splice(aIdx, 1);
         }
         break;
       }
@@ -1131,7 +1349,7 @@ const ProfileSync = (() => {
         } else {
           const skillsToAdd = Array.isArray(change.skills) && !customNewVal
             ? change.skills
-            : (typeof valueToApply === 'string' ? valueToApply.split(/[,•|]+/).map(clean).filter(Boolean) : []);
+            : (typeof valueToApply === 'string' ? valueToApply.split(/[,•|]+/).map(clean).filter(s => s && !/\(\+\d+\s+more\)/i.test(s)) : []);
 
           for (const s of skillsToAdd) {
             if (!updatedResume.skills.some(existing => cleanLower(existing) === cleanLower(s))) {
@@ -1229,6 +1447,11 @@ const ProfileSync = (() => {
     areCompaniesMatching,
     normalizeTitle,
     areTitlesMatching,
+    normalizeTitleTokens,
+    areDurationsEqual,
+    parseDateRange,
+    buildNonEmptyPatch,
+    findBestExperienceIndex,
     isExperienceMatch,
     areDurationsCompatible,
     hasMeaningfulDurationEvidence,

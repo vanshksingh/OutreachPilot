@@ -791,58 +791,129 @@
 
     const expSection = getSection('Experience');
     if (expSection) {
+      function isShowAllExpButton(el) {
+        if (!el) return false;
+        const href = el.getAttribute?.('href') || '';
+        if (href.includes('/details/experience')) return true;
+        const aria = (el.getAttribute?.('aria-label') || '').toLowerCase();
+        const text = (el.innerText || el.textContent || '').toLowerCase();
+        if (/add experience|edit experience/i.test(aria) || /add experience|edit experience/i.test(text)) {
+          return false;
+        }
+        if (/show all \d+ experience|show all experience|see all \d+ experience|see all experience/i.test(text) ||
+            /show all \d+ experience|show all experience|see all \d+ experience|see all experience/i.test(aria)) {
+          return true;
+        }
+        if (el.classList?.contains('pvs-list__footer') || el.closest?.('.pvs-list__footer')) {
+          return true;
+        }
+        return false;
+      }
+
       hasShowAllExp = Boolean(
-        expSection.querySelector('a[href*="/details/experience"], button[aria-label*="experience" i], .pvs-list__footer, [data-view-name*="show-all"]') ||
-        Array.from(expSection.querySelectorAll('a, button, span')).some(el => /show all \d+ experiences|show all experiences/i.test(el.innerText || ''))
+        Array.from(expSection.querySelectorAll('a, button, [data-view-name*="show-all"], .pvs-list__footer')).some(isShowAllExpButton)
       );
 
-      const listItems = Array.from(expSection.querySelectorAll('li.artdeco-list__item, li.pvs-list__paged-list-item, li'));
-      if (listItems.length > 0) {
-        for (const li of listItems) {
-          const textNodes = Array.from(li.querySelectorAll('span[aria-hidden="true"], p, div'))
-            .filter(el => el.children && el.children.length === 0)
-            .map(el => clean(el.innerText))
-            .filter(t => t.length > 1 && !/^(experience|see more|show more|\d+\s+skills?)$/i.test(t));
+      const allLis = Array.from(expSection.querySelectorAll('li.artdeco-list__item, li.pvs-list__paged-list-item, li'));
+      const topLevelLis = allLis.filter(li => !li.parentElement?.closest('li'));
 
-          const lines = [...new Set(textNodes)];
-          if (!lines.length) continue;
-
-          let entryTitle = null;
-          let entryCompany = null;
-          let entryDuration = null;
-
-          const roleAndCo = [];
-          for (const line of lines) {
-            if (isDateOrDuration(line)) {
-              if (!entryDuration) entryDuration = line;
-            } else if (!isLocationOrType(line)) {
-              roleAndCo.push(line);
+      if (topLevelLis.length > 0) {
+        for (const li of topLevelLis) {
+          const nestedList = li.querySelector('ul');
+          if (nestedList) {
+            // Grouped positions at a shared company
+            const headerNodes = Array.from(li.querySelectorAll('span[aria-hidden="true"], p, div'))
+              .filter(el => el.children && el.children.length === 0 && !nestedList.contains(el))
+              .map(el => clean(el.innerText))
+              .filter(t => t.length > 1 && !/^(experience|see more|show more|\d+\s+skills?)$/i.test(t));
+            const headerLines = [...new Set(headerNodes)];
+            let sharedCompany = null;
+            for (const l of headerLines) {
+              if (!isDateOrDuration(l) && !isLocationOrType(l)) {
+                sharedCompany = l.split('·')[0].trim();
+                break;
+              }
             }
-          }
 
-          if (roleAndCo.length >= 2) {
-            entryTitle = roleAndCo[0];
-            entryCompany = roleAndCo[1].split('·')[0].trim();
-          } else if (roleAndCo.length === 1) {
-            const single = roleAndCo[0].split('·')[0].trim();
-            const hlTitle = extractFromHeadline(headline, 'title');
-            const hlCo = extractFromHeadline(headline, 'company');
-            if (hlCo && single.toLowerCase() === hlCo.toLowerCase()) {
-              entryCompany = single;
-              entryTitle = hlTitle || null;
-            } else {
-              entryTitle = single;
+            const childLis = Array.from(nestedList.querySelectorAll('li.artdeco-list__item, li.pvs-list__paged-list-item, li'))
+              .filter(cli => !cli.parentElement?.closest('li ul li'));
+            const listToProcess = childLis.length > 0 ? childLis : Array.from(nestedList.children).filter(c => c.tagName === 'LI');
+
+            for (const cli of listToProcess) {
+              const roleNodes = Array.from(cli.querySelectorAll('span[aria-hidden="true"], p, div'))
+                .filter(el => el.children && el.children.length === 0)
+                .map(el => clean(el.innerText))
+                .filter(t => t.length > 1 && !/^(experience|see more|show more|\d+\s+skills?)$/i.test(t));
+              const roleLines = [...new Set(roleNodes)];
+              if (!roleLines.length) continue;
+
+              let roleTitle = null;
+              let roleDuration = null;
+              for (const line of roleLines) {
+                if (isDateOrDuration(line)) {
+                  if (!roleDuration) roleDuration = line.split(/[·•|]/)[0].trim();
+                } else if (!isLocationOrType(line)) {
+                  if (!roleTitle) roleTitle = line;
+                }
+              }
+
+              const norm = normalizeTitleAndCompany(roleTitle, sharedCompany, headline);
+              if (norm.title || norm.company) {
+                experienceEntries.push({
+                  title: norm.title,
+                  company: norm.company,
+                  duration: roleDuration,
+                  isCurrent: experienceEntries.length === 0
+                });
+              }
             }
-          }
+          } else {
+            // Standalone single position
+            const textNodes = Array.from(li.querySelectorAll('span[aria-hidden="true"], p, div'))
+              .filter(el => el.children && el.children.length === 0)
+              .map(el => clean(el.innerText))
+              .filter(t => t.length > 1 && !/^(experience|see more|show more|\d+\s+skills?)$/i.test(t));
 
-          const norm = normalizeTitleAndCompany(entryTitle, entryCompany, headline);
-          if (norm.title || norm.company) {
-            experienceEntries.push({
-              title: norm.title,
-              company: norm.company,
-              duration: entryDuration,
-              isCurrent: experienceEntries.length === 0
-            });
+            const lines = [...new Set(textNodes)];
+            if (!lines.length) continue;
+
+            let entryTitle = null;
+            let entryCompany = null;
+            let entryDuration = null;
+
+            const roleAndCo = [];
+            for (const line of lines) {
+              if (isDateOrDuration(line)) {
+                if (!entryDuration) entryDuration = line.split(/[·•|]/)[0].trim();
+              } else if (!isLocationOrType(line)) {
+                roleAndCo.push(line);
+              }
+            }
+
+            if (roleAndCo.length >= 2) {
+              entryTitle = roleAndCo[0];
+              entryCompany = roleAndCo[1].split('·')[0].trim();
+            } else if (roleAndCo.length === 1) {
+              const single = roleAndCo[0].split('·')[0].trim();
+              const hlTitle = extractFromHeadline(headline, 'title');
+              const hlCo = extractFromHeadline(headline, 'company');
+              if (hlCo && single.toLowerCase() === hlCo.toLowerCase()) {
+                entryCompany = single;
+                entryTitle = hlTitle || null;
+              } else {
+                entryTitle = single;
+              }
+            }
+
+            const norm = normalizeTitleAndCompany(entryTitle, entryCompany, headline);
+            if (norm.title || norm.company) {
+              experienceEntries.push({
+                title: norm.title,
+                company: norm.company,
+                duration: entryDuration,
+                isCurrent: experienceEntries.length === 0
+              });
+            }
           }
         }
       }

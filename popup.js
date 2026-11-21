@@ -17,18 +17,29 @@ let loaderTimeout = null;
 let selectedTone = 'Neutral';
 let recommendedTone = 'Neutral';
 
-const DEFAULT_GOALS = [
-  { id: 'networking', label: 'Networking', enabled: true, placeholder: 'General networking, staying connected, mutual interests' },
-  { id: 'job_opp', label: 'Job Opp', enabled: true, placeholder: 'Inquiring about open roles, hiring teams, career opportunities' },
-  { id: 'referral', label: 'Referral', enabled: true, placeholder: 'Requesting employee referral, attaching resume link' },
-  { id: 'collab', label: 'Collab', enabled: true, placeholder: 'Partnering on open-source, content, or product projects' }
-];
+const BASELINE_DEFAULT_GOALS = Object.freeze([
+  Object.freeze({ id: 'networking', label: 'Networking', enabled: true, placeholder: 'General networking, staying connected, mutual interests' }),
+  Object.freeze({ id: 'job_opp', label: 'Job Opp', enabled: true, placeholder: 'Inquiring about open roles, hiring teams, career opportunities' }),
+  Object.freeze({ id: 'referral', label: 'Referral', enabled: true, placeholder: 'Requesting employee referral, attaching resume link' }),
+  Object.freeze({ id: 'collab', label: 'Collab', enabled: true, placeholder: 'Partnering on open-source, content, or product projects' })
+]);
+
+function getFreshDefaultGoals() {
+  return BASELINE_DEFAULT_GOALS.map(g => ({ ...g }));
+}
+
+const DEFAULT_GOALS = getFreshDefaultGoals();
 
 let goalsConfig = {
-  defaults: JSON.parse(JSON.stringify(DEFAULT_GOALS)),
+  defaults: getFreshDefaultGoals(),
   custom: []
 };
 let activeGoalId = 'networking';
+let isWebllmExplicitlyConfigured = false;
+
+function isGenerationInProgress() {
+  return isGenerating || isUpgradingDeep;
+}
 
 const OUTREACH_FACTS = [
   'Personalized messages get 3x higher reply rates on LinkedIn.',
@@ -147,6 +158,7 @@ function initModals() {
   });
 
   document.getElementById('clear-recent-btn')?.addEventListener('click', async () => {
+    if (!confirm('Are you sure you want to delete all saved outreach history? This cannot be undone.')) return;
     await Cache.clearContacts();
     renderRecentContacts();
   });
@@ -174,15 +186,7 @@ function initGoalRow() {
     container.querySelectorAll('.goal-btn').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     await saveGoalsConfig();
-
-    if (currentProfile && (currentProfile.isOwnProfile || currentProfile.connectionStatus === 'self')) {
-      showOwnProfileInLoader();
-      return;
-    }
-
-    if (!isGenerating) {
-      await handleQuickGenerate();
-    }
+    // Goal selection persists without auto-generation
   });
 }
 
@@ -203,12 +207,23 @@ function renderFrontGoals() {
   const enabled = getEnabledGoals(currentEngineMode);
   container.innerHTML = '';
 
+  const generateBtn = document.getElementById('generate-btn');
+
   if (enabled.length === 0) {
     const emptySpan = document.createElement('span');
     emptySpan.className = 'goal-empty-hint';
     emptySpan.textContent = 'Enable at least 1 goal in Settings';
     container.appendChild(emptySpan);
+    if (generateBtn) {
+      generateBtn.disabled = true;
+      generateBtn.title = 'Please enable at least one goal in Settings';
+    }
     return;
+  }
+
+  if (generateBtn) {
+    generateBtn.disabled = isGenerationInProgress();
+    generateBtn.title = 'Generate outreach draft';
   }
 
   const activeData = getActiveGoalData();
@@ -216,7 +231,7 @@ function renderFrontGoals() {
   enabled.forEach(goal => {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = `goal-btn${goal.id === activeData.id ? ' active' : ''}`;
+    btn.className = `goal-btn${activeData && goal.id === activeData.id ? ' active' : ''}`;
     btn.dataset.id = goal.id;
     btn.dataset.value = goal.label;
     btn.title = goal.prompt || goal.placeholder || goal.label;
@@ -227,14 +242,15 @@ function renderFrontGoals() {
 
 function getActiveGoalData() {
   const available = getEnabledGoals(currentEngineMode);
+  if (available.length === 0) return null;
   const found = available.find(g => g.id === activeGoalId);
   if (found) return { id: found.id, label: found.label, prompt: found.prompt || '' };
-  if (available.length > 0) return { id: available[0].id, label: available[0].label, prompt: available[0].prompt || '' };
-  return { id: 'networking', label: 'Networking', prompt: '' };
+  return { id: available[0].id, label: available[0].label, prompt: available[0].prompt || '' };
 }
 
 function getActiveGoal() {
-  return getActiveGoalData().label;
+  const data = getActiveGoalData();
+  return data ? data.label : '';
 }
 
 function setActiveGoal(goalValue) {
@@ -521,10 +537,17 @@ function renderConnectionNotice(profile) {
 // ─── Quick Generation Flow ────────────────────────────────────────────────────
 
 async function handleQuickGenerate() {
-  if (isGenerating) return;
+  if (isGenerationInProgress()) return;
 
   if (currentProfile && (currentProfile.isOwnProfile || currentProfile.connectionStatus === 'self')) {
     showOwnProfileInLoader();
+    return;
+  }
+
+  const activeGoalData = getActiveGoalData();
+  if (!activeGoalData) {
+    showCurrentStatus('Enable at least one goal to generate outreach', 'error');
+    stopLoaderAnimation();
     return;
   }
 
@@ -546,14 +569,18 @@ async function handleQuickGenerate() {
     }
 
     const settings = await loadStoredSettings();
-    const activeGoalData = getActiveGoalData();
-    const messageType = activeGoalData.label;
+    const currentGoalData = getActiveGoalData();
+    if (!currentGoalData) {
+      showCurrentStatus('Enable at least one goal to generate outreach', 'error');
+      return;
+    }
+    const messageType = currentGoalData.label;
     const tone = selectedTone || 'Neutral';
     let customPrompt = document.getElementById('custom-prompt')?.value.trim() || '';
-    if (activeGoalData.prompt) {
+    if (currentGoalData.prompt) {
       customPrompt = customPrompt
-        ? `${customPrompt}. Goal instruction: ${activeGoalData.prompt}`
-        : `Goal instruction: ${activeGoalData.prompt}`;
+        ? `${customPrompt}. Goal instruction: ${currentGoalData.prompt}`
+        : `Goal instruction: ${currentGoalData.prompt}`;
     }
     const extraContext = document.getElementById('extra-context-input')?.value.trim() || '';
 
@@ -697,11 +724,17 @@ async function handleQuickGenerate() {
 
 function getDeepProviderConfig(quickEngine, userApiKey) {
   const hasClaudeKey = Boolean(userApiKey && userApiKey.trim());
+  const webgpuOk = typeof AiEngine !== 'undefined' && typeof AiEngine.isWebGpuSupported === 'function'
+    ? AiEngine.isWebGpuSupported()
+    : (typeof navigator !== 'undefined' && Boolean(navigator.gpu));
+
   if (quickEngine === 'free') {
     if (hasClaudeKey) {
       return { visible: true, provider: 'claude', label: 'Deep with Claude' };
-    } else {
+    } else if (webgpuOk) {
       return { visible: true, provider: 'web_llm', label: 'Deep with WebLLM' };
+    } else {
+      return { visible: false, provider: null, label: '' };
     }
   } else if (quickEngine === 'web_llm') {
     if (hasClaudeKey) {
@@ -756,7 +789,7 @@ function updateDeepButtonVisibility() {
 }
 
 async function handleDeepUpgrade() {
-  if (isUpgradingDeep || isGenerating) return;
+  if (isGenerationInProgress()) return;
 
   const msgEl = document.getElementById('generated-message');
   const previousDraft = (msgEl ? msgEl.value : '') || currentQuickDraft;
@@ -833,7 +866,7 @@ async function handleDeepUpgrade() {
 
     const provTag = document.getElementById('engine-provenance-tag');
     if (provTag) {
-      provTag.textContent = config.provider === 'claude' ? 'Claude 3.5 Haiku' : 'WebLLM Local';
+      provTag.textContent = config.provider === 'claude' ? (typeof AiEngine !== 'undefined' ? AiEngine.ANTHROPIC_MODEL_LABEL : 'Claude Haiku 4.5') : 'WebLLM Local';
     }
 
     currentQuickDraft = result.text;
@@ -1228,6 +1261,9 @@ async function renderPendingDiffs() {
     row.className = 'diff-item-row';
     row.dataset.id = diff.id;
 
+    const isDelete = diff.action === 'DELETE';
+    const initialVal = diff.skills && Array.isArray(diff.skills) ? diff.skills.join(', ') : (diff.fullNewVal || diff.newVal);
+
     row.innerHTML = `
       <div class="diff-item-main">
         <div class="diff-item-details">
@@ -1236,51 +1272,49 @@ async function renderPendingDiffs() {
         </div>
         <div class="diff-item-actions">
           <button type="button" class="btn-diff-action approve" data-id="${esc(diff.id)}">Approve</button>
-          <button type="button" class="btn-diff-action edit" data-id="${esc(diff.id)}">Edit</button>
+          ${!isDelete ? `<button type="button" class="btn-diff-action edit" data-id="${esc(diff.id)}">Edit</button>` : ''}
           <button type="button" class="btn-diff-action reject" data-id="${esc(diff.id)}">Dismiss</button>
         </div>
       </div>
+      ${!isDelete ? `
       <div class="diff-edit-wrap hidden">
-        <input type="text" class="diff-edit-input" value="${esc(diff.fullNewVal || diff.newVal)}" />
+        <input type="text" class="diff-edit-input" value="${esc(initialVal)}" />
         <button type="button" class="btn-diff-action approve btn-save-edit">Apply</button>
       </div>
+      ` : ''}
     `;
 
     const valEl = row.querySelector('.diff-item-val');
     const editWrap = row.querySelector('.diff-edit-wrap');
     const editInput = row.querySelector('.diff-edit-input');
-    const approveBtn = row.querySelector('.btn-diff-action.approve');
+    const approveBtn = row.querySelector('.btn-diff-action.approve:not(.btn-save-edit)');
     const editBtn = row.querySelector('.btn-diff-action.edit');
     const rejectBtn = row.querySelector('.btn-diff-action.reject');
     const saveEditBtn = row.querySelector('.btn-save-edit');
 
-    // Per-change Approve
+    // Per-change Approve (single listener guarded by isApproving lock)
+    let isApproving = false;
     approveBtn?.addEventListener('click', async () => {
-      const customVal = pendingDiffEdits[diff.id] || null;
-      await new Promise(resolve => {
-        chrome.runtime.sendMessage({
-          type: 'APPROVE_CHANGE',
-          payload: { changeId: diff.id, customNewVal: customVal }
-        }, resolve);
-      });
-      await renderProfileModalData();
-      await checkProfileSyncNotice();
-    });
-
-    // Per-change Approve
-    approveBtn?.addEventListener('click', async () => {
-      const customVal = pendingDiffEdits[diff.id] || null;
-      const res = await new Promise(resolve => {
-        chrome.runtime.sendMessage({
-          type: 'APPROVE_CHANGE',
-          payload: { changeId: diff.id, customNewVal: customVal }
-        }, resolve);
-      });
-      if (res && res.success) {
-        await renderProfileModalData();
-        await checkProfileSyncNotice();
-      } else {
-        showStatusBanner('profile-save-status', res?.error || 'Failed to approve change.', 'error');
+      if (isApproving) return;
+      isApproving = true;
+      approveBtn.disabled = true;
+      try {
+        const customVal = pendingDiffEdits[diff.id] || null;
+        const res = await new Promise(resolve => {
+          chrome.runtime.sendMessage({
+            type: 'APPROVE_CHANGE',
+            payload: { changeId: diff.id, customNewVal: customVal }
+          }, resolve);
+        });
+        if (res && res.success) {
+          await renderProfileModalData();
+          await checkProfileSyncNotice();
+        } else {
+          showStatusBanner('profile-save-status', res?.error || 'Failed to approve change.', 'error');
+        }
+      } finally {
+        isApproving = false;
+        if (approveBtn) approveBtn.disabled = false;
       }
     });
 
@@ -1631,6 +1665,7 @@ function updateDeepSettingsAvailability() {
   const quickEngine = currentEngineMode || 'free';
   const apiKey = (document.getElementById('api-key')?.value || '').trim();
   const hasClaudeKey = Boolean(apiKey);
+  const modelLabel = typeof AiEngine !== 'undefined' ? AiEngine.ANTHROPIC_MODEL_LABEL : 'Claude Haiku 4.5';
 
   let statusText = '';
   let detailHtml = '';
@@ -1638,7 +1673,7 @@ function updateDeepSettingsAvailability() {
   if (quickEngine === 'free') {
     if (hasClaudeKey) {
       statusText = 'Available · Claude';
-      detailHtml = 'Upgrades initial Lite Engine drafts using <strong>Anthropic Claude 3.5 Haiku</strong> cloud AI.';
+      detailHtml = `Upgrades initial Lite Engine drafts using <strong>Anthropic ${modelLabel}</strong> cloud AI.`;
     } else {
       statusText = 'Available · WebLLM';
       detailHtml = 'Upgrades initial Lite Engine drafts using <strong>On-Device WebLLM</strong> via WebGPU. Reuses your configured model or the 0.5B fallback.';
@@ -1646,7 +1681,7 @@ function updateDeepSettingsAvailability() {
   } else if (quickEngine === 'web_llm') {
     if (hasClaudeKey) {
       statusText = 'Available · Claude';
-      detailHtml = 'Upgrades WebLLM local drafts to <strong>Anthropic Claude 3.5 Haiku</strong> cloud AI.';
+      detailHtml = `Upgrades WebLLM local drafts to <strong>Anthropic ${modelLabel}</strong> cloud AI.`;
     } else {
       statusText = 'Configure Claude to enable Deep';
       detailHtml = 'To upgrade beyond WebLLM, add an <strong>Anthropic API key</strong> in Provider configuration.';
@@ -1654,7 +1689,7 @@ function updateDeepSettingsAvailability() {
   } else {
     // claude
     statusText = 'Already using Claude';
-    detailHtml = 'Quick generation is already running on <strong>Claude 3.5 Haiku</strong>. Deep Upgrade is not needed.';
+    detailHtml = `Quick generation is already running on <strong>${modelLabel}</strong>. Deep Upgrade is not needed.`;
   }
 
   subtitleEl.textContent = statusText;
@@ -1712,7 +1747,6 @@ async function autoSaveSettings() {
 
   const customPrompt = (document.getElementById('custom-prompt')?.value || '').trim();
   const userApiKey = (document.getElementById('api-key')?.value || '').trim();
-  const webllmModel = (document.getElementById('webllm-model-select')?.value || AiEngine.DEFAULT_WEBLLM_MODEL).trim();
   const autoGenToggle = document.getElementById('auto-generate-toggle');
   const autoGenerateOnPopupOpen = autoGenToggle ? autoGenToggle.checked : true;
   const autoCopyToggle = document.getElementById('auto-copy-toggle');
@@ -1724,17 +1758,22 @@ async function autoSaveSettings() {
   updateDeepButtonVisibility();
   updateDeepSettingsAvailability();
 
-  await new Promise(r => chrome.storage.local.set({
+  const toSave = {
     engineMode,
     appTheme,
     customPrompt,
     userApiKey,
-    webllmModel,
     goalsConfig,
     activeGoalId,
     autoGenerateOnPopupOpen,
     autoCopyDrafts
-  }, r));
+  };
+
+  if (isWebllmExplicitlyConfigured) {
+    toSave.webllmModel = (document.getElementById('webllm-model-select')?.value || AiEngine.DEFAULT_WEBLLM_MODEL).trim();
+  }
+
+  await new Promise(r => chrome.storage.local.set(toSave, r));
 
   renderFrontGoals();
   renderGoalsManager();
@@ -1794,6 +1833,7 @@ function initSettingsEvents() {
 
   // WebLLM Model selection & Download events
   document.getElementById('webllm-model-select')?.addEventListener('change', () => {
+    isWebllmExplicitlyConfigured = true;
     checkWebLlmModelStatus();
     scheduleAutoSave();
   });
@@ -1842,13 +1882,13 @@ function initSettingsEvents() {
     showStatusBanner('settings-save-status', 'Outreach history cleared.', 'success');
   });
 
-  // 2. Clear Model Cache
+  // 2. Clear Model Cache (Clears all WebLLM caches)
   document.getElementById('clear-cache-btn')?.addEventListener('click', async () => {
-    if (!confirm('Are you sure you want to clear cached WebLLM neural model weights from browser storage?')) return;
+    if (!confirm('Are you sure you want to clear all cached WebLLM neural model weights from browser storage?')) return;
     try {
-      await AiEngine.deleteModelCache();
+      await AiEngine.deleteAllModelCache();
       checkWebLlmModelStatus();
-      showStatusBanner('settings-save-status', 'WebLLM model cache cleared.', 'success');
+      showStatusBanner('settings-save-status', 'All WebLLM model caches cleared.', 'success');
     } catch (err) {
       showStatusBanner('settings-save-status', `Error clearing cache: ${err.message}`, 'error');
     }
@@ -1861,10 +1901,12 @@ function initSettingsEvents() {
     }
     currentEngineMode = 'free';
     currentTheme = 'nordic';
-    goalsConfig.defaults = JSON.parse(JSON.stringify(DEFAULT_GOALS));
+    goalsConfig.defaults = getFreshDefaultGoals();
     goalsConfig.custom = [];
     activeGoalId = 'networking';
+    isWebllmExplicitlyConfigured = false;
 
+    await chrome.storage.local.remove(['webllmModel']);
     await chrome.storage.local.set({
       engineMode: 'free',
       appTheme: 'nordic',
@@ -1875,6 +1917,12 @@ function initSettingsEvents() {
       goalsConfig,
       activeGoalId
     });
+
+    const modelSelect = document.getElementById('webllm-model-select');
+    if (modelSelect) {
+      modelSelect.value = (typeof AiEngine !== 'undefined' ? AiEngine.DEFAULT_WEBLLM_MODEL : 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC');
+    }
+    checkWebLlmModelStatus();
 
     // Reset UI controls
     applyTheme('nordic');
@@ -2161,12 +2209,12 @@ function buildContactCard(contact, idx) {
   const engineLabel = getEngineLabel(contact.engine);
   const goalLabel = contact.goal || '';
 
-  // Avatar HTML
+  // Avatar HTML (CSP safe without inline onerror)
   let avatarHtml = '';
   if (contact.avatarUrl && typeof contact.avatarUrl === 'string') {
     avatarHtml = `
       <div class="history-avatar-wrap">
-        <img src="${esc(contact.avatarUrl)}" class="history-avatar-img" alt="" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='flex';" />
+        <img src="${esc(contact.avatarUrl)}" class="history-avatar-img" alt="" />
         <div class="history-avatar-placeholder" style="background-color: ${avatarColor}; display: none;">${esc(initials)}</div>
       </div>
     `;
@@ -2296,6 +2344,15 @@ function buildContactCard(contact, idx) {
     }
   });
 
+  const avatarImg = card.querySelector('.history-avatar-img');
+  if (avatarImg) {
+    avatarImg.addEventListener('error', () => {
+      avatarImg.style.display = 'none';
+      const placeholder = avatarImg.nextElementSibling;
+      if (placeholder) placeholder.style.display = 'flex';
+    });
+  }
+
   return card;
 }
 
@@ -2349,13 +2406,13 @@ function renderMessage(text, engineUsed = 'free') {
       textarea.value = cleanText.slice(0, currentIndex);
       textarea.scrollTop = textarea.scrollHeight;
     }
-    if (charCount) charCount.textContent = `${currentIndex} chars`;
+    updateCharCount();
 
     if (currentIndex >= totalLength) {
       clearInterval(streamInterval);
       streamInterval = null;
       if (textarea) textarea.value = cleanText;
-      if (charCount) charCount.textContent = `${totalLength} chars`;
+      updateCharCount();
       syncPopupHeight(false);
     }
   }, stepMs);
@@ -2364,7 +2421,7 @@ function renderMessage(text, engineUsed = 'free') {
   updateDeepButtonVisibility();
 
   if (provTag) {
-    provTag.textContent = engineUsed === 'claude' ? 'Claude 3.5 Haiku' : (engineUsed === 'web_llm' ? 'WebLLM Local' : 'Free Heuristic');
+    provTag.textContent = engineUsed === 'claude' ? (typeof AiEngine !== 'undefined' ? AiEngine.ANTHROPIC_MODEL_LABEL : 'Claude Haiku 4.5') : (engineUsed === 'web_llm' ? 'WebLLM Local' : 'Free Heuristic');
   }
 }
 
@@ -2390,7 +2447,27 @@ function updateCharCount() {
   const msgEl = document.getElementById('generated-message');
   const countEl = document.getElementById('char-count');
   const len = msgEl ? msgEl.value.length : 0;
-  if (countEl) countEl.textContent = `${len} chars`;
+  if (!countEl) return;
+
+  const isConnectionNote = Boolean(
+    currentProfile && 
+    (currentProfile.hasConnectButton || currentProfile.connectionStatus === 'not_connected' || currentProfile.connectionStatus === '2nd' || currentProfile.connectionStatus === '3rd')
+  );
+
+  if (isConnectionNote) {
+    countEl.textContent = `${len}/200 chars`;
+    if (len > 200) {
+      countEl.style.color = 'var(--status-error-text, #ef4444)';
+      countEl.title = 'LinkedIn connection requests have a strict 200-character limit';
+    } else {
+      countEl.style.color = '';
+      countEl.title = 'Connection request character limit (200)';
+    }
+  } else {
+    countEl.textContent = `${len} chars`;
+    countEl.style.color = '';
+    countEl.title = '';
+  }
 }
 
 let copyBtnTimer = null;
@@ -2515,11 +2592,14 @@ async function loadStoredState() {
     document.getElementById('api-key').value = s.userApiKey;
   }
   if (s.webllmModel && document.getElementById('webllm-model-select')) {
+    isWebllmExplicitlyConfigured = true;
     if (s.webllmModel.includes('Llama-3.2')) {
       s.webllmModel = 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC';
       chrome.storage.local.set({ webllmModel: s.webllmModel });
     }
     document.getElementById('webllm-model-select').value = s.webllmModel;
+  } else {
+    isWebllmExplicitlyConfigured = false;
   }
   checkWebLlmModelStatus();
 
@@ -2545,11 +2625,12 @@ async function loadStoredState() {
 
   const storedGoals = await new Promise(r => chrome.storage.local.get(['goalsConfig', 'activeGoalId'], r));
   if (storedGoals.goalsConfig && Array.isArray(storedGoals.goalsConfig.defaults)) {
-    DEFAULT_GOALS.forEach(defGoal => {
+    const freshDefaults = getFreshDefaultGoals();
+    freshDefaults.forEach(defGoal => {
       const match = storedGoals.goalsConfig.defaults.find(g => g.id === defGoal.id);
       if (match) defGoal.enabled = match.enabled !== false;
     });
-    goalsConfig.defaults = JSON.parse(JSON.stringify(DEFAULT_GOALS));
+    goalsConfig.defaults = freshDefaults;
     goalsConfig.custom = Array.isArray(storedGoals.goalsConfig.custom) ? storedGoals.goalsConfig.custom : [];
   }
   if (storedGoals.activeGoalId) {

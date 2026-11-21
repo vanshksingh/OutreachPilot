@@ -207,7 +207,7 @@ describe('AI Engine & Generation Architecture Test Suite', () => {
     globalThis.fetch = async (url, options) => {
       assert.match(url, /api\.anthropic\.com\/v1\/messages/);
       const body = JSON.parse(options.body);
-      assert.match(body.model, /claude-3-5-haiku/);
+      assert.equal(body.model, 'claude-haiku-4-5-20251001');
       return {
         ok: true,
         json: async () => ({
@@ -967,6 +967,50 @@ VANSH KUMAR SINGH`;
       res8,
       'Hi Gulrukh!\n\nI came across your profile and wanted to connect with fellow professionals in our space.\n\nIf your team has relevant openings, I would welcome your perspective or referral consideration.\n\nWarm regards,\nVANSH KUMAR SINGH'
     );
+  });
+
+  describe('v26 AI Reliability, Model Constants & Connection Note Handling', () => {
+    it('uses active claude-haiku-4-5-20251001 model constant without retired fallbacks', () => {
+      assert.equal(AiEngine.ANTHROPIC_MODEL, 'claude-haiku-4-5-20251001');
+      assert.equal(AiEngine.ANTHROPIC_MODEL_LABEL, 'Claude Haiku 4.5');
+    });
+
+    it('trims connection request notes to strictly 200 characters or fewer at sensible boundaries', () => {
+      const longNote = 'Hi Jane! I noticed your recent presentation on distributed database consensus mechanisms and high-throughput transaction pipelines. Your breakdown of Paxos vs Raft in production environments was truly brilliant. I would love to connect and follow your updates!';
+      assert.ok(longNote.length > 200);
+
+      const trimmed = AiEngine.trimForConnectionNote(longNote, 200);
+      assert.ok(trimmed.length <= 200, `Expected length <= 200, got ${trimmed.length}`);
+      assert.ok(trimmed.startsWith('Hi Jane!'));
+      // Must not cut words in half or leave trailing punctuation before ellipsis
+      assert.match(trimmed, /(\.|\.\.\.)$/);
+
+      // Short notes should be untouched
+      const shortNote = 'Hi Jane, would love to connect!';
+      assert.equal(AiEngine.trimForConnectionNote(shortNote, 200), shortNote);
+    });
+
+    it('deleteAllModelCache safely clears all WebLLM caches', async () => {
+      let deletedModels = [];
+      globalThis.webllm = {
+        deleteModelAllInfoInCache: async (modelId) => {
+          deletedModels.push(modelId);
+          return true;
+        }
+      };
+
+      const result = await AiEngine.deleteAllModelCache();
+      assert.equal(result.success, true);
+      assert.ok(deletedModels.length >= 4, 'Should wipe all default WebLLM models');
+      assert.ok(deletedModels.includes('Qwen2.5-1.5B-Instruct-q4f16_1-MLC'));
+      delete globalThis.webllm;
+    });
+
+    it('isFeedPostOrSpam identifies reaction text, sponsored markers, and viral cliches', () => {
+      assert.equal(AiEngine.isFeedPostOrSpam('promoted post · 1w'), true);
+      assert.equal(AiEngine.isFeedPostOrSpam('agree? comment below if you want the PDF!'), true);
+      assert.equal(AiEngine.isFeedPostOrSpam('Senior Staff Software Engineer at Acme Corp'), false);
+    });
   });
 
 });

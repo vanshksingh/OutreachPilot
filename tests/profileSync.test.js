@@ -844,4 +844,92 @@ describe('ProfileSync & Fingerprinting Test Suite', () => {
     assert.equal(ProfileSync.hasMeaningfulDurationEvidence('Present', 'Current'), true);
   });
 
+  describe('v26 Profile Sync Durations, Title Matching & Data Integrity', () => {
+    it('areDurationsEqual correctly ignores tenure suffixes and extracts date ranges', () => {
+      assert.equal(ProfileSync.areDurationsEqual('Jan 2020 - Present', 'Jan 2020 - Present · 5 yrs 9 mos'), true);
+      assert.equal(ProfileSync.areDurationsEqual('2021 - 2023', '2021 - 2023 · 2 yrs'), true);
+      assert.equal(ProfileSync.areDurationsEqual('2019 - 2020', '2021 - 2023'), false);
+      assert.equal(ProfileSync.areDurationsEqual('', null), true);
+    });
+
+    it('areTitlesMatching preserves seniority modifiers and distinguishes promotions', () => {
+      // Promotions must NOT match as identical roles
+      assert.equal(ProfileSync.areTitlesMatching('Software Engineer', 'Senior Software Engineer'), false);
+      assert.equal(ProfileSync.areTitlesMatching('Associate Director', 'Director'), false);
+      assert.equal(ProfileSync.areTitlesMatching('Junior Developer', 'Lead Developer'), false);
+
+      // Short acronyms AI and ML must be preserved and distinguished
+      assert.equal(ProfileSync.areTitlesMatching('AI Engineer', 'ML Engineer'), false);
+      assert.equal(ProfileSync.areTitlesMatching('AI Engineer', 'AI Engineer'), true);
+      assert.equal(ProfileSync.areTitlesMatching('VP of Engineering', 'Director of Engineering'), false);
+
+      // Common title synonyms should match
+      assert.equal(ProfileSync.areTitlesMatching('Sr. Software Engineer', 'Senior Software Engineer'), true);
+      assert.equal(ProfileSync.areTitlesMatching('VP of Product', 'Vice President of Product'), true);
+      assert.equal(ProfileSync.areTitlesMatching('Frontend Dev', 'Front End Engineer'), true);
+    });
+
+    it('buildNonEmptyPatch preserves existing graduation year on education update', () => {
+      const existing = { institution: 'Stanford University', degree: 'B.S. CS', year: '2024' };
+      const incoming = { institution: 'Stanford University', degree: 'Bachelor of Science in Computer Science', year: '' };
+
+      const patch = ProfileSync.buildNonEmptyPatch(existing, incoming);
+      assert.equal(patch.degree, 'Bachelor of Science in Computer Science');
+      assert.equal(patch.year, '2024', 'Graduation year must be preserved if incoming is blank');
+    });
+
+    it('findBestExperienceIndex isolates single target without deleting sibling roles at same company', () => {
+      const existingEntries = [
+        { title: 'Software Engineer', company: 'Google', duration: '2020 - 2022' },
+        { title: 'Senior Software Engineer', company: 'Google', duration: '2022 - Present' },
+        { title: 'Staff Engineer', company: 'Google', duration: '2024 - Present' }
+      ];
+
+      const idx = ProfileSync.findBestExperienceIndex(existingEntries, {
+        title: 'Senior Software Engineer',
+        company: 'Google',
+        duration: '2022 - Present'
+      });
+      assert.equal(idx, 1, 'Must find exact match at index 1');
+
+      // Applying DELETE only removes that single role
+      const approved = { experienceEntries: [...existingEntries] };
+      const deleteDiff = {
+        section: 'experience',
+        type: 'DELETE',
+        targetIndex: 1,
+        entry: existingEntries[1],
+        oldVal: existingEntries[1]
+      };
+
+      const result = ProfileSync.applyApprovedChange(approved, { experience: [...existingEntries] }, deleteDiff);
+      assert.equal(result.approvedProfile.experienceEntries.length, 2);
+      assert.equal(result.approvedProfile.experienceEntries[0].title, 'Software Engineer');
+      assert.equal(result.approvedProfile.experienceEntries[1].title, 'Staff Engineer');
+    });
+
+    it('protects resume-sourced entries from LinkedIn auto-deletion diffs', () => {
+      const approved = {
+        experienceEntries: [
+          { title: 'Research Assistant', company: 'MIT Media Lab', duration: '2019 - 2020', source: 'resume' },
+          { title: 'Software Engineer', company: 'Acme Corp', duration: '2020 - Present', source: 'linkedin' }
+        ]
+      };
+
+      // LinkedIn scraper only observed Acme Corp
+      const observed = {
+        experienceEntries: [
+          { title: 'Software Engineer', company: 'Acme Corp', duration: '2020 - Present' }
+        ]
+      };
+
+      const diffs = ProfileSync.computeProfileDiff(approved, observed, {
+        sectionMeta: { experience: { status: 'extracted', confidence: 0.95, isComplete: true } }
+      });
+
+      const deleteDiffs = diffs.filter(d => d.section === 'experience' && d.action === 'DELETE');
+      assert.equal(deleteDiffs.length, 0, 'Resume-sourced entries must NEVER be proposed for deletion');
+    });
+  });
+
 });

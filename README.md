@@ -4,8 +4,8 @@ An AI-powered LinkedIn outreach assistant that continuously maintains a user-app
 
 Supports:
 - **Free Local Mode**: 100% private, deterministic slot-synthesis heuristics running on-device. Zero setup, zero server cost.
-- **Ollama (Local LLM)**: Real on-device neural model inference via Ollama (`http://localhost:11434`), supporting models like Llama 3.2, Mistral, and Qwen.
-- **Anthropic Claude**: Direct browser API access (BYOK) using Claude 3.5 Haiku.
+- **WebLLM (Local WebGPU)**: Real on-device neural model inference directly in your browser via WebGPU, supporting models like Qwen 2.5 0.5B, 1.5B, Coder 1.5B, and 3B. No background server or CLI required.
+- **Anthropic Claude**: Direct browser API access (BYOK) using active model `claude-haiku-4-5-20251001` (Claude Haiku 4.5).
 
 ---
 
@@ -23,6 +23,7 @@ Supports:
 │  - Section extraction status ('extracted'|'not_found'|'failed')         │
 │  - Section confidence score (0.0 - 1.0)                                │
 │  - Structural Own-Profile Detection (zero hardcoded names)             │
+│  - Grouped experience card extraction & tenure suffix stripping        │
 └──────────────────────────────────┬─────────────────────────────────────┘
                                    │
                                    ▼
@@ -38,7 +39,9 @@ Supports:
 │                                                                        │
 │   - SHA-256 Web Crypto Fingerprints (Core Career vs Recent Posts)      │
 │   - Guards against silent overwrites on own-profile visits             │
-│   - Missing sections are distinguished from confirmed deletions        │
+│   - Serialized async queue prevents race conditions                    │
+│   - Restores pending badges across browser restarts and installations  │
+│   - Provenance tracking: protects resume-sourced entries from deletion │
 └───────────────────┬────────────────────────────────┬───────────────────┘
                     │                                │
                     ▼                                ▼
@@ -46,9 +49,9 @@ Supports:
 │     utils/profileSync.js          │  │       utils/pdfParser.js        │
 │  - SHA-256 canonical hashing      │  │  - Mozilla PDF.js engine        │
 │  - Stable entry ID generation     │  │  - Two-column spatial layout    │
-│  - Selective approval & rejection │  │  - Kerning-aware spacing        │
-│  - Syncs to approved resumeJson   │  │  - Structured resume JSON       │
-│  - Generation cache invalidation  │  │  - Validation without fakes     │
+│  - Seniority-aware title matcher  │  │  - Kerning-aware spacing        │
+│  - Duration normalization & sync  │  │  - Structured resume JSON       │
+│  - Graduation year preservation   │  │  - Validation without fakes     │
 └───────────────────┬───────────────┘  └────────────────┬────────────────┘
                     │                                   │
                     └─────────────────┬─────────────────┘
@@ -58,22 +61,24 @@ Supports:
 │                     utils/aiEngine.js (AI Dispatcher)                  │
 │                                                                        │
 │   ┌──────────────────────┬──────────────────────┬──────────────────┐   │
-│   │    Free Heuristic    │   Ollama Local LLM   │  Anthropic Claude│   │
-│   │  (Instant, Private)  │ (http://localhost)   │  (Claude 3.5)    │   │
+│   │    Lite Engine       │   WebLLM Local LLM   │  Anthropic Claude│   │
+│   │  (Instant, Private)  │ (WebGPU In-Browser)  │(Claude Haiku 4.5)│   │
 │   └──────────────────────┴──────────────────────┴──────────────────┘   │
 │                                                                        │
 │   - Contextual Hook Mining (Posts, role synergy, domain alignment)     │
 │   - Automatic Intent & Tone Recommendation with Manual Override        │
 │   - Zero em dashes, zero AI cliches ("I hope this finds you well")     │
+│   - Intelligent connection note trimming (<= 200 characters)           │
 │   - Transparent engine provenance & error reporting                    │
 └──────────────────────────────────┬─────────────────────────────────────┘
                                    │
                                    ▼
 ┌────────────────────────────────────────────────────────────────────────┐
 │                        popup.html & popup.js                           │
-│  - Compact pastel/custom theme UI                                      │
-│  - Per-change review, editing, and approval workflow                   │
-│  - Editable resume context and raw JSON validator                      │
+│  - Compact pastel/custom theme UI (Nordic, Sand, Sage, Dark modes)     │
+│  - Single-action per-change review, editing, and approval workflow     │
+│  - Concurrency locks preventing conflicting Quick & Deep generation    │
+│  - CSP-compliant History rendering with safe error event listeners    │
 │  - Real-time generation streaming and clipboard history               │
 └────────────────────────────────────────────────────────────────────────┘
 ```
@@ -83,9 +88,9 @@ Supports:
 ## 🔒 Privacy & API Key Storage (BYOK)
 
 Hubloop Outreach AI is designed with strict client-side privacy:
-- **Zero Company Servers**: The extension communicates directly with LinkedIn DOM, your local Ollama instance, or the Anthropic API.
+- **Zero Company Servers**: All data remains on your machine. Lite Engine runs locally, WebLLM runs entirely in your browser via WebGPU, and Claude requests are sent directly to Anthropic's API endpoint.
 - **Bring Your Own Key (BYOK)**: If you choose Anthropic Claude, your personal API key (`sk-ant-...`) is stored **strictly locally on your device** in Chrome's `chrome.storage.local`. It is never uploaded to any intermediary server.
-- **No Telemetry / Tracking**: All fake simulation telemetry and delays have been completely removed.
+- **No Telemetry / Tracking**: All user data, resume contents, and generated messages are stored in client-side storage.
 
 ---
 
@@ -121,18 +126,18 @@ To use real on-device neural models without running any external servers or back
 A complete unit and integration test suite is included in `tests/`:
 
 ```bash
-# Run all 48 tests across 4 test suites:
+# Run all tests:
 npm test
 ```
 
 ### Test Coverage Summary:
 - **`tests/profileSync.test.js`**:
   - Reproducible SHA-256 canonical fingerprinting.
-  - Separate professional vs activity fingerprints.
-  - ADD, UPDATE, and DELETE operations.
-  - Prevention of false deletions on extraction failures.
-  - Selective approval, per-change editing, and dismissal memory.
-  - Multi-factor generation cache invalidation.
+  - Seniority-aware title matching and promotion detection (`Software Engineer` vs `Senior Software Engineer`).
+  - Duration normalization ignoring tenure suffixes (`· 5 yrs 9 mos`).
+  - Non-empty patch building preserving graduation years on education UPDATEs.
+  - Sibling role isolation during DELETE operations.
+  - Provenance protection: resume-sourced items protected from auto-deletion.
 - **`tests/pdfParser.test.js`**:
   - Single-column and two-column resume parsing.
   - Prevention of standalone company names becoming achievement bullets.
@@ -143,12 +148,13 @@ npm test
 - **`tests/aiEngine.test.js`**:
   - Free heuristic generation without fake delays.
   - Manual intent and tone overrides.
-  - Claude and Ollama integration (mocked endpoints).
-  - Missing and invalid key handling (transparent error reporting, no silent fallback).
+  - Anthropic Claude Haiku 4.5 active model API calls.
+  - Intelligent connection note trimming (<= 200 characters).
+  - WebLLM cache management and complete cache deletion.
   - Strict sanitization (em dashes and en dashes eliminated).
 - **`tests/extensionLifecycle.test.js`**:
-  - Chrome storage integration.
-  - Prevention of silent overwrite on own-profile detection.
-  - Atomic approval consistency across sequential updates.
-  - State restoration on popup reopening.
-  - Preservation of manually entered resume links.
+  - Chrome storage integration and pending badge restoration.
+  - Single-listener approval dispatch without duplicate event handling.
+  - Generation concurrency locking between Quick and Deep flows.
+  - Settings reset restoring defaults without corrupting WebLLM configuration.
+  - CSP-compliant image fallback without inline handlers.
