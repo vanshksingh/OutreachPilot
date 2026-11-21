@@ -186,15 +186,15 @@
 
 /* ── Ember Theme (Deep Warm Obsidian with Fiery Ember Accent) ─────────────── */
 [data-theme="ember"] {
-  --bg: #140E0A;
-  --surface: #1C140F;
-  --surface-2: #271C15;
-  --surface-hover: #34251D;
-  --border: rgba(249, 115, 22, 0.22);
+  --bg: #0C0A09;
+  --surface: #181615;
+  --surface-2: #23211F;
+  --surface-hover: #2E2B28;
+  --border: rgba(255, 255, 255, 0.09);
   --border-focus: #F97316;
-  --text: #FDF8F6;
-  --text-2: #D1A796;
-  --text-3: #9C7767;
+  --text: #FAFAF9;
+  --text-2: #A8A29E;
+  --text-3: #78716C;
   --primary: #F97316;
   --primary-subtle: #FDBA74;
   --primary-bg: rgba(249, 115, 22, 0.16);
@@ -207,8 +207,8 @@
   --error-bg: rgba(248, 113, 113, 0.16);
   --high-value-bg: rgba(249, 115, 22, 0.22);
   --high-value-text: #FED7AA;
-  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.45);
-  --shadow: 0 4px 16px rgba(0, 0, 0, 0.65);
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.5);
+  --shadow: 0 4px 16px rgba(0, 0, 0, 0.7);
 }
 
 /* ── Midnight Theme (Deep Navy/Black with Cool Cyan/Blue Accent) ───────────── */
@@ -302,7 +302,7 @@
 [data-theme="ember"] .empty-hint,
 [data-theme="ember"] .goal-desc-hint,
 [data-theme="ember"] .theme-group-header {
-  color: #D1A796;
+  color: #A8A29E;
 }
 
 [data-theme="midnight"] .settings-field-hint,
@@ -311,7 +311,7 @@
 }
 
 [data-theme="ember"] .settings-field-hint {
-  color: #FDBA74;
+  color: #D6D3D1;
 }
 
 [data-theme="midnight"] .diff-item-val,
@@ -342,8 +342,8 @@
 }
 
 [data-theme="ember"] .privacy-card {
-  background: rgba(39, 28, 21, 0.65);
-  border-color: rgba(249, 115, 22, 0.18);
+  background: rgba(24, 22, 21, 0.65);
+  border-color: rgba(255, 255, 255, 0.10);
 }
 
 html,
