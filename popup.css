@@ -2728,12 +2728,12 @@ body.has-message .app {
 }
 
 .contact-card.has-banner .contact-header {
-  margin-top: 50px;
+  margin-top: 42px;
 }
 
 .history-avatar-wrap {
-  width: 40px;
-  height: 40px;
+  width: 48px;
+  height: 48px;
   border-radius: 50%;
   overflow: hidden;
   flex-shrink: 0;
@@ -2758,7 +2758,7 @@ body.has-message .app {
   justify-content: center;
   color: #FFFFFF;
   font-weight: 700;
-  font-size: 13px;
+  font-size: 15px;
   text-transform: uppercase;
   letter-spacing: 0.5px;
   user-select: none;
@@ -2923,12 +2923,12 @@ body.has-message .app {
 }
 
 .self-profile-card.has-banner .self-profile-header {
-  margin-top: 50px;
+  margin-top: 42px;
 }
 
 .self-profile-avatar-wrap {
-  width: 42px;
-  height: 42px;
+  width: 48px;
+  height: 48px;
   border-radius: 50%;
   overflow: hidden;
   flex-shrink: 0;
@@ -2953,7 +2953,7 @@ body.has-message .app {
   justify-content: center;
   color: #FFFFFF;
   font-weight: 700;
-  font-size: 13px;
+  font-size: 15px;
   text-transform: uppercase;
   letter-spacing: 0.5px;
   user-select: none;

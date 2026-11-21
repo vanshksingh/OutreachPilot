@@ -1590,14 +1590,14 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
       assert.match(js, /bannerBg\.className = ['"]contact-banner-backdrop['"]/, 'popup.js must create contact-banner-backdrop');
       assert.match(js, /card\.prepend\(bannerBg\)/, 'popup.js must prepend bannerBg to card');
 
-      // 3. CSS defines banner backdrop styling, 40px PFP, name below PFP, and high-contrast badges
+      // 3. CSS defines banner backdrop styling, 48px PFP, name below PFP, and high-contrast badges
       assert.match(css, /\.contact-banner-backdrop\s*\{[^}]*position:\s*absolute/);
       assert.match(css, /\.contact-banner-backdrop\s*\{[^}]*opacity:\s*1/);
       assert.match(css, /\.contact-banner-backdrop\s*\{[^}]*height:\s*86px/);
       assert.match(css, /\.contact-banner-backdrop\s*\{[^}]*mask-image:[^}]*85%/);
       assert.match(css, /\.contact-card\.has-banner \.contact-header/);
-      assert.match(css, /\.history-avatar-wrap\s*\{[^}]*width:\s*40px/);
-      assert.match(css, /\.history-avatar-wrap\s*\{[^}]*height:\s*40px/);
+      assert.match(css, /\.history-avatar-wrap\s*\{[^}]*width:\s*48px/);
+      assert.match(css, /\.history-avatar-wrap\s*\{[^}]*height:\s*48px/);
       assert.match(css, /\.contact-name-link\s*\{[^}]*font-weight:\s*700/);
       assert.match(css, /\.contact-name-static\s*\{[^}]*font-weight:\s*700/);
       assert.match(js, /card\.appendChild\(identityBlock\)/);
