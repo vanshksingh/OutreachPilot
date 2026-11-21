@@ -636,11 +636,11 @@ async function handleQuickGenerate() {
 
     const actualEngine = result.engineUsed || engineMode;
     await Cache.addContact({
-      profileUrl: currentProfile.profileUrl || '',
-      avatarUrl: currentProfile.avatarUrl || '',
-      name: currentProfile.name || 'Unknown',
-      headline: currentProfile.headline || '',
-      company: currentProfile.currentCompany || '',
+      profileUrl: (currentProfile && currentProfile.profileUrl) || '',
+      avatarUrl: (currentProfile && currentProfile.avatarUrl) || '',
+      name: (currentProfile && currentProfile.name) || 'Unknown',
+      headline: (currentProfile && currentProfile.headline) || '',
+      company: (currentProfile && currentProfile.currentCompany) || '',
       goal: getActiveGoal(),
       engine: actualEngine,
       message: sanitizedResult,
@@ -910,8 +910,9 @@ function stopLoaderAnimation(hideElement = true) {
     clearTimeout(loaderTimeout);
     loaderTimeout = null;
   }
+  const isOwn = Boolean(currentProfile && (currentProfile.isOwnProfile || currentProfile.connectionStatus === 'self'));
   const loader = document.getElementById('hubloop-loader');
-  if (loader) {
+  if (loader && !isOwn) {
     if (hideElement) loader.classList.add('hidden');
     loader.classList.remove('is-own-profile');
   }
@@ -920,7 +921,7 @@ function stopLoaderAnimation(hideElement = true) {
   const sendIcon = startBtn ? startBtn.querySelector('.send-icon') : null;
 
   if (startBtn) {
-    if (!currentProfile || (!currentProfile.isOwnProfile && currentProfile.connectionStatus !== 'self')) {
+    if (!isOwn) {
       startBtn.disabled = false;
     }
   }
