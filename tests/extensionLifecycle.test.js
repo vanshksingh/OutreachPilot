@@ -1593,8 +1593,8 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
       // 3. CSS defines banner backdrop styling, 52px PFP, name below PFP, and high-contrast badges
       assert.match(css, /\.contact-banner-backdrop\s*\{[^}]*position:\s*absolute/);
       assert.match(css, /\.contact-banner-backdrop\s*\{[^}]*opacity:\s*1/);
-      assert.match(css, /\.contact-banner-backdrop\s*\{[^}]*height:\s*78px/);
-      assert.match(css, /\.contact-banner-backdrop\s*\{[^}]*mask-image:[^}]*75%/);
+      assert.match(css, /\.contact-banner-backdrop\s*\{[^}]*height:\s*66px/);
+      assert.match(css, /\.contact-banner-backdrop\s*\{[^}]*mask-image:[^}]*85%/);
       assert.match(css, /\.contact-card\.has-banner \.contact-header/);
       assert.match(css, /\.history-avatar-wrap\s*\{[^}]*width:\s*52px/);
       assert.match(css, /\.history-avatar-wrap\s*\{[^}]*height:\s*52px/);
