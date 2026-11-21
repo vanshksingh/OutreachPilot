@@ -2307,7 +2307,11 @@ function renderMessage(text, engineUsed = 'free') {
   const textarea = document.getElementById('generated-message');
   const charCount = document.getElementById('char-count');
   const provTag = document.getElementById('engine-provenance-tag');
-  const cleanText = AiEngine.sanitizeOutreach(text, { prospect: currentProfile, tone: selectedTone || recommendedTone });
+  const cleanText = AiEngine.sanitizeOutreach(text, {
+    prospect: currentProfile,
+    user: lastQuickInputs?.user || { userName: document.getElementById('user-name')?.value || '' },
+    tone: selectedTone || recommendedTone
+  });
 
   if (streamInterval) {
     clearInterval(streamInterval);

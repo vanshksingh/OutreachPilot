@@ -300,7 +300,7 @@ const AiEngine = (() => {
     const stopWords = new Set(['for', 'to', 'with', 'and', 'the', 'a', 'an', 'in', 'on', 'at', 'your', 'my', 'this', 'that', 'from', 'as', 'is', 'it', 'me', 'you', 'connecting', 'sharing', 'reaching', 'considering']);
     for (const w of words) {
       if (stopWords.has(w.toLowerCase())) return false;
-      if (!/^[A-Z][a-zA-Z'-]*$/.test(w)) return false;
+      if (!/^[A-Za-z][a-zA-Z'-]*$/.test(w)) return false;
     }
     return true;
   }
@@ -366,12 +366,24 @@ const AiEngine = (() => {
 
       // C. Check if lastLine is just the sender name
       if (isLikelyName(lastLine, senderVal)) {
-        const isSender = senderVal && (
+        const isSender = Boolean(senderVal && (
           lastLine.toLowerCase() === senderVal.toLowerCase() ||
           senderVal.toLowerCase().includes(lastLine.toLowerCase()) ||
           lastLine.toLowerCase().includes(senderVal.toLowerCase())
-        );
-        if (isSender || trailingSignoffs.length > 0) {
+        ));
+
+        // Check if preceding non-empty line is a closing phrase (e.g. 'Warm regards,\nVANSH')
+        let hasPrecedingClosing = false;
+        for (let j = bodyLines.length - 2; j >= 0; j--) {
+          const prev = bodyLines[j].trim();
+          if (!prev) continue;
+          if (prev.match(singleClosingRegex)) {
+            hasPrecedingClosing = true;
+          }
+          break;
+        }
+
+        if (isSender || trailingSignoffs.length > 0 || hasPrecedingClosing) {
           trailingSignoffs.unshift({ type: 'name', value: lastLine });
           bodyLines.pop();
           continue;

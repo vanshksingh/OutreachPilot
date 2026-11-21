@@ -2135,7 +2135,7 @@ body.has-message .app {
 }
 
 .select-wrapper:hover .select-chevron,
-.select-wrapper .field-select:focus ~ .select-chevron {
+.select-wrapper .field-select:focus~.select-chevron {
   color: var(--text);
 }
 
@@ -2801,6 +2801,7 @@ body.has-message .app {
 
 /* Reduced motion */
 @media (prefers-reduced-motion: reduce) {
+
   .settings-accordion-chevron,
   .settings-accordion-body,
   .status-bar,

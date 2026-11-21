@@ -959,6 +959,14 @@ VANSH KUMAR SINGH`;
       res7,
       'Hi Alex,\n\nThanks for sharing your experience with the team. I found your insights on distributed systems fascinating. Would love to connect!\n\nBest regards,\nVansh'
     );
+
+    // 8. Output with existing closing and uppercase name without user context, followed by orphaned closing (double regards bug)
+    const msg8 = 'Hi Gulrukh!\n\nI came across your profile and wanted to connect with fellow professionals in our space.\n\nIf your team has relevant openings, I would welcome your perspective or referral consideration.\n\nWarm regards,\nVANSH KUMAR SINGH\n\nRegards,';
+    const res8 = AiEngine.sanitizeOutreach(msg8, { prospect: { firstName: 'Gulrukh' } });
+    assert.strictEqual(
+      res8,
+      'Hi Gulrukh!\n\nI came across your profile and wanted to connect with fellow professionals in our space.\n\nIf your team has relevant openings, I would welcome your perspective or referral consideration.\n\nWarm regards,\nVANSH KUMAR SINGH'
+    );
   });
 
 });
