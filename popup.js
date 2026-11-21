@@ -2403,6 +2403,7 @@ function buildContactCard(contact, idx) {
   const engineLabel = getEngineLabel(contact.engine);
   const goalLabel = contact.goal || '';
 
+  // 1. Banner backdrop (vertically prominent)
   if (contact.bannerUrl && isValidImageUrl(contact.bannerUrl)) {
     card.classList.add('has-banner');
     const cleanBanner = contact.bannerUrl.trim().startsWith('//') ? 'https:' + contact.bannerUrl.trim() : contact.bannerUrl.trim();
@@ -2412,129 +2413,7 @@ function buildContactCard(contact, idx) {
     card.prepend(bannerBg);
   }
 
-  // 1. Header
-  const header = document.createElement('div');
-  header.className = 'contact-header';
-
-  // Avatar container (CSP safe, protocol checked)
-  const avatarWrap = document.createElement('div');
-  avatarWrap.className = 'history-avatar-wrap';
-
-  const placeholder = document.createElement('div');
-  placeholder.className = 'history-avatar-placeholder'; // class="history-avatar-placeholder"
-  placeholder.style.backgroundColor = avatarColor;
-  placeholder.textContent = initials;
-
-  if (contact.avatarUrl && isValidImageUrl(contact.avatarUrl)) {
-    placeholder.style.display = 'none';
-    const cleanUrl = contact.avatarUrl.trim().startsWith('//') ? 'https:' + contact.avatarUrl.trim() : contact.avatarUrl.trim();
-    const img = document.createElement('img');
-    img.className = 'history-avatar-img';
-    img.alt = contact.name ? `${contact.name}'s profile photo` : '';
-    img.referrerPolicy = 'no-referrer';
-    img.crossOrigin = 'anonymous';
-    img.src = cleanUrl;
-    img.addEventListener('error', () => {
-      img.style.display = 'none';
-      placeholder.style.display = 'flex';
-    });
-    img.addEventListener('load', () => {
-      img.style.display = 'block';
-      placeholder.style.display = 'none';
-    });
-    avatarWrap.appendChild(img);
-    avatarWrap.appendChild(placeholder);
-  } else {
-    placeholder.style.display = 'flex';
-    avatarWrap.appendChild(placeholder);
-  }
-  header.appendChild(avatarWrap);
-
-  // Info: name dropped where banner transition ends on solid background
-  const info = document.createElement('div');
-  info.className = 'contact-info';
-
-  const nameWrap = document.createElement('div');
-  nameWrap.className = 'contact-name-wrap';
-
-  if (validUrl) {
-    const link = document.createElement('a');
-    link.href = validUrl;
-    link.target = '_blank'; // target="_blank"
-    link.rel = 'noopener noreferrer';
-    link.className = 'contact-name-link'; // class="contact-name-link"
-    link.title = 'Open LinkedIn Profile';
-    link.addEventListener('click', (e) => e.stopPropagation());
-
-    const nameSpan = document.createElement('span');
-    nameSpan.textContent = contact.name || 'Unknown';
-    link.appendChild(nameSpan);
-
-    const svgNs = 'http://www.w3.org/2000/svg';
-    const svg = document.createElementNS(svgNs, 'svg');
-    svg.setAttribute('class', 'external-link-icon'); // class="external-link-icon"
-    svg.setAttribute('width', '11');
-    svg.setAttribute('height', '11');
-    svg.setAttribute('viewBox', '0 0 24 24');
-    svg.setAttribute('fill', 'none');
-    svg.setAttribute('stroke', 'currentColor');
-    svg.setAttribute('stroke-width', '2.2');
-    svg.setAttribute('stroke-linecap', 'round');
-    svg.setAttribute('stroke-linejoin', 'round');
-
-    const path = document.createElementNS(svgNs, 'path');
-    path.setAttribute('d', 'M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6');
-    const poly = document.createElementNS(svgNs, 'polyline');
-    poly.setAttribute('points', '15 3 21 3 21 9');
-    const line = document.createElementNS(svgNs, 'line');
-    line.setAttribute('x1', '10');
-    line.setAttribute('y1', '14');
-    line.setAttribute('x2', '21');
-    line.setAttribute('y2', '3');
-    svg.appendChild(path);
-    svg.appendChild(poly);
-    svg.appendChild(line);
-
-    link.appendChild(svg);
-    nameWrap.appendChild(link);
-  } else {
-    const nameStatic = document.createElement('span');
-    nameStatic.className = 'contact-name-static';
-    nameStatic.textContent = contact.name || 'Unknown';
-    nameWrap.appendChild(nameStatic);
-  }
-
-  // Put labels immediately after the name with reduced saturation
-  if (goalLabel) {
-    const gBadge = document.createElement('span');
-    gBadge.className = 'history-badge history-badge-goal';
-    gBadge.textContent = goalLabel;
-    nameWrap.appendChild(gBadge);
-  }
-  if (engineLabel) {
-    const eBadge = document.createElement('span');
-    eBadge.className = 'history-badge history-badge-engine'; // class="history-badge history-badge-engine"
-    eBadge.textContent = engineLabel;
-    nameWrap.appendChild(eBadge);
-  }
-  info.appendChild(nameWrap);
-
-  // Meta subtitle (Headline & Company)
-  let metaStr = '';
-  if (contact.headline && contact.company && !contact.headline.toLowerCase().includes(contact.company.toLowerCase())) {
-    metaStr = `${contact.headline} · ${contact.company}`;
-  } else {
-    metaStr = contact.headline || contact.company || '';
-  }
-  if (metaStr) {
-    const metaDiv = document.createElement('div');
-    metaDiv.className = 'contact-meta';
-    metaDiv.textContent = metaStr;
-    info.appendChild(metaDiv);
-  }
-  header.appendChild(info);
-
-  // Copy button (icon only) placed at top right of the card
+  // 2. Copy button (icon only) pinned firmly at top right
   const copyBtn = document.createElement('button');
   copyBtn.type = 'button';
   copyBtn.className = 'btn-copy-history icon-only';
@@ -2617,40 +2496,178 @@ function buildContactCard(contact, idx) {
       showCurrentStatus('Failed to copy contact draft.', 'error');
     }
   });
+  card.appendChild(copyBtn);
 
-  header.appendChild(copyBtn);
+  // 3. Header with PFP (avatar)
+  const header = document.createElement('div');
+  header.className = 'contact-header';
+
+  const avatarWrap = document.createElement('div');
+  avatarWrap.className = 'history-avatar-wrap';
+
+  const placeholder = document.createElement('div');
+  placeholder.className = 'history-avatar-placeholder'; // class="history-avatar-placeholder"
+  placeholder.style.backgroundColor = avatarColor;
+  placeholder.textContent = initials;
+
+  if (contact.avatarUrl && isValidImageUrl(contact.avatarUrl)) {
+    placeholder.style.display = 'none';
+    const cleanUrl = contact.avatarUrl.trim().startsWith('//') ? 'https:' + contact.avatarUrl.trim() : contact.avatarUrl.trim();
+    const img = document.createElement('img');
+    img.className = 'history-avatar-img';
+    img.alt = contact.name ? `${contact.name}'s profile photo` : '';
+    img.referrerPolicy = 'no-referrer';
+    img.crossOrigin = 'anonymous';
+    img.src = cleanUrl;
+    img.addEventListener('error', () => {
+      img.style.display = 'none';
+      placeholder.style.display = 'flex';
+    });
+    img.addEventListener('load', () => {
+      img.style.display = 'block';
+      placeholder.style.display = 'none';
+    });
+    avatarWrap.appendChild(img);
+    avatarWrap.appendChild(placeholder);
+  } else {
+    placeholder.style.display = 'flex';
+    avatarWrap.appendChild(placeholder);
+  }
+  header.appendChild(avatarWrap);
   card.appendChild(header);
 
-  // Outreach message row: preview text on left with time ago stamp on right in line
-  const messageRow = document.createElement('div');
-  messageRow.className = 'contact-message-row';
+  // 4. Identity block: Name & labels positioned below the PFP
+  const identityBlock = document.createElement('div');
+  identityBlock.className = 'contact-identity-block';
 
-  const messageWrap = document.createElement('div');
-  messageWrap.className = 'contact-message-wrap';
+  const nameWrap = document.createElement('div');
+  nameWrap.className = 'contact-name-wrap';
+
+  if (validUrl) {
+    const link = document.createElement('a');
+    link.href = validUrl;
+    link.target = '_blank'; // target="_blank"
+    link.rel = 'noopener noreferrer';
+    link.className = 'contact-name-link'; // class="contact-name-link"
+    link.title = 'Open LinkedIn Profile';
+    link.addEventListener('click', (e) => e.stopPropagation());
+
+    const nameSpan = document.createElement('span');
+    nameSpan.textContent = contact.name || 'Unknown';
+    link.appendChild(nameSpan);
+
+    const svgNs = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(svgNs, 'svg');
+    svg.setAttribute('class', 'external-link-icon'); // class="external-link-icon"
+    svg.setAttribute('width', '11');
+    svg.setAttribute('height', '11');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2.2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+
+    const path = document.createElementNS(svgNs, 'path');
+    path.setAttribute('d', 'M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6');
+    const poly = document.createElementNS(svgNs, 'polyline');
+    poly.setAttribute('points', '15 3 21 3 21 9');
+    const line = document.createElementNS(svgNs, 'line');
+    line.setAttribute('x1', '10');
+    line.setAttribute('y1', '14');
+    line.setAttribute('x2', '21');
+    line.setAttribute('y2', '3');
+    svg.appendChild(path);
+    svg.appendChild(poly);
+    svg.appendChild(line);
+
+    link.appendChild(svg);
+    nameWrap.appendChild(link);
+  } else {
+    const nameStatic = document.createElement('span');
+    nameStatic.className = 'contact-name-static';
+    nameStatic.textContent = contact.name || 'Unknown';
+    nameWrap.appendChild(nameStatic);
+  }
+
+  // High-contrast labels attached after the name
+  if (goalLabel) {
+    const gBadge = document.createElement('span');
+    gBadge.className = 'history-badge history-badge-goal';
+    gBadge.textContent = goalLabel;
+    nameWrap.appendChild(gBadge);
+  }
+  if (engineLabel) {
+    const eBadge = document.createElement('span');
+    eBadge.className = 'history-badge history-badge-engine'; // class="history-badge history-badge-engine"
+    eBadge.textContent = engineLabel;
+    nameWrap.appendChild(eBadge);
+  }
+  identityBlock.appendChild(nameWrap);
+
+  // Meta subtitle (Headline & Company)
+  let metaStr = '';
+  if (contact.headline && contact.company && !contact.headline.toLowerCase().includes(contact.company.toLowerCase())) {
+    metaStr = `${contact.headline} · ${contact.company}`;
+  } else {
+    metaStr = contact.headline || contact.company || '';
+  }
+  if (metaStr) {
+    const metaDiv = document.createElement('div');
+    metaDiv.className = 'contact-meta';
+    metaDiv.textContent = metaStr;
+    identityBlock.appendChild(metaDiv);
+  }
+  card.appendChild(identityBlock);
+
+  // 5. Outreach message body (no inner card for expanded view, clean typography)
+  const messageBody = document.createElement('div');
+  messageBody.className = 'contact-message-body';
 
   const prevEl = document.createElement('div');
   prevEl.className = 'contact-message-preview';
   prevEl.id = `prev-${idx}`;
   prevEl.textContent = preview;
-  messageWrap.appendChild(prevEl);
+  messageBody.appendChild(prevEl);
 
   const fullEl = document.createElement('div');
   fullEl.className = 'contact-message-full hidden';
   fullEl.id = `full-${idx}`;
   fullEl.textContent = contact.message || '';
-  messageWrap.appendChild(fullEl);
+  messageBody.appendChild(fullEl);
+
+  card.appendChild(messageBody);
+
+  // 6. Footer: time ago stamp on bottom left
+  const footer = document.createElement('div');
+  footer.className = 'contact-footer';
 
   const dateDiv = document.createElement('div');
   dateDiv.className = 'contact-date';
   dateDiv.textContent = timeStr;
+  footer.appendChild(dateDiv);
 
-  messageRow.appendChild(messageWrap);
-  messageRow.appendChild(dateDiv);
-  card.appendChild(messageRow);
+  card.appendChild(footer);
 
-  // Clicking on the card itself toggles expanding the draft
+  // 7. Click to toggle expand with drag-selection protection
+  let downX = 0;
+  let downY = 0;
+  card.addEventListener('mousedown', (e) => {
+    downX = e.clientX;
+    downY = e.clientY;
+  });
+
   card.addEventListener('click', (e) => {
     if (e.target.closest('a') || e.target.closest('.btn-copy-history')) {
+      return;
+    }
+    // If text was selected or dragged, do NOT toggle expansion
+    const selection = window.getSelection();
+    if (selection && selection.toString().trim().length > 0) {
+      return;
+    }
+    const moveDist = Math.hypot(e.clientX - downX, e.clientY - downY);
+    if (moveDist > 4) {
       return;
     }
     const isHidden = fullEl.classList.contains('hidden');
