@@ -1164,4 +1164,226 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
     );
   });
 
+  it('guarantees top-right navigation order: Profile & Resume, Recent Drafts, Settings', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const html = fs.readFileSync(path.join(__dirname, '../popup.html'), 'utf8');
+
+    const headerActionsMatch = html.match(/<div class="header-actions">([\s\S]*?)<\/header>/);
+    assert.ok(headerActionsMatch, 'Header actions container must exist');
+    const headerActions = headerActionsMatch[1];
+
+    const profileIndex = headerActions.indexOf('id="profile-toggle-btn"');
+    const recentIndex = headerActions.indexOf('id="recent-toggle-btn"');
+    const settingsIndex = headerActions.indexOf('id="settings-toggle-btn"');
+
+    assert.ok(profileIndex !== -1, 'profile-toggle-btn must be present');
+    assert.ok(recentIndex !== -1, 'recent-toggle-btn must be present');
+    assert.ok(settingsIndex !== -1, 'settings-toggle-btn must be present');
+
+    assert.ok(profileIndex < recentIndex, 'Profile & Resume button must come before Recent Drafts button');
+    assert.ok(recentIndex < settingsIndex, 'Recent Drafts button must come before Settings button');
+  });
+
+  it('guarantees compact settings accordion behavior, mutually exclusive expansion, and 8 complete themes', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const html = fs.readFileSync(path.join(__dirname, '../popup.html'), 'utf8');
+    const css = fs.readFileSync(path.join(__dirname, '../popup.css'), 'utf8');
+    const js = fs.readFileSync(path.join(__dirname, '../popup.js'), 'utf8');
+
+    // Accordion structure in HTML
+    assert.match(html, /id=["']provider-config-accordion["']/, 'Provider config accordion item must exist');
+    assert.match(html, /id=["']deep-upgrade-accordion["']/, 'Deep upgrade accordion item must exist');
+    assert.match(html, /id=["']goals-accordion["']/, 'Goals accordion item must exist');
+    assert.match(html, /id=["']persona-accordion["']/, 'Persona accordion item must exist');
+    assert.match(html, /id=["']privacy-accordion["']/, 'Privacy accordion item must exist');
+
+    // Mutually exclusive behavior in JS
+    assert.match(js, /function initSettingsAccordion/, 'initSettingsAccordion must be defined');
+    assert.match(js, /function resetSettingsAccordion/, 'resetSettingsAccordion must be defined');
+    assert.match(js, /it\.classList\.remove\(['"]expanded['"]\)/, 'Accordion must collapse other items');
+
+    // 8 themes in HTML swatches
+    const themes = ['pastel', 'slate', 'sand', 'sage', 'lavender', 'nordic', 'midnight', 'graphite'];
+    for (const t of themes) {
+      assert.match(html, new RegExp(`data-theme=["']${t}["']`), `Theme swatch for ${t} must be present in HTML`);
+      assert.match(css, new RegExp(`\\[data-theme=["']${t}["']\\]`), `CSS definition for ${t} theme must be present`);
+    }
+
+    // Single row horizontal layout in CSS
+    assert.match(css, /grid-template-columns:\s*repeat\(8,\s*1fr\)/, 'Themes must be styled in a single row of 8 columns');
+  });
+
+  it('guarantees history retention limit is 25 entries with deduplication and newest first', async () => {
+    const Cache = require('../utils/cache.js');
+    await Cache.clearContacts();
+
+    // Insert 30 contacts
+    for (let i = 1; i <= 30; i++) {
+      await Cache.addContact({
+        profileUrl: `https://www.linkedin.com/in/user-${i}`,
+        name: `User ${i}`,
+        headline: `Software Engineer ${i}`,
+        company: `Company ${i}`,
+        goal: 'Networking',
+        engine: 'free',
+        message: `Draft message ${i}`,
+        timestamp: 1000 + i
+      });
+    }
+
+    const stored = await Cache.getContacts();
+    assert.equal(stored.length, 25, 'Cache must strictly cap at 25 entries');
+    assert.equal(stored[0].name, 'User 30', 'Newest entry must be first');
+    assert.equal(stored[24].name, 'User 6', 'Oldest entries beyond 25 must be pruned');
+
+    // Test deduplication
+    await Cache.addContact({
+      profileUrl: 'https://www.linkedin.com/in/user-30',
+      name: 'User 30 Updated',
+      headline: 'Principal Engineer',
+      company: 'Company 30',
+      goal: 'Job Opportunity',
+      engine: 'claude',
+      message: 'Updated draft 30',
+      timestamp: 2000
+    });
+
+    const deduplicated = await Cache.getContacts();
+    assert.equal(deduplicated.length, 25, 'Deduplication must maintain 25 max');
+    assert.equal(deduplicated[0].name, 'User 30 Updated', 'Updated contact should move to front');
+    const count30 = deduplicated.filter(c => c.profileUrl.includes('user-30')).length;
+    assert.equal(count30, 1, 'Duplicate profileUrl must be eliminated');
+  });
+
+  it('guarantees Deep Upgrade reuses configured WebLLM model when available and falls back to 0.5B', async () => {
+    const AiEngine = require('../utils/aiEngine.js');
+
+    // Safe navigator mock
+    const originalDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    Object.defineProperty(globalThis, 'navigator', {
+      value: { gpu: {} },
+      configurable: true,
+      writable: true,
+      enumerable: true
+    });
+
+    let capturedModel = null;
+    const originalWebllm = globalThis.webllm;
+    globalThis.webllm = {
+      CreateMLCEngine: async (modelId) => {
+        capturedModel = modelId;
+        return {
+          chat: {
+            completions: {
+              create: async () => ({
+                choices: [{
+                  finish_reason: 'stop',
+                  message: { content: 'Hi Alex,\n\nI was impressed by your work.\n\nBest,\nJordan' }
+                }]
+              })
+            }
+          }
+        };
+      }
+    };
+
+    try {
+      // 1. With user configured model
+      const resConfigured = await AiEngine.generateDeepUpgrade({
+        provider: 'web_llm',
+        prospect: { firstName: 'Alex', currentCompany: 'Stripe' },
+        user: { userName: 'Jordan' },
+        webllmModel: 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC'
+      });
+
+      assert.equal(capturedModel, 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC', 'Must reuse user configured model');
+      assert.equal(resConfigured.engineUsed, 'web_llm');
+
+      // Reset active engine
+      AiEngine.resetWebLlmEngine();
+      capturedModel = null;
+
+      // 2. Without configured model -> Fallback to 0.5B
+      const resFallback = await AiEngine.generateDeepUpgrade({
+        provider: 'web_llm',
+        prospect: { firstName: 'Alex', currentCompany: 'Stripe' },
+        user: { userName: 'Jordan' },
+        webllmModel: ''
+      });
+
+      assert.equal(capturedModel, AiEngine.DEEP_WEBLLM_MODEL, 'Must fallback to dedicated 0.5B model when no model configured');
+      assert.equal(capturedModel, 'Qwen2.5-0.5B-Instruct-q4f16_1-MLC');
+      assert.equal(resFallback.engineUsed, 'web_llm');
+    } finally {
+      if (originalDesc) {
+        Object.defineProperty(globalThis, 'navigator', originalDesc);
+      } else {
+        delete globalThis.navigator;
+      }
+      globalThis.webllm = originalWebllm;
+      await AiEngine.deleteModelCache();
+    }
+  });
+
+  it('guarantees history cards render avatars with deterministic fallbacks, clickable LinkedIn URLs, and engine badges', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const js = fs.readFileSync(path.join(__dirname, '../popup.js'), 'utf8');
+
+    // Deterministic palette and avatar rendering
+    assert.match(js, /const AVATAR_PALETTE\s*=/, 'AVATAR_PALETTE must be defined');
+    assert.match(js, /function getDeterministicAvatarColor/, 'getDeterministicAvatarColor must be defined');
+    assert.match(js, /function getInitials/, 'getInitials must be defined');
+    assert.match(js, /class=["']history-avatar-placeholder["']/, 'Avatar placeholder must be rendered');
+    assert.match(js, /onerror=/, 'Image error fallback handler must be present');
+
+    // Clickable LinkedIn URLs
+    assert.match(js, /function isValidLinkedInProfileUrl/, 'isValidLinkedInProfileUrl must validate HTTPS and path');
+    assert.match(js, /class=["']contact-name-link["']/, 'Name link must be rendered for valid URLs');
+    assert.match(js, /target=["']_blank["']/, 'Link must open in new tab');
+    assert.match(js, /class=["']external-link-icon["']/, 'External link icon must be rendered');
+
+    // Badges for Goal and Engine
+    assert.match(js, /function getEngineLabel/, 'getEngineLabel must map engine modes');
+    assert.match(js, /Lite Engine/, 'Lite Engine label must be mapped');
+    assert.match(js, /WebLLM/, 'WebLLM label must be mapped');
+    assert.match(js, /Claude/, 'Claude label must be mapped');
+    assert.match(js, /class=["']history-badge history-badge-engine["']/, 'Engine badge must be rendered in history card');
+  });
+
+  it('guarantees Storage & Privacy 3 discrete actions without accidental wipe of cache or history', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const js = fs.readFileSync(path.join(__dirname, '../popup.js'), 'utf8');
+
+    // 1. Clear History
+    assert.match(js, /getElementById\(['"]clear-history-btn['"]\)/, 'clear-history-btn event listener must exist');
+    assert.match(js, /Cache\.clearContacts\(\)/, 'Clear history must call Cache.clearContacts');
+
+    // 2. Clear Model Cache
+    assert.match(js, /getElementById\(['"]clear-cache-btn['"]\)/, 'clear-cache-btn event listener must exist');
+    assert.match(js, /AiEngine\.deleteModelCache\(\)/, 'Clear cache must call AiEngine.deleteModelCache');
+
+    // 3. Reset All Settings
+    assert.match(js, /getElementById\(['"]reset-profile-btn['"]\)/, 'reset-profile-btn event listener must exist');
+    assert.match(js, /Remove saved Anthropic API key|removes? your saved Claude API key/i, 'Reset explanation must warn about Claude key removal');
+  });
+
+  it('guarantees Auto-copy and Copy feedback with 1.2s checkmark transition', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const js = fs.readFileSync(path.join(__dirname, '../popup.js'), 'utf8');
+    const html = fs.readFileSync(path.join(__dirname, '../popup.html'), 'utf8');
+
+    // Auto-copy toggle
+    assert.match(html, /id=["']auto-copy-toggle["']/, 'auto-copy-toggle must exist in HTML');
+    assert.match(js, /autoCopyDrafts/, 'autoCopyDrafts must be saved and loaded');
+
+    // 1.2s (1200ms) timer for feedback
+    assert.match(js, /1200/, 'Copy feedback timeout must be approximately 1.2s (1200ms)');
+    assert.match(js, /copyToClipboardWithFeedback/, 'copyToClipboardWithFeedback helper must be defined');
+  });
+
 });

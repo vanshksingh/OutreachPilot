@@ -1,10 +1,10 @@
 'use strict';
 
-// Cache utility: stores last 5 contacts in chrome.storage.local
+// Cache utility: stores last 25 contacts in chrome.storage.local
 
 const Cache = (() => {
   const KEY = 'recentContacts';
-  const MAX = 5;
+  const MAX = 25;
 
   function normalizeUrl(url) {
     if (!url || typeof url !== 'string') return '';

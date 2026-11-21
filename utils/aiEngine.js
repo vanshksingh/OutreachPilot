@@ -1649,6 +1649,7 @@ const AiEngine = (() => {
       customPrompt = '',
       extraContext = '',
       quickDraft = '',
+      webllmModel = '',
       onProgress,
       onChunk
     }) {
@@ -1704,8 +1705,10 @@ const AiEngine = (() => {
           throw new Error('WebGPU is not supported or not enabled in your browser. Deep with WebLLM requires WebGPU.');
         }
 
-        // Automatically download / initialize the 0.5B Deep model if not already ready
-        const engine = await getOrInitWebLlmEngine(DEEP_WEBLLM_MODEL, onProgress);
+        // Reuse user's configured WebLLM model if available; fallback to dedicated 0.5B model
+        const configuredModel = (webllmModel || user?.webllmModel || '').trim();
+        const targetModel = configuredModel || DEEP_WEBLLM_MODEL;
+        const engine = await getOrInitWebLlmEngine(targetModel, onProgress);
 
         let text = '';
         if (typeof onChunk === 'function') {

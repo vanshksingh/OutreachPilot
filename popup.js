@@ -134,7 +134,9 @@ function initModals() {
     document.documentElement.classList.add('modal-open', 'view-settings');
     settingsModal?.classList.remove('hidden');
     syncPopupHeight(true);
+    resetSettingsAccordion();
     renderGoalsManager();
+    updateDeepSettingsAvailability();
   });
 
   document.getElementById('close-settings-modal')?.addEventListener('click', () => {
@@ -164,8 +166,12 @@ function initGoalRow() {
   });
 }
 
-function getEnabledGoals() {
+function getEnabledGoals(engineMode = currentEngineMode) {
   const defaults = (goalsConfig.defaults || []).filter(g => g.enabled !== false);
+  if (engineMode === 'free') {
+    // Custom goals are restricted to WebLLM and Claude
+    return defaults;
+  }
   const custom = (goalsConfig.custom || []).filter(g => g.enabled !== false && g.label && g.label.trim().length > 0);
   return [...defaults, ...custom];
 }
@@ -174,7 +180,7 @@ function renderFrontGoals() {
   const container = document.getElementById('type-chips');
   if (!container) return;
 
-  const enabled = getEnabledGoals();
+  const enabled = getEnabledGoals(currentEngineMode);
   container.innerHTML = '';
 
   if (enabled.length === 0) {
@@ -185,15 +191,12 @@ function renderFrontGoals() {
     return;
   }
 
-  const exists = enabled.some(g => g.id === activeGoalId);
-  if (!exists) {
-    activeGoalId = enabled[0].id;
-  }
+  const activeData = getActiveGoalData();
 
   enabled.forEach(goal => {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = `goal-btn${goal.id === activeGoalId ? ' active' : ''}`;
+    btn.className = `goal-btn${goal.id === activeData.id ? ' active' : ''}`;
     btn.dataset.id = goal.id;
     btn.dataset.value = goal.label;
     btn.title = goal.prompt || goal.placeholder || goal.label;
@@ -203,9 +206,10 @@ function renderFrontGoals() {
 }
 
 function getActiveGoalData() {
-  const all = [...(goalsConfig.defaults || []), ...(goalsConfig.custom || [])];
-  const found = all.find(g => g.id === activeGoalId);
+  const available = getEnabledGoals(currentEngineMode);
+  const found = available.find(g => g.id === activeGoalId);
   if (found) return { id: found.id, label: found.label, prompt: found.prompt || '' };
+  if (available.length > 0) return { id: available[0].id, label: available[0].label, prompt: available[0].prompt || '' };
   return { id: 'networking', label: 'Networking', prompt: '' };
 }
 
@@ -215,7 +219,7 @@ function getActiveGoal() {
 
 function setActiveGoal(goalValue) {
   const norm = String(goalValue || '').toLowerCase().replace(/[^a-z]/g, '');
-  const enabled = getEnabledGoals();
+  const enabled = getEnabledGoals(currentEngineMode);
   const matched = enabled.find(g => {
     const gNorm = g.label.toLowerCase().replace(/[^a-z]/g, '');
     return gNorm === norm || gNorm.includes(norm) || norm.includes(gNorm);
@@ -236,9 +240,18 @@ function renderGoalsManager() {
   const listEl = document.getElementById('goals-manager-list');
   const countBadge = document.getElementById('custom-goals-count');
   const addBtn = document.getElementById('add-custom-goal-btn');
+  const subtitleEl = document.getElementById('goals-settings-subtitle');
+  const noticeEl = document.getElementById('goals-engine-notice');
   if (!listEl) return;
 
+  const defaultEnabledCount = (goalsConfig.defaults || []).filter(g => g.enabled !== false).length;
   const customCount = (goalsConfig.custom || []).length;
+  if (subtitleEl) {
+    subtitleEl.textContent = `${defaultEnabledCount} default enabled · ${customCount} custom`;
+  }
+  if (noticeEl) {
+    noticeEl.classList.toggle('hidden', currentEngineMode !== 'free');
+  }
   if (countBadge) {
     countBadge.textContent = `${customCount} / 4 Custom`;
   }
@@ -277,12 +290,14 @@ function renderGoalsManager() {
 
   (goalsConfig.custom || []).forEach((goal, idx) => {
     const card = document.createElement('div');
-    card.className = 'goal-manage-card custom-card';
+    const isLite = currentEngineMode === 'free';
+    card.className = `goal-manage-card custom-card${isLite ? ' muted-on-lite' : ''}`;
     card.innerHTML = `
       <div class="goal-manage-top">
         <div class="goal-manage-title-wrap">
           <input type="text" class="field-input goal-name-input" maxlength="10" value="${esc(goal.label)}" placeholder="Goal label">
           <span class="goal-char-counter">${(goal.label || '').length}/10</span>
+          ${isLite ? '<span style="font-size: 8.5px; padding: 1px 5px; border-radius: 3px; background: rgba(245, 158, 11, 0.12); color: var(--warning, #f59e0b); font-weight: 600;">Neural Only</span>' : ''}
         </div>
         <div class="goal-actions-right">
           <label class="switch" title="Toggle visibility on main view">
@@ -598,7 +613,7 @@ async function handleQuickGenerate() {
 
     if (result.wasFallback) {
       renderMessage(sanitizedResult, 'free');
-      showCurrentStatus(`${result.fallbackReason || 'WebLLM unavailable'}. Switched to Free Local AI.`, 'info');
+      showCurrentStatus(`${result.fallbackReason || 'WebLLM unavailable'}. Switched to Lite Engine.`, 'info');
     } else if (!startedStreaming || engineMode === 'free') {
       renderMessage(sanitizedResult, result.engineUsed || engineMode);
     } else {
@@ -612,14 +627,22 @@ async function handleQuickGenerate() {
 
     syncPopupHeight(false);
 
+    const actualEngine = result.engineUsed || engineMode;
     await Cache.addContact({
       profileUrl: currentProfile.profileUrl || '',
+      avatarUrl: currentProfile.avatarUrl || '',
       name: currentProfile.name || 'Unknown',
       headline: currentProfile.headline || '',
       company: currentProfile.currentCompany || '',
+      goal: getActiveGoal(),
+      engine: actualEngine,
       message: sanitizedResult,
       timestamp: Date.now()
     });
+
+    if (settings.autoCopyDrafts === true) {
+      await copyToClipboardWithFeedback(sanitizedResult);
+    }
 
     currentQuickDraft = sanitizedResult;
     draftState = 'quick_draft';
@@ -756,6 +779,7 @@ async function handleDeepUpgrade() {
       customPrompt: inputs.customPrompt,
       extraContext: inputs.extraContext,
       quickDraft: previousDraft,
+      webllmModel: settings.webllmModel || '',
       onProgress: (report) => {
         if (report?.text) {
           showCurrentStatus(report.text);
@@ -792,12 +816,19 @@ async function handleDeepUpgrade() {
 
     await Cache.addContact({
       profileUrl: (inputs.prospect && inputs.prospect.profileUrl) || (currentProfile && currentProfile.profileUrl) || '',
+      avatarUrl: (inputs.prospect && inputs.prospect.avatarUrl) || (currentProfile && currentProfile.avatarUrl) || '',
       name: (inputs.prospect && inputs.prospect.name) || (currentProfile && currentProfile.name) || 'Unknown',
       headline: (inputs.prospect && inputs.prospect.headline) || (currentProfile && currentProfile.headline) || '',
       company: (inputs.prospect && inputs.prospect.currentCompany) || (currentProfile && currentProfile.currentCompany) || '',
+      goal: inputs.messageType || getActiveGoal(),
+      engine: config.provider, // strictly actual deep provider: 'claude' or 'web_llm'
       message: result.text,
       timestamp: Date.now()
     });
+
+    if (settings.autoCopyDrafts === true) {
+      await copyToClipboardWithFeedback(result.text);
+    }
 
     showCurrentStatus(`Upgraded with ${providerName}!`, 'success');
   } catch (err) {
@@ -1496,34 +1527,100 @@ function updateHeaderStatusBadge(engineMode) {
     badge.textContent = 'WebLLM';
     badge.className = 'engine-status-badge mode-webllm';
   } else {
-    badge.textContent = 'Free AI';
+    badge.textContent = 'Lite Engine';
     badge.className = 'engine-status-badge mode-free';
   }
 }
 
 function updateEngineSettingsVisibility(engineMode) {
   const isNeuralEngine = (engineMode === 'web_llm' || engineMode === 'claude');
-  const claudeBox = document.getElementById('claude-config-box');
-  const webllmBox = document.getElementById('webllm-config-box');
   const promptInputWrap = document.getElementById('persona-input-wrap');
   const freeNotice = document.getElementById('free-mode-custom-notice');
   const promptRow = document.getElementById('prompt-input-row');
 
-  // Only show the text input and send button in webllm and claude versions
+  // Only show the extra context text input and send button in webllm and claude versions
   if (promptRow) {
     promptRow.classList.toggle('hidden', !isNeuralEngine);
     syncPopupHeight(false);
   }
 
-  if (claudeBox) claudeBox.classList.toggle('hidden', engineMode !== 'claude');
-  if (webllmBox) {
-    webllmBox.classList.toggle('hidden', engineMode !== 'web_llm');
-    if (engineMode === 'web_llm') {
-      checkWebLlmModelStatus();
-    }
-  }
-  if (promptInputWrap) promptInputWrap.classList.toggle('hidden', !isNeuralEngine);
+  if (promptInputWrap) promptInputWrap.classList.toggle('hidden', false);
   if (freeNotice) freeNotice.classList.toggle('hidden', isNeuralEngine);
+}
+
+function updateDeepSettingsAvailability() {
+  const subtitleEl = document.getElementById('deep-upgrade-settings-subtitle');
+  const summaryEl = document.getElementById('deep-matrix-summary');
+  if (!subtitleEl) return;
+
+  const quickEngine = currentEngineMode || 'free';
+  const apiKey = (document.getElementById('api-key')?.value || '').trim();
+  const hasClaudeKey = Boolean(apiKey);
+
+  let statusText = '';
+  let detailHtml = '';
+
+  if (quickEngine === 'free') {
+    if (hasClaudeKey) {
+      statusText = 'Available · Claude';
+      detailHtml = 'Upgrades initial Lite Engine drafts using <strong>Anthropic Claude 3.5 Haiku</strong> cloud AI.';
+    } else {
+      statusText = 'Available · WebLLM';
+      detailHtml = 'Upgrades initial Lite Engine drafts using <strong>On-Device WebLLM</strong> via WebGPU. Reuses your configured model or the 0.5B fallback.';
+    }
+  } else if (quickEngine === 'web_llm') {
+    if (hasClaudeKey) {
+      statusText = 'Available · Claude';
+      detailHtml = 'Upgrades WebLLM local drafts to <strong>Anthropic Claude 3.5 Haiku</strong> cloud AI.';
+    } else {
+      statusText = 'Configure Claude to enable Deep';
+      detailHtml = 'To upgrade beyond WebLLM, add an <strong>Anthropic API key</strong> in Provider configuration.';
+    }
+  } else {
+    // claude
+    statusText = 'Already using Claude';
+    detailHtml = 'Quick generation is already running on <strong>Claude 3.5 Haiku</strong>. Deep Upgrade is not needed.';
+  }
+
+  subtitleEl.textContent = statusText;
+  if (summaryEl) {
+    summaryEl.innerHTML = detailHtml;
+  }
+}
+
+function initSettingsAccordion() {
+  const items = document.querySelectorAll('.settings-accordion-item');
+  items.forEach(item => {
+    const header = item.querySelector('.settings-accordion-header');
+    header?.addEventListener('click', (e) => {
+      if (e.target.closest('button, input, select, a') && !e.target.closest('.settings-accordion-header')) {
+        return;
+      }
+      const isExpanded = item.classList.contains('expanded');
+      items.forEach(it => {
+        it.classList.remove('expanded');
+        it.querySelector('.settings-accordion-header')?.setAttribute('aria-expanded', 'false');
+      });
+      if (!isExpanded) {
+        item.classList.add('expanded');
+        header.setAttribute('aria-expanded', 'true');
+      }
+    });
+
+    header?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        header.click();
+      }
+    });
+  });
+}
+
+function resetSettingsAccordion() {
+  document.querySelectorAll('.settings-accordion-item').forEach(it => {
+    it.classList.remove('expanded');
+    it.querySelector('.settings-accordion-header')?.setAttribute('aria-expanded', 'false');
+  });
 }
 
 let autoSaveTimer = null;
@@ -1543,11 +1640,14 @@ async function autoSaveSettings() {
   const webllmModel = (document.getElementById('webllm-model-select')?.value || AiEngine.DEFAULT_WEBLLM_MODEL).trim();
   const autoGenToggle = document.getElementById('auto-generate-toggle');
   const autoGenerateOnPopupOpen = autoGenToggle ? autoGenToggle.checked : true;
+  const autoCopyToggle = document.getElementById('auto-copy-toggle');
+  const autoCopyDrafts = autoCopyToggle ? autoCopyToggle.checked : false;
 
   applyTheme(appTheme);
   updateHeaderStatusBadge(engineMode);
   updateEngineSettingsVisibility(engineMode);
   updateDeepButtonVisibility();
+  updateDeepSettingsAvailability();
 
   await new Promise(r => chrome.storage.local.set({
     engineMode,
@@ -1557,21 +1657,64 @@ async function autoSaveSettings() {
     webllmModel,
     goalsConfig,
     activeGoalId,
-    autoGenerateOnPopupOpen
+    autoGenerateOnPopupOpen,
+    autoCopyDrafts
   }, r));
 
   renderFrontGoals();
+  renderGoalsManager();
 }
 
 function initSettingsEvents() {
+  initSettingsAccordion();
+
   document.getElementById('auto-generate-toggle')?.addEventListener('change', (e) => {
     chrome.storage.local.set({ autoGenerateOnPopupOpen: e.target.checked });
   });
+
+  document.getElementById('auto-copy-toggle')?.addEventListener('change', (e) => {
+    chrome.storage.local.set({ autoCopyDrafts: e.target.checked });
+  });
+
   document.getElementById('validate-btn')?.addEventListener('click', handleValidateApiKey);
   document.getElementById('api-key')?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') handleValidateApiKey();
   });
-  document.getElementById('api-key')?.addEventListener('input', scheduleAutoSave);
+  document.getElementById('api-key')?.addEventListener('input', () => {
+    const key = (document.getElementById('api-key')?.value || '').trim();
+    document.getElementById('remove-key-btn')?.classList.toggle('hidden', !key);
+    updateDeepSettingsAvailability();
+    updateDeepButtonVisibility();
+    scheduleAutoSave();
+  });
+
+  // Toggle API key visibility (show / hide password)
+  const keyInput = document.getElementById('api-key');
+  const toggleKeyBtn = document.getElementById('toggle-key-visibility');
+  toggleKeyBtn?.addEventListener('click', () => {
+    if (!keyInput) return;
+    const isPassword = keyInput.type === 'password';
+    keyInput.type = isPassword ? 'text' : 'password';
+    toggleKeyBtn.querySelector('.eye-svg')?.classList.toggle('hidden', isPassword);
+    toggleKeyBtn.querySelector('.eye-off-svg')?.classList.toggle('hidden', !isPassword);
+  });
+
+  // Remove API key
+  document.getElementById('remove-key-btn')?.addEventListener('click', async () => {
+    if (!confirm('Remove saved Anthropic API key?')) return;
+    if (keyInput) keyInput.value = '';
+    await chrome.storage.local.remove('userApiKey');
+    document.getElementById('remove-key-btn')?.classList.add('hidden');
+    const statusEl = document.getElementById('key-validation-status');
+    if (statusEl) {
+      statusEl.textContent = 'API key removed.';
+      statusEl.className = 'key-validation-status';
+      statusEl.classList.remove('hidden');
+    }
+    updateDeepSettingsAvailability();
+    updateDeepButtonVisibility();
+  });
+
   document.getElementById('custom-prompt')?.addEventListener('input', scheduleAutoSave);
 
   // WebLLM Model selection & Download events
@@ -1607,56 +1750,83 @@ function initSettingsEvents() {
       currentEngineMode = btn.dataset.engine;
       updateEngineSettingsVisibility(currentEngineMode);
       updateHeaderStatusBadge(currentEngineMode);
+      updateDeepSettingsAvailability();
+      updateDeepButtonVisibility();
+      renderFrontGoals();
+      renderGoalsManager();
       autoSaveSettings();
     });
   }
 
-  // Storage management
-  document.getElementById('clear-cache-btn')?.addEventListener('click', async () => {
+  // Storage management:
+  // 1. Clear History
+  document.getElementById('clear-history-btn')?.addEventListener('click', async () => {
+    if (!confirm('Are you sure you want to delete all saved outreach history? This cannot be undone.')) return;
     await Cache.clearContacts();
-    showStatusBanner('settings-save-status', 'Recent contacts cache cleared.', 'success');
+    renderRecentContacts();
+    showStatusBanner('settings-save-status', 'Outreach history cleared.', 'success');
   });
 
-  document.getElementById('reset-profile-btn')?.addEventListener('click', async () => {
-    if (confirm('Are you sure you want to reset your saved profile and resume context?')) {
-      const res = await new Promise(resolve => {
-        chrome.runtime.sendMessage({ type: 'RESET_PROFILE' }, resolve);
-      });
-      if (!res?.success) {
-        showStatusBanner('settings-save-status', res?.error || 'Failed to reset profile.', 'error');
-        return;
-      }
-      const nameInput = document.getElementById('user-name');
-      const bioInput = document.getElementById('user-bio');
-      const urlInput = document.getElementById('user-linkedin-url');
-      const resumeInput = document.getElementById('resume-link');
-      const jsonSection = document.getElementById('resume-json-section');
-      const diffCard = document.getElementById('diff-alert-card');
-      const diffList = document.getElementById('diff-items-list');
-      const parsedFields = document.getElementById('parsed-fields');
-      const rawText = document.getElementById('raw-extracted-text');
-      const rawEditor = document.getElementById('raw-json-editor');
-      const fileLabel = document.getElementById('file-label');
-      const dropArea = document.getElementById('file-upload-area');
-      const linkEl = document.getElementById('open-user-linkedin-link');
-
-      if (nameInput) nameInput.value = '';
-      if (bioInput) bioInput.value = '';
-      if (urlInput) urlInput.value = '';
-      if (resumeInput) resumeInput.value = '';
-      if (fileLabel) fileLabel.textContent = 'Choose PDF Resume or Drag Here';
-      if (dropArea) dropArea.classList.remove('has-file');
-      if (parsedFields) parsedFields.innerHTML = '';
-      if (rawText) rawText.value = '';
-      if (rawEditor) rawEditor.value = '';
-      if (diffList) diffList.innerHTML = '';
-      if (jsonSection) jsonSection.classList.add('hidden');
-      if (diffCard) diffCard.classList.add('hidden');
-      if (linkEl) linkEl.classList.add('hidden');
-
-      chrome.action?.setBadgeText?.({ text: '' });
-      showStatusBanner('settings-save-status', 'Stored profile and resume context reset.', 'success');
+  // 2. Clear Model Cache
+  document.getElementById('clear-cache-btn')?.addEventListener('click', async () => {
+    if (!confirm('Are you sure you want to clear cached WebLLM neural model weights from browser storage?')) return;
+    try {
+      await AiEngine.deleteModelCache();
+      checkWebLlmModelStatus();
+      showStatusBanner('settings-save-status', 'WebLLM model cache cleared.', 'success');
+    } catch (err) {
+      showStatusBanner('settings-save-status', `Error clearing cache: ${err.message}`, 'error');
     }
+  });
+
+  // 3. Reset All Settings
+  document.getElementById('reset-profile-btn')?.addEventListener('click', async () => {
+    if (!confirm('Reset all Hubloop settings to defaults?\n\nThis will restore default engine, workflow options, goals, persona, and theme, and remove your saved Claude API key.\n\nOutreach history and downloaded model cache will NOT be deleted.')) {
+      return;
+    }
+    currentEngineMode = 'free';
+    currentTheme = 'pastel';
+    goalsConfig.defaults = JSON.parse(JSON.stringify(DEFAULT_GOALS));
+    goalsConfig.custom = [];
+    activeGoalId = 'networking';
+
+    await chrome.storage.local.set({
+      engineMode: 'free',
+      appTheme: 'pastel',
+      autoGenerateOnPopupOpen: true,
+      autoCopyDrafts: false,
+      customPrompt: '',
+      userApiKey: '',
+      goalsConfig,
+      activeGoalId
+    });
+
+    // Reset UI controls
+    applyTheme('pastel');
+    updateHeaderStatusBadge('free');
+    updateEngineSettingsVisibility('free');
+    document.querySelectorAll('.engine-card-btn').forEach(b => {
+      b.classList.toggle('active', b.dataset.engine === 'free');
+    });
+    document.querySelectorAll('.theme-btn').forEach(b => {
+      b.classList.toggle('active', b.dataset.theme === 'pastel');
+    });
+    const autoGenToggle = document.getElementById('auto-generate-toggle');
+    if (autoGenToggle) autoGenToggle.checked = true;
+    const autoCopyToggle = document.getElementById('auto-copy-toggle');
+    if (autoCopyToggle) autoCopyToggle.checked = false;
+    const customPromptEl = document.getElementById('custom-prompt');
+    if (customPromptEl) customPromptEl.value = '';
+    const keyInput = document.getElementById('api-key');
+    if (keyInput) keyInput.value = '';
+    document.getElementById('remove-key-btn')?.classList.add('hidden');
+    document.getElementById('key-validation-status')?.classList.add('hidden');
+
+    renderFrontGoals();
+    renderGoalsManager();
+    updateDeepSettingsAvailability();
+    updateDeepButtonVisibility();
+    showStatusBanner('settings-save-status', 'All settings restored to defaults.', 'success');
   });
 }
 
@@ -1845,58 +2015,210 @@ async function renderRecentContacts() {
   contacts.forEach((c, i) => listEl.appendChild(buildContactCard(c, i)));
 }
 
+const AVATAR_PALETTE = [
+  '#0D9488', // Teal
+  '#2563EB', // Blue
+  '#7C3AED', // Violet
+  '#DB2777', // Pink
+  '#EA580C', // Orange
+  '#059669', // Emerald
+  '#4F46E5', // Indigo
+  '#D97706'  // Amber
+];
+
+function getDeterministicAvatarColor(identifier) {
+  let hash = 0;
+  const str = String(identifier || 'Hubloop');
+  for (let i = 0; i < str.length; i++) {
+    hash = (hash << 5) - hash + str.charCodeAt(i);
+    hash |= 0;
+  }
+  const index = Math.abs(hash) % AVATAR_PALETTE.length;
+  return AVATAR_PALETTE[index];
+}
+
+function getInitials(name) {
+  const clean = String(name || '').trim().replace(/[^a-zA-Z\s]/g, '');
+  const parts = clean.split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '?';
+  if (parts.length === 1) return parts[0].substring(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+function isValidLinkedInProfileUrl(url) {
+  if (!url || typeof url !== 'string') return false;
+  try {
+    const u = new URL(url);
+    if (u.protocol !== 'https:') return false;
+    const host = u.hostname.toLowerCase();
+    if (host !== 'linkedin.com' && host !== 'www.linkedin.com' && !host.endsWith('.linkedin.com')) return false;
+    return /^\/in\/[^/]+/i.test(u.pathname);
+  } catch (_) {
+    return false;
+  }
+}
+
+function formatRelativeTime(ts) {
+  if (!ts) return 'Recently';
+  const diffSec = Math.floor((Date.now() - Number(ts)) / 1000);
+  if (diffSec < 60) return 'Just now';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+  if (diffSec < 172800) return 'Yesterday';
+  return new Date(ts).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
+function getEngineLabel(engine) {
+  if (engine === 'free') return 'Lite Engine';
+  if (engine === 'web_llm') return 'WebLLM';
+  if (engine === 'claude') return 'Claude';
+  return '';
+}
+
 function buildContactCard(contact, idx) {
   const card = document.createElement('div');
   card.className = 'contact-card';
-  const date = contact.timestamp ? new Date(contact.timestamp).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : 'Recently';
-  const preview = (contact.message || '').substring(0, 110) + ((contact.message || '').length > 110 ? '...' : '');
+  const timeStr = formatRelativeTime(contact.timestamp);
+  const preview = (contact.message || '').substring(0, 120) + ((contact.message || '').length > 120 ? '...' : '');
+  const avatarColor = getDeterministicAvatarColor(contact.profileUrl || contact.name || idx);
+  const initials = getInitials(contact.name || 'User');
+  const validUrl = isValidLinkedInProfileUrl(contact.profileUrl) ? contact.profileUrl : null;
+  const engineLabel = getEngineLabel(contact.engine);
+  const goalLabel = contact.goal || '';
+
+  // Avatar HTML
+  let avatarHtml = '';
+  if (contact.avatarUrl && typeof contact.avatarUrl === 'string') {
+    avatarHtml = `
+      <div class="history-avatar-wrap">
+        <img src="${esc(contact.avatarUrl)}" class="history-avatar-img" alt="" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='flex';" />
+        <div class="history-avatar-placeholder" style="background-color: ${avatarColor}; display: none;">${esc(initials)}</div>
+      </div>
+    `;
+  } else {
+    avatarHtml = `
+      <div class="history-avatar-wrap">
+        <div class="history-avatar-placeholder" style="background-color: ${avatarColor}; display: flex;">${esc(initials)}</div>
+      </div>
+    `;
+  }
+
+  // Name HTML (Clickable when valid LinkedIn URL exists)
+  let nameHtml = '';
+  if (validUrl) {
+    nameHtml = `
+      <a href="${esc(validUrl)}" target="_blank" rel="noopener noreferrer" class="contact-name-link" title="Open LinkedIn Profile">
+        <span>${esc(contact.name || 'Unknown')}</span>
+        <svg class="external-link-icon" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+          <polyline points="15 3 21 3 21 9"></polyline>
+          <line x1="10" y1="14" x2="21" y2="3"></line>
+        </svg>
+      </a>
+    `;
+  } else {
+    nameHtml = `<span class="contact-name-static">${esc(contact.name || 'Unknown')}</span>`;
+  }
+
+  // Meta subtitle (Headline & Company)
+  let metaStr = '';
+  if (contact.headline && contact.company && !contact.headline.toLowerCase().includes(contact.company.toLowerCase())) {
+    metaStr = `${contact.headline} · ${contact.company}`;
+  } else {
+    metaStr = contact.headline || contact.company || '';
+  }
+
+  // Badges HTML
+  let badgesHtml = '';
+  if (goalLabel || engineLabel) {
+    badgesHtml = `
+      <div class="history-badges-row">
+        ${goalLabel ? `<span class="history-badge history-badge-goal">${esc(goalLabel)}</span>` : ''}
+        ${engineLabel ? `<span class="history-badge history-badge-engine">${esc(engineLabel)}</span>` : ''}
+      </div>
+    `;
+  }
 
   card.innerHTML = `
     <div class="contact-header">
+      ${avatarHtml}
       <div class="contact-info">
-        <div class="contact-name">${esc(contact.name || 'Unknown')}</div>
-        <div class="contact-meta">${esc(contact.headline || contact.company || '')}</div>
+        <div class="contact-name-wrap">${nameHtml}</div>
+        ${metaStr ? `<div class="contact-meta">${esc(metaStr)}</div>` : ''}
       </div>
-      <div class="contact-date">${esc(date)}</div>
+      <div class="contact-date">${esc(timeStr)}</div>
     </div>
+    ${badgesHtml}
     <div class="contact-message-preview" id="prev-${idx}">${esc(preview)}</div>
     <div class="contact-message-full hidden" id="full-${idx}">${esc(contact.message || '')}</div>
     <div class="contact-actions">
-      <button class="btn-link" id="expand-${idx}">Show full message</button>
-      <button class="btn-copy-history" id="copy-c-${idx}" title="Copy to clipboard" aria-label="Copy to clipboard">
-        <svg class="copy-svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-        <svg class="check-svg hidden" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
+      <button type="button" class="btn-copy-history" id="copy-c-${idx}" title="Copy to clipboard" aria-label="Copy draft">
+        <svg class="copy-svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+        <svg class="check-svg hidden" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
         <span class="copy-label">Copy</span>
       </button>
-    </div>`;
+      <button type="button" class="btn-expand-history" id="expand-${idx}">View draft ⌄</button>
+    </div>
+  `;
 
-  card.querySelector(`#expand-${idx}`)?.addEventListener('click', () => {
-    const isHidden = card.querySelector(`#full-${idx}`)?.classList.contains('hidden');
-    card.querySelector(`#prev-${idx}`)?.classList.toggle('hidden', isHidden);
-    card.querySelector(`#full-${idx}`)?.classList.toggle('hidden', !isHidden);
+  // Expand / collapse draft handler
+  card.querySelector(`#expand-${idx}`)?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const prevEl = card.querySelector(`#prev-${idx}`);
+    const fullEl = card.querySelector(`#full-${idx}`);
+    const isHidden = fullEl?.classList.contains('hidden');
+    prevEl?.classList.toggle('hidden', isHidden);
+    fullEl?.classList.toggle('hidden', !isHidden);
     const expBtn = card.querySelector(`#expand-${idx}`);
-    if (expBtn) expBtn.textContent = isHidden ? 'Show less' : 'Show full message';
+    if (expBtn) expBtn.textContent = isHidden ? 'Show less ⌃' : 'View draft ⌄';
   });
 
-  card.querySelector(`#copy-c-${idx}`)?.addEventListener('click', async () => {
-    await navigator.clipboard.writeText(contact.message || '').catch(() => { });
+  // Copy handler with 1.2s checkmark feedback
+  card.querySelector(`#copy-c-${idx}`)?.addEventListener('click', async (e) => {
+    e.stopPropagation();
     const btn = card.querySelector(`#copy-c-${idx}`);
     if (!btn) return;
     const copySvg = btn.querySelector('.copy-svg');
     const checkSvg = btn.querySelector('.check-svg');
     const label = btn.querySelector('.copy-label');
 
-    btn.classList.add('copied');
-    if (copySvg) copySvg.classList.add('hidden');
-    if (checkSvg) checkSvg.classList.remove('hidden');
-    if (label) label.textContent = 'Copied!';
+    let copied = false;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(contact.message || '');
+        copied = true;
+      } else {
+        throw new Error('Clipboard API unavailable');
+      }
+    } catch (_) {
+      try {
+        const dummy = document.createElement('textarea');
+        dummy.value = contact.message || '';
+        document.body.appendChild(dummy);
+        dummy.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(dummy);
+      } catch (err) {
+        copied = false;
+      }
+    }
 
-    setTimeout(() => {
-      btn.classList.remove('copied');
-      if (copySvg) copySvg.classList.remove('hidden');
-      if (checkSvg) checkSvg.classList.add('hidden');
-      if (label) label.textContent = 'Copy';
-    }, 1800);
+    if (copied) {
+      btn.classList.add('copied');
+      if (copySvg) copySvg.classList.add('hidden');
+      if (checkSvg) checkSvg.classList.remove('hidden');
+      if (label) label.textContent = 'Copied!';
+
+      clearTimeout(btn._timer);
+      btn._timer = setTimeout(() => {
+        btn.classList.remove('copied');
+        if (copySvg) copySvg.classList.remove('hidden');
+        if (checkSvg) checkSvg.classList.add('hidden');
+        if (label) label.textContent = 'Copy';
+      }, 1200);
+    } else {
+      showCurrentStatus('Failed to copy contact draft.', 'error');
+    }
   });
 
   return card;
@@ -1992,38 +2314,64 @@ function updateCharCount() {
   if (countEl) countEl.textContent = `${len} chars`;
 }
 
+let copyBtnTimer = null;
+
+async function copyToClipboardWithFeedback(text) {
+  if (!text) return false;
+  let copied = false;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      copied = true;
+    } else {
+      throw new Error('Clipboard API unavailable');
+    }
+  } catch (_) {
+    try {
+      const textarea = document.getElementById('generated-message');
+      if (textarea) {
+        textarea.select();
+        copied = document.execCommand('copy');
+      }
+    } catch (err) {
+      copied = false;
+    }
+  }
+
+  const btn = document.getElementById('copy-btn');
+  if (copied) {
+    if (btn) {
+      const copySvg = btn.querySelector('.copy-svg');
+      const checkSvg = btn.querySelector('.check-svg');
+      const textSpan = btn.querySelector('#copy-btn-text');
+
+      clearTimeout(copyBtnTimer);
+      btn.classList.add('copied');
+      btn.title = 'Copied!';
+      if (copySvg) copySvg.classList.add('hidden');
+      if (checkSvg) checkSvg.classList.remove('hidden');
+      if (textSpan) textSpan.textContent = 'Copied!';
+
+      copyBtnTimer = setTimeout(() => {
+        btn.classList.remove('copied');
+        btn.title = 'Copy to clipboard';
+        if (copySvg) copySvg.classList.remove('hidden');
+        if (checkSvg) checkSvg.classList.add('hidden');
+        if (textSpan) textSpan.textContent = 'Copy';
+      }, 1200);
+    }
+    return true;
+  } else {
+    showCurrentStatus('Failed to copy to clipboard.', 'error');
+    return false;
+  }
+}
+
 async function handleCopy() {
   const textarea = document.getElementById('generated-message');
   const text = textarea ? textarea.value : '';
   if (!text) return;
-
-  try {
-    await navigator.clipboard.writeText(text);
-  } catch (_) {
-    textarea.select();
-    document.execCommand('copy');
-  }
-
-  const btn = document.getElementById('copy-btn');
-  if (btn) {
-    const copySvg = btn.querySelector('.copy-svg');
-    const checkSvg = btn.querySelector('.check-svg');
-    const textSpan = btn.querySelector('#copy-btn-text');
-
-    btn.classList.add('copied');
-    btn.title = 'Copied!';
-    if (copySvg) copySvg.classList.add('hidden');
-    if (checkSvg) checkSvg.classList.remove('hidden');
-    if (textSpan) textSpan.textContent = 'Copied!';
-
-    setTimeout(() => {
-      btn.classList.remove('copied');
-      btn.title = 'Copy to clipboard';
-      if (copySvg) copySvg.classList.remove('hidden');
-      if (checkSvg) checkSvg.classList.add('hidden');
-      if (textSpan) textSpan.textContent = 'Copy';
-    }, 1800);
-  }
+  await copyToClipboardWithFeedback(text);
 }
 
 function showCurrentStatus(msg, type = '') {
@@ -2131,8 +2479,16 @@ async function loadStoredState() {
     autoGenToggle.checked = s.autoGenerateOnPopupOpen !== false;
   }
 
+  const autoCopyToggle = document.getElementById('auto-copy-toggle');
+  if (autoCopyToggle) {
+    autoCopyToggle.checked = s.autoCopyDrafts === true;
+  }
+
+  document.getElementById('remove-key-btn')?.classList.toggle('hidden', !s.userApiKey);
+
   renderFrontGoals();
   renderGoalsManager();
+  updateDeepSettingsAvailability();
   updateDeepButtonVisibility();
 }
 
@@ -2140,7 +2496,7 @@ function loadStoredSettings() {
   return new Promise(resolve => {
     chrome.storage.local.get([
       'appTheme', 'engineMode', 'customPrompt',
-      'userApiKey', 'webllmModel', 'autoGenerateOnPopupOpen',
+      'userApiKey', 'webllmModel', 'autoGenerateOnPopupOpen', 'autoCopyDrafts',
       'userLinkedinUrl', 'userName', 'userBio', 'resumeLink', 'resumeJson', 'resumeFileName',
       'savedProfileHash', 'selfProfileData', 'approvedProfile', 'observedProfile', 'pendingProfileUpdate', 'dismissedChanges'
     ], (res) => resolve(res || {}));

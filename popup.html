@@ -22,19 +22,10 @@
           </svg>
         </div>
         <span class="brand-title">Hubloop</span>
-        <span class="engine-status-badge" id="engine-status-badge">Free Mode</span>
+        <span class="engine-status-badge" id="engine-status-badge">Lite Engine</span>
       </div>
 
       <div class="header-actions">
-        <!-- Recent Drafts Icon Button -->
-        <button class="icon-btn" id="recent-toggle-btn" title="Recent Drafts">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="10"></circle>
-            <polyline points="12 6 12 12 16 14"></polyline>
-          </svg>
-        </button>
-
         <!-- Profile & Resume Icon Button with Notification Badge -->
         <button class="icon-btn" id="profile-toggle-btn" title="Your Profile &amp; Resume">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
@@ -43,6 +34,15 @@
             <circle cx="12" cy="7" r="4"></circle>
           </svg>
           <span class="notification-dot hidden" id="profile-dot"></span>
+        </button>
+
+        <!-- Recent Drafts Icon Button -->
+        <button class="icon-btn" id="recent-toggle-btn" title="Recent Drafts (History)">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10"></circle>
+            <polyline points="12 6 12 12 16 14"></polyline>
+          </svg>
         </button>
 
         <!-- Settings Icon Button -->
@@ -311,157 +311,320 @@
 
         <div class="modal-body">
 
-          <!-- 1. AI Generation Engine Selection -->
+          <!-- 1. Workflow Settings -->
           <div class="settings-group">
-            <div class="group-title">AI Generation Engine</div>
-            <div class="engine-cards-group" id="engine-btn-group">
-              <button type="button" class="engine-card-btn active" data-engine="free">
-                <div class="engine-card-top">
-                  <span class="engine-name">Free Local AI</span>
-                  <span class="engine-badge-pill">Rule-Based Heuristic</span>
+            <div class="group-title">Workflow</div>
+            <div class="settings-inline-list">
+              <div class="settings-inline-row" id="auto-generate-group">
+                <div class="settings-inline-info">
+                  <div class="settings-inline-label">Generate draft automatically when extension opens</div>
+                  <div class="settings-inline-desc">Generate when Hubloop opens.</div>
                 </div>
-                <div class="engine-desc">Instant, deterministic slot synthesis from profile context. 0 MB download, zero server cost, 100% private.</div>
+                <label class="switch" title="Toggle automatic generation on popup open">
+                  <input type="checkbox" id="auto-generate-toggle" checked />
+                  <span class="switch-slider"></span>
+                </label>
+              </div>
+              <div class="settings-inline-row" id="auto-copy-group">
+                <div class="settings-inline-info">
+                  <div class="settings-inline-label">Auto-copy completed drafts</div>
+                  <div class="settings-inline-desc">Copy completed drafts automatically.</div>
+                </div>
+                <label class="switch" title="Toggle automatic copying of completed drafts">
+                  <input type="checkbox" id="auto-copy-toggle" />
+                  <span class="switch-slider"></span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <!-- 2. Generation Engine Selection -->
+          <div class="settings-group">
+            <div class="group-title">Generation</div>
+            <div class="engine-cards-horizontal" id="engine-btn-group">
+              <button type="button" class="engine-card-btn active" data-engine="free">
+                <div class="engine-card-icon-wrap">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                    <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+                  </svg>
+                </div>
+                <div class="engine-card-meta">
+                  <span class="engine-name">Lite Engine</span>
+                  <span class="engine-desc-short">Built-in heuristic generation</span>
+                </div>
               </button>
 
               <button type="button" class="engine-card-btn" data-engine="web_llm">
-                <div class="engine-card-top">
-                  <span class="engine-name">Browser WebLLM</span>
-                  <span class="engine-badge-pill">On-Device WebGPU</span>
+                <div class="engine-card-icon-wrap">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="4" y="4" width="16" height="16" rx="2"></rect>
+                    <rect x="9" y="9" width="6" height="6"></rect>
+                    <line x1="9" y1="1" x2="9" y2="4"></line>
+                    <line x1="15" y1="1" x2="15" y2="4"></line>
+                    <line x1="9" y1="20" x2="9" y2="23"></line>
+                    <line x1="15" y1="20" x2="15" y2="23"></line>
+                    <line x1="20" y1="9" x2="23" y2="9"></line>
+                    <line x1="20" y1="14" x2="23" y2="14"></line>
+                    <line x1="1" y1="9" x2="4" y2="9"></line>
+                    <line x1="1" y1="14" x2="4" y2="14"></line>
+                  </svg>
                 </div>
-                <div class="engine-desc">Hardware-accelerated neural model inside Chrome. Auto-downloads and runs 100% locally on your GPU.</div>
+                <div class="engine-card-meta">
+                  <span class="engine-name">WebLLM</span>
+                  <span class="engine-desc-short">Enhanced local AI</span>
+                </div>
               </button>
 
               <button type="button" class="engine-card-btn" data-engine="claude">
-                <div class="engine-card-top">
-                  <span class="engine-name">Anthropic Claude</span>
-                  <span class="engine-badge-pill">Cloud API</span>
+                <div class="engine-card-icon-wrap">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"></path>
+                  </svg>
                 </div>
-                <div class="engine-desc">Deep semantic synthesis via Claude 3.5 Haiku using your personal Anthropic API key (BYOK).</div>
+                <div class="engine-card-meta">
+                  <span class="engine-name">Claude</span>
+                  <span class="engine-desc-short">Enhanced cloud AI</span>
+                </div>
               </button>
             </div>
           </div>
 
-          <!-- Auto-Generate on Popup Open Toggle -->
-          <div class="settings-group" id="auto-generate-group">
-            <div style="display: flex; justify-content: space-between; align-items: center;">
-              <div style="padding-right: 12px;">
-                <div class="group-title" style="margin-bottom: 2px;">Generate draft automatically when extension opens</div>
-                <div class="settings-field-hint" style="margin-bottom: 0;">
-                  Automatically generates a draft when opening the extension on an eligible LinkedIn profile or messaging page.
+          <!-- Expandable Section 1: Provider configuration -->
+          <div class="settings-accordion-item" id="provider-config-accordion">
+            <div class="settings-accordion-header" tabindex="0" role="button" aria-expanded="false">
+              <div class="settings-accordion-titles">
+                <div class="settings-accordion-title">Provider configuration</div>
+                <div class="settings-accordion-subtitle">Models, API keys and cache</div>
+              </div>
+              <svg class="settings-accordion-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </div>
+            <div class="settings-accordion-body">
+              <!-- WebLLM Setup Card -->
+              <div class="provider-sub-box" id="webllm-config-box">
+                <div class="provider-sub-title">Browser WebLLM (On-Device WebGPU)</div>
+                <div class="settings-field-hint">
+                  Runs in-browser neural models via WebGPU. Downloaded models are cached permanently in browser storage.
+                </div>
+                <div class="field-group full" style="margin-bottom: 8px;">
+                  <label class="field-label" for="webllm-model-select">Select On-Device Model</label>
+                  <div class="select-wrapper">
+                    <select id="webllm-model-select" class="field-select">
+                      <option value="Qwen2.5-0.5B-Instruct-q4f16_1-MLC">Qwen 2.5 0.5B Instruct (Fast &amp; Lightweight, ~350 MB download)</option>
+                      <option value="Qwen2.5-1.5B-Instruct-q4f16_1-MLC" selected>Qwen 2.5 1.5B Instruct (Recommended, ~980 MB download)</option>
+                      <option value="Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC">Qwen 2.5 Coder 1.5B Instruct (Tech / SWE, ~980 MB download)</option>
+                      <option value="Qwen2.5-3B-Instruct-q4f16_1-MLC">Qwen 2.5 3B Instruct (Best Quality, ~1.8 GB download)</option>
+                    </select>
+                    <svg class="select-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                      <polyline points="6 9 12 15 18 9"></polyline>
+                    </svg>
+                  </div>
+                </div>
+
+                <div class="webllm-status-card" id="webllm-status-card">
+                  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                    <span style="font-size: 10px; font-weight: 600; text-transform: uppercase; color: var(--text-3);">Model Status</span>
+                    <span class="webllm-badge" id="webllm-cache-badge">Checking...</span>
+                  </div>
+                  <div class="webllm-progress-text" id="webllm-progress-text">
+                    Ready. Models auto-download on first generation or can be pre-downloaded below.
+                  </div>
+                  <div class="webllm-progress-bar-wrap hidden" id="webllm-progress-bar-wrap">
+                    <div id="webllm-progress-bar" style="height: 100%; width: 0%; background: var(--primary); transition: width 0.2s ease;"></div>
+                  </div>
+                  <div style="display: flex; gap: 6px;">
+                    <button type="button" class="btn btn-sm btn-primary" id="webllm-download-btn" style="flex: 1;">Download / Load Model</button>
+                    <button type="button" class="btn btn-sm btn-ghost" id="webllm-clear-btn" style="color: var(--text-3); font-size: 10px;">Clear Model Cache</button>
+                  </div>
                 </div>
               </div>
-              <label class="switch" title="Toggle automatic generation on popup open">
-                <input type="checkbox" id="auto-generate-toggle" checked />
-                <span class="switch-slider"></span>
-              </label>
-            </div>
-          </div>
 
-          <!-- WebLLM In-Browser Model Setup (Shown when WebLLM selected) -->
-          <div class="settings-group hidden" id="webllm-config-box">
-            <div class="group-title">Browser WebLLM (On-Device WebGPU)</div>
-            <div class="settings-field-hint">
-              Runs in-browser neural models via WebGPU. Model downloads once and caches permanently in browser storage.
-            </div>
-
-            <div class="field-group full" style="margin-bottom: 8px;">
-              <label class="field-label" for="webllm-model-select">Select On-Device Model</label>
-              <div class="select-wrapper">
-                <select id="webllm-model-select" class="field-select">
-                  <option value="Qwen2.5-0.5B-Instruct-q4f16_1-MLC">Qwen 2.5 0.5B Instruct (Fast &amp; Lightweight, ~350 MB download)</option>
-                  <option value="Qwen2.5-1.5B-Instruct-q4f16_1-MLC" selected>Qwen 2.5 1.5B Instruct (Recommended, ~980 MB download)</option>
-                  <option value="Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC">Qwen 2.5 Coder 1.5B Instruct (Tech / SWE, ~980 MB download)</option>
-                  <option value="Qwen2.5-3B-Instruct-q4f16_1-MLC">Qwen 2.5 3B Instruct (Best Quality, ~1.8 GB download)</option>
-                </select>
-                <svg class="select-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                  <polyline points="6 9 12 15 18 9"></polyline>
-                </svg>
-              </div>
-            </div>
-
-            <div class="webllm-status-card" id="webllm-status-card" style="background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px 10px; margin-bottom: 8px;">
-              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
-                <span style="font-size: 10px; font-weight: 600; text-transform: uppercase; color: var(--text-3);">Model Status</span>
-                <span class="webllm-badge" id="webllm-cache-badge" style="font-size: 9.5px; font-weight: 600; padding: 1px 6px; border-radius: 4px; background: var(--surface); color: var(--text-2); border: 1px solid var(--border);">Checking...</span>
-              </div>
-              <div class="webllm-progress-text" id="webllm-progress-text" style="font-size: 10.5px; color: var(--text-2); line-height: 1.35; margin-bottom: 6px;">
-                Ready. Models will auto-download on first generation or can be pre-downloaded below.
-              </div>
-              <div class="webllm-progress-bar-wrap hidden" id="webllm-progress-bar-wrap" style="height: 5px; width: 100%; background: var(--surface); border-radius: 3px; overflow: hidden; margin-bottom: 6px;">
-                <div id="webllm-progress-bar" style="height: 100%; width: 0%; background: var(--primary); transition: width 0.2s ease;"></div>
-              </div>
-              <div style="display: flex; gap: 6px;">
-                <button type="button" class="btn btn-sm btn-primary" id="webllm-download-btn" style="flex: 1;">Download / Load Model</button>
-                <button type="button" class="btn btn-sm btn-ghost" id="webllm-clear-btn" style="color: var(--text-3); font-size: 10px;">Clear Cache</button>
+              <!-- Claude API Key Card -->
+              <div class="provider-sub-box" id="claude-config-box">
+                <div class="provider-sub-title">Anthropic Claude (BYOK Cloud API)</div>
+                <div class="settings-field-hint">
+                  Used for Claude Quick generation and Deep Upgrade. Stored securely on your device.
+                </div>
+                <div class="license-key-input-wrap">
+                  <input id="api-key" type="password" class="license-key-input" placeholder="sk-ant-api03-..." autocomplete="off" spellcheck="false" />
+                  <button type="button" class="btn-ghost icon-only-btn" id="toggle-key-visibility" title="Show / Hide API key" aria-label="Toggle API Key Visibility">
+                    <svg class="eye-svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                      <circle cx="12" cy="12" r="3"></circle>
+                    </svg>
+                    <svg class="eye-off-svg hidden" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path>
+                      <line x1="1" y1="1" x2="23" y2="23"></line>
+                    </svg>
+                  </button>
+                  <button type="button" class="validate-btn" id="validate-btn">Test Key</button>
+                </div>
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 4px;">
+                  <div class="key-validation-status hidden" id="key-validation-status"></div>
+                  <button type="button" class="btn-link-danger hidden" id="remove-key-btn" style="font-size: 10px; margin-left: auto;">Remove Key</button>
+                </div>
               </div>
             </div>
           </div>
 
-          <!-- Anthropic API Key Box (Shown when Claude selected) -->
-          <div class="settings-group hidden" id="claude-config-box">
-            <div class="group-title">Anthropic API Key (BYOK)</div>
-            <div class="license-key-desc" style="font-size: 10px; color: var(--text-3); margin-bottom: 5px;">
-              Bring Your Own Key. Stored securely on your device in local browser storage.
+          <!-- Expandable Section 2: Deep Upgrade -->
+          <div class="settings-accordion-item" id="deep-upgrade-accordion">
+            <div class="settings-accordion-header" tabindex="0" role="button" aria-expanded="false">
+              <div class="settings-accordion-titles">
+                <div class="settings-accordion-title">Deep Upgrade</div>
+                <div class="settings-accordion-subtitle" id="deep-upgrade-settings-subtitle">Available · WebLLM</div>
+              </div>
+              <svg class="settings-accordion-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
             </div>
-            <div class="license-key-input-wrap">
-              <input id="api-key" type="password" class="license-key-input" placeholder="sk-ant-api03-..."
-                autocomplete="off" spellcheck="false" />
-              <button class="validate-btn" id="validate-btn">Test Key</button>
+            <div class="settings-accordion-body">
+              <div class="deep-info-card">
+                <div class="deep-matrix-summary" id="deep-matrix-summary">
+                  <!-- Dynamic summary injected by JS -->
+                </div>
+                <div class="deep-reuse-note" id="deep-reuse-note" style="margin-top: 8px; font-size: 10.5px; color: var(--text-3); line-height: 1.4;">
+                  <strong>Model Reuse:</strong> When upgrading with WebLLM, Hubloop reuses your configured WebLLM model if available. If no model is configured, it falls back to the lightweight Qwen 2.5 0.5B model without overwriting your Quick settings.
+                </div>
+              </div>
             </div>
-            <div class="key-validation-status hidden" id="key-validation-status"></div>
           </div>
 
-          <!-- Color Palette Themes -->
+          <!-- 3. Outreach -->
+          <div class="settings-group" style="margin-bottom: 0;">
+            <div class="group-title">Outreach</div>
+          </div>
+
+          <!-- Expandable Section 3: Outreach Goals -->
+          <div class="settings-accordion-item" id="goals-accordion">
+            <div class="settings-accordion-header" tabindex="0" role="button" aria-expanded="false">
+              <div class="settings-accordion-titles">
+                <div class="settings-accordion-title">Outreach Goals</div>
+                <div class="settings-accordion-subtitle" id="goals-settings-subtitle">4 default enabled · 0 custom</div>
+              </div>
+              <svg class="settings-accordion-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </div>
+            <div class="settings-accordion-body">
+              <div class="group-header-row" style="margin-bottom: 6px;">
+                <span style="font-size: 11px; font-weight: 500; color: var(--text-2);">Enable/disable default &amp; custom goals</span>
+                <span class="quota-badge" id="custom-goals-count">0 / 4 Custom</span>
+              </div>
+              <div class="goals-engine-notice hidden" id="goals-engine-notice" style="font-size: 10px; color: var(--warning, #f59e0b); margin-bottom: 6px; padding: 4px 8px; background: rgba(245, 158, 11, 0.1); border-radius: 4px;">
+                Custom goals require WebLLM or Claude. When Lite Engine is active, custom goals are preserved but default goals are used.
+              </div>
+              <div class="goals-manager-list" id="goals-manager-list"></div>
+              <button type="button" class="btn btn-sm btn-subtle btn-full" id="add-custom-goal-btn" style="margin-top: 8px;">
+                + Add Custom Goal (Max 10 chars)
+              </button>
+            </div>
+          </div>
+
+          <!-- Expandable Section 4: Global Persona -->
+          <div class="settings-accordion-item" id="persona-accordion">
+            <div class="settings-accordion-header" tabindex="0" role="button" aria-expanded="false">
+              <div class="settings-accordion-titles">
+                <div class="settings-accordion-title">Global Persona</div>
+                <div class="settings-accordion-subtitle" id="persona-settings-subtitle">Directive for neural AI</div>
+              </div>
+              <svg class="settings-accordion-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </div>
+            <div class="settings-accordion-body">
+              <div class="settings-field-hint" style="margin-bottom: 6px;">
+                Persistent background rule applied across messages. Available on Browser WebLLM and Anthropic Claude.
+              </div>
+              <div class="field-group full" id="persona-input-wrap" style="margin-bottom: 6px;">
+                <textarea id="custom-prompt" class="field-textarea" rows="3" placeholder="e.g. Keep under 75 words; mention I am based in London" spellcheck="false"></textarea>
+              </div>
+              <div class="settings-notice" id="free-mode-custom-notice">
+                Lite Engine uses curated deterministic heuristics. Switch to <strong>Browser WebLLM</strong> or
+                <strong>Anthropic Claude</strong> above to enable custom prompt directives and open-ended styling.
+              </div>
+            </div>
+          </div>
+
+          <!-- 4. Appearance -->
           <div class="settings-group">
-            <div class="group-title">Color Palette</div>
+            <div class="group-title">Appearance</div>
             <div class="theme-options-grid" id="theme-btn-group">
-              <button type="button" class="theme-btn active" data-theme="pastel">Soft Pastel</button>
-              <button type="button" class="theme-btn" data-theme="slate">Dark Slate</button>
-              <button type="button" class="theme-btn" data-theme="sand">Warm Paper</button>
-              <button type="button" class="theme-btn" data-theme="sage">Calm Sage</button>
-              <button type="button" class="theme-btn" data-theme="lavender">Lavender</button>
-              <button type="button" class="theme-btn" data-theme="nordic">Nordic Frost</button>
+              <button type="button" class="theme-btn active" data-theme="pastel" title="Soft Pastel" aria-label="Soft Pastel">
+                <span class="theme-swatch-circle" style="background: #F8FAFC; border: 2px solid #E2E8F0;"></span>
+                <span class="theme-label">Pastel</span>
+              </button>
+              <button type="button" class="theme-btn" data-theme="slate" title="Dark Slate" aria-label="Dark Slate">
+                <span class="theme-swatch-circle" style="background: #0B0F19; border: 2px solid #38BDF8;"></span>
+                <span class="theme-label">Slate</span>
+              </button>
+              <button type="button" class="theme-btn" data-theme="sand" title="Warm Paper" aria-label="Warm Paper">
+                <span class="theme-swatch-circle" style="background: #F5F2EB; border: 2px solid #D97706;"></span>
+                <span class="theme-label">Sand</span>
+              </button>
+              <button type="button" class="theme-btn" data-theme="sage" title="Calm Sage" aria-label="Calm Sage">
+                <span class="theme-swatch-circle" style="background: #F3F7F4; border: 2px solid #16A34A;"></span>
+                <span class="theme-label">Sage</span>
+              </button>
+              <button type="button" class="theme-btn" data-theme="lavender" title="Lavender" aria-label="Lavender">
+                <span class="theme-swatch-circle" style="background: #FAF7FD; border: 2px solid #8B5CF6;"></span>
+                <span class="theme-label">Lavender</span>
+              </button>
+              <button type="button" class="theme-btn" data-theme="nordic" title="Nordic Frost" aria-label="Nordic Frost">
+                <span class="theme-swatch-circle" style="background: #F1F5F9; border: 2px solid #0EA5E9;"></span>
+                <span class="theme-label">Nordic</span>
+              </button>
+              <button type="button" class="theme-btn" data-theme="midnight" title="Midnight" aria-label="Midnight">
+                <span class="theme-swatch-circle" style="background: #070D1B; border: 2px solid #60A5FA;"></span>
+                <span class="theme-label">Midnight</span>
+              </button>
+              <button type="button" class="theme-btn" data-theme="graphite" title="Graphite" aria-label="Graphite">
+                <span class="theme-swatch-circle" style="background: #121316; border: 2px solid #CBD5E1;"></span>
+                <span class="theme-label">Graphite</span>
+              </button>
             </div>
           </div>
 
-          <!-- 4. Goal Modes Manager -->
-          <div class="settings-group">
-            <div class="group-header-row">
-              <div class="group-title">Goal Modes (Active on Front)</div>
-              <span class="quota-badge" id="custom-goals-count">0 / 4 Custom</span>
-            </div>
-            <div class="goals-manager-list" id="goals-manager-list"></div>
-            <button type="button" class="btn btn-sm btn-subtle btn-full" id="add-custom-goal-btn">
-              + Add Custom Goal (Max 10 chars)
-            </button>
-          </div>
-
-          <!-- 5. Global Persona Directive (Neural AI Only) -->
-          <div class="settings-group" id="persona-directive-group">
-            <div class="group-title">Global Persona Directive</div>
-            <div class="settings-field-hint">
-              Persistent background rule applied across messages. Available on Browser WebLLM and Anthropic Claude.
-            </div>
-            <div class="field-group full" id="persona-input-wrap">
-              <input id="custom-prompt" type="text" class="field-input"
-                placeholder="e.g. Keep under 75 words; mention I am based in London" />
-            </div>
-            <div class="settings-notice" id="free-mode-custom-notice">
-              Free Local AI uses curated deterministic heuristics. Switch to <strong>Browser WebLLM</strong> or
-              <strong>Anthropic Claude</strong> above to enable custom prompt directives and open-ended styling.
-            </div>
-          </div>
-
-          <!-- 6. Storage & Privacy Card -->
-          <div class="settings-group">
-            <div class="privacy-card" id="privacy-settings-card">
-              <div class="group-title" style="margin-bottom: 4px;">Storage &amp; Privacy</div>
-              <div class="settings-field-hint" style="margin-bottom: 10px;">
-                All profile data and API keys reside strictly on your device in Chrome local storage.
+          <!-- 5. Storage & Privacy -->
+          <div class="settings-accordion-item" id="privacy-accordion">
+            <div class="settings-accordion-header" tabindex="0" role="button" aria-expanded="false">
+              <div class="settings-accordion-titles">
+                <div class="settings-accordion-title">Storage &amp; Privacy</div>
+                <div class="settings-accordion-subtitle">Cache, history and settings reset</div>
               </div>
-              <div style="display: flex; gap: 8px;">
-                <button type="button" class="btn btn-sm btn-secondary" id="clear-cache-btn" style="flex: 1;">Clear Recent Cache</button>
-                <button type="button" class="btn btn-sm btn-ghost" id="reset-profile-btn" style="flex: 1; color: var(--danger, #ef4444);">Reset Stored Profile</button>
+              <svg class="settings-accordion-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </div>
+            <div class="settings-accordion-body">
+              <div class="privacy-card" id="privacy-settings-card">
+                <div class="settings-field-hint" style="margin-bottom: 10px;">
+                  All profile data and API keys reside strictly on your device in Chrome local storage.
+                </div>
+                <div class="privacy-actions-list">
+                  <div class="privacy-action-row">
+                    <div class="privacy-action-info">
+                      <div class="privacy-action-title">Clear History</div>
+                      <div class="privacy-action-desc">Delete saved outreach history (up to 25 contacts).</div>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-secondary" id="clear-history-btn">Clear History</button>
+                  </div>
+                  <div class="privacy-action-row">
+                    <div class="privacy-action-info">
+                      <div class="privacy-action-title">Clear Model Cache</div>
+                      <div class="privacy-action-desc">Remove cached WebLLM neural model weights.</div>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-secondary" id="clear-cache-btn">Clear Cache</button>
+                  </div>
+                  <div class="privacy-action-row destructive">
+                    <div class="privacy-action-info">
+                      <div class="privacy-action-title" style="color: var(--danger, #ef4444);">Reset All Settings</div>
+                      <div class="privacy-action-desc">Restore defaults and remove Claude API key. Does not clear history or model cache.</div>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-danger" id="reset-profile-btn">Reset All Settings</button>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
