@@ -708,6 +708,7 @@ async function handleQuickGenerate() {
     await Cache.addContact({
       profileUrl: (currentProfile && currentProfile.profileUrl) || '',
       avatarUrl: (currentProfile && currentProfile.avatarUrl) || '',
+      bannerUrl: (currentProfile && currentProfile.bannerUrl) || '',
       name: (currentProfile && currentProfile.name) || 'Unknown',
       headline: (currentProfile && currentProfile.headline) || '',
       company: (currentProfile && currentProfile.currentCompany) || '',
@@ -908,6 +909,7 @@ async function handleDeepUpgrade() {
     await Cache.addContact({
       profileUrl: (inputs.prospect && inputs.prospect.profileUrl) || (currentProfile && currentProfile.profileUrl) || '',
       avatarUrl: (inputs.prospect && inputs.prospect.avatarUrl) || (currentProfile && currentProfile.avatarUrl) || '',
+      bannerUrl: (inputs.prospect && inputs.prospect.bannerUrl) || (currentProfile && currentProfile.bannerUrl) || '',
       name: (inputs.prospect && inputs.prospect.name) || (currentProfile && currentProfile.name) || 'Unknown',
       headline: (inputs.prospect && inputs.prospect.headline) || (currentProfile && currentProfile.headline) || '',
       company: (inputs.prospect && inputs.prospect.currentCompany) || (currentProfile && currentProfile.currentCompany) || '',
@@ -2320,6 +2322,15 @@ function buildContactCard(contact, idx) {
   const validUrl = isValidLinkedInProfileUrl(contact.profileUrl) ? contact.profileUrl : null;
   const engineLabel = getEngineLabel(contact.engine);
   const goalLabel = contact.goal || '';
+
+  if (contact.bannerUrl && isValidImageUrl(contact.bannerUrl)) {
+    card.classList.add('has-banner');
+    const cleanBanner = contact.bannerUrl.trim().startsWith('//') ? 'https:' + contact.bannerUrl.trim() : contact.bannerUrl.trim();
+    const bannerBg = document.createElement('div');
+    bannerBg.className = 'contact-banner-backdrop';
+    bannerBg.style.backgroundImage = `url("${cleanBanner.replace(/"/g, '\\"')}")`;
+    card.prepend(bannerBg);
+  }
 
   // 1. Header
   const header = document.createElement('div');

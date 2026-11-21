@@ -2587,6 +2587,8 @@ body.has-message .app {
 
 /* ── Redesigned History Cards & Slack-Style Avatars ────────────────────────── */
 .contact-card {
+  position: relative;
+  overflow: hidden;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -2598,6 +2600,28 @@ body.has-message .app {
 
 .contact-card:hover {
   border-color: var(--border-focus);
+}
+
+.contact-banner-backdrop {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 54px;
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  opacity: 0.22;
+  pointer-events: none;
+  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0.4) 75%, rgba(0, 0, 0, 0) 100%);
+  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0.4) 75%, rgba(0, 0, 0, 0) 100%);
+  z-index: 0;
+}
+
+.contact-card.has-banner .contact-header,
+.contact-card.has-banner .history-badges-row {
+  position: relative;
+  z-index: 1;
 }
 
 .contact-header {
@@ -2615,7 +2639,9 @@ body.has-message .app {
   overflow: hidden;
   flex-shrink: 0;
   position: relative;
-  border: 1px solid var(--border);
+  z-index: 1;
+  border: 1.5px solid var(--surface);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
 }
 
 .history-avatar-img {

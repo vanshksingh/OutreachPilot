@@ -1559,6 +1559,36 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
       // 3. CSS contains rotation rule on .expanded
       assert.match(css, /\.btn-expand-history\.expanded \.history-chevron\s*\{[^}]*transform:\s*rotate\(180deg\);/);
     });
+
+    it('discriminates true PFP from cover photo banner and renders subtle banner backdrop in History', () => {
+      const fs = require('fs');
+      const path = require('path');
+      const cs = fs.readFileSync(path.join(__dirname, '../content_script.js'), 'utf8');
+      const js = fs.readFileSync(path.join(__dirname, '../popup.js'), 'utf8');
+      const css = fs.readFileSync(path.join(__dirname, '../popup.css'), 'utf8');
+      const sync = fs.readFileSync(path.join(__dirname, '../utils/profileSync.js'), 'utf8');
+
+      // 1. Content script distinguishes banner vs PFP
+      assert.match(cs, /isBannerElement/, 'content_script.js must define isBannerElement');
+      assert.match(cs, /bannerUrl\s*,/, 'content_script.js scrapeProfile must return bannerUrl');
+      assert.match(cs, /profile-framedphoto/, 'content_script.js must support framed profile pictures');
+      assert.match(cs, /profile-displaybackgroundimage|profile-background/, 'content_script.js must detect background banners');
+
+      // 2. Popup renders .contact-banner-backdrop when bannerUrl is present
+      assert.match(js, /contact\.bannerUrl\s*&&\s*isValidImageUrl\(contact\.bannerUrl\)/, 'popup.js must check valid bannerUrl');
+      assert.match(js, /card\.classList\.add\(['"]has-banner['"]\)/, 'popup.js must add has-banner class');
+      assert.match(js, /bannerBg\.className = ['"]contact-banner-backdrop['"]/, 'popup.js must create contact-banner-backdrop');
+      assert.match(js, /card\.prepend\(bannerBg\)/, 'popup.js must prepend bannerBg to card');
+
+      // 3. CSS defines banner backdrop styling and text contrast preservation
+      assert.match(css, /\.contact-banner-backdrop\s*\{[^}]*position:\s*absolute/);
+      assert.match(css, /\.contact-banner-backdrop\s*\{[^}]*opacity:\s*0\.22/);
+      assert.match(css, /\.contact-card\.has-banner \.contact-header/);
+      assert.match(css, /\.contact-card\.has-banner \.history-badges-row/);
+
+      // 4. Profile sync excludes bannerUrl from fingerprinting
+      assert.match(sync, /'bannerUrl'/, 'profileSync.js excludedKeys must include bannerUrl');
+    });
   });
 
 });

@@ -644,7 +644,7 @@ const ProfileSync = (() => {
 
     // Excluded ephemeral/transient keys
     const excludedKeys = new Set([
-      'timestamp', 'time', 'avatarUrl', 'profileUrl',
+      'timestamp', 'time', 'avatarUrl', 'bannerUrl', 'profileUrl',
       'isOwnProfile', 'connectionStatus', 'connectionDegree', 'connectionReason',
       'hasConnectButton', 'hasFollowButton', 'hasPendingButton',
       'rawTitle', 'status', 'confidence', 'sectionMeta', 'savedProfileHash',

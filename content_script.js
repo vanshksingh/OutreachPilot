@@ -488,8 +488,7 @@
   function scrapeProfile() {
     const topCard = getTopCard();
 
-    // 1. Avatar (robust cascade supporting modern LinkedIn selectors & lazy-loaded sources)
-    let avatarUrl = null;
+    // Helper to extract valid image source from image element
     const getValidImgSrc = (el) => {
       if (!el) return null;
       const candidates = [
@@ -512,37 +511,111 @@
       return null;
     };
 
-    const avatarSelectors = [
+    // Helper to identify background/cover banner elements to avoid confusing banner with PFP
+    const isBannerElement = (el, src) => {
+      if (!el && !src) return false;
+      const s = (src || '').toLowerCase();
+      // True profile picture URLs contain profile-displayphoto or profile-framedphoto (framed avatar)
+      if (s.includes('profile-displayphoto') || s.includes('profile-framedphoto')) return false;
+
+      if (s.includes('profile-displaybackgroundimage') || s.includes('profile-background') || s.includes('background-image')) return true;
+      if (el) {
+        if (el.matches && el.matches('.profile-background-image__image, [class*="profile-background-image"], [class*="cover-image"], [class*="profile-banner"]')) return true;
+        if (el.closest && el.closest('.profile-background-image, [class*="profile-background-image"], [class*="cover-photo"], button[aria-label*="cover" i], button[aria-label*="background" i]')) return true;
+        const alt = (el.getAttribute && el.getAttribute('alt') || '').toLowerCase();
+        if (alt.includes('cover photo') || alt.includes('background photo') || alt.includes('cover image') || alt.includes('background image')) return true;
+      }
+      return false;
+    };
+
+    // 1. PFP (Profile Picture) extraction — strictly excludes banner elements
+    let avatarUrl = null;
+    const pfpSelectors = [
       'img.pv-top-card-profile-picture__image--show',
       'img.pv-top-card-profile-picture__image',
       'img[class*="pv-top-card-profile-picture"]',
-      'img[class*="profile-picture" i]',
-      '.pv-top-card__photo img',
+      'button.pv-top-card-profile-picture img',
       '.pv-top-card-profile-picture img',
-      'button[aria-label*="profile photo" i] img',
+      '.pv-top-card__photo img',
+      '.pv-top-card__photo-wrapper img',
       'button[aria-label*="profile picture" i] img',
-      'button[aria-label*="photo" i] img',
+      'button[aria-label*="profile photo" i] img',
+      'button[aria-label*="open to work" i] img',
+      'button[aria-label*="hiring" i] img',
+      'button[aria-label*="avatar" i] img',
       'button.pv-top-card__edit-photo img',
       '.profile-photo-edit__preview',
+      'img[class*="profile-picture" i]',
+      'button[aria-label*="photo" i]:not([aria-label*="cover" i]):not([aria-label*="background" i]) img',
       '.presence-entity__image',
       '.evi-image'
     ];
 
-    for (const sel of avatarSelectors) {
+    for (const sel of pfpSelectors) {
       const el = (topCard && topCard.querySelector(sel)) || document.querySelector(sel);
       const validSrc = getValidImgSrc(el);
-      if (validSrc) {
+      if (validSrc && !isBannerElement(el, validSrc)) {
         avatarUrl = validSrc;
         break;
       }
     }
 
+    // Fallback: search within topCard for genuine profile displayphoto (never background banner)
     if (!avatarUrl && topCard) {
       const imgs = topCard.querySelectorAll('img');
       for (const el of imgs) {
         const validSrc = getValidImgSrc(el);
-        if (validSrc && (validSrc.includes('profile-displayphoto') || validSrc.includes('media.licdn.com/dms/image'))) {
+        if (validSrc && (validSrc.includes('profile-displayphoto') || validSrc.includes('profile-framedphoto')) && !isBannerElement(el, validSrc)) {
           avatarUrl = validSrc;
+          break;
+        }
+      }
+    }
+
+    // 2. Banner (Cover Photo) extraction
+    let bannerUrl = null;
+    const bannerSelectors = [
+      'img.profile-background-image__image',
+      '.profile-background-image img',
+      'div[class*="profile-background"] img',
+      'div[class*="background-image"] img',
+      'img[class*="cover-image" i]',
+      'img[class*="profile-background" i]',
+      'button[aria-label*="cover photo" i] img',
+      'button[aria-label*="cover" i] img',
+      'button[aria-label*="background" i] img'
+    ];
+
+    for (const sel of bannerSelectors) {
+      const el = (topCard && topCard.querySelector(sel)) || document.querySelector(sel);
+      const validSrc = getValidImgSrc(el);
+      if (validSrc && !validSrc.includes('profile-displayphoto') && !validSrc.includes('profile-framedphoto')) {
+        bannerUrl = validSrc;
+        break;
+      }
+    }
+
+    if (!bannerUrl && topCard) {
+      const imgs = topCard.querySelectorAll('img');
+      for (const el of imgs) {
+        const validSrc = getValidImgSrc(el);
+        if (validSrc && isBannerElement(el, validSrc) && !validSrc.includes('profile-displayphoto') && !validSrc.includes('profile-framedphoto')) {
+          bannerUrl = validSrc;
+          break;
+        }
+      }
+    }
+
+    if (!bannerUrl) {
+      const bgEls = [
+        (topCard && topCard.querySelector('.profile-background-image, [class*="profile-background-image"], [class*="cover-image"]')) || document.querySelector('.profile-background-image, [class*="profile-background-image"], [class*="cover-image"]')
+      ];
+      for (const el of bgEls) {
+        if (!el) continue;
+        const inlineStyle = el.getAttribute('style') || '';
+        const match = inlineStyle.match(/url\(['"]?(https?:\/\/[^'"]+)['"]?\)/i);
+        if (match && match[1] && !match[1].includes('profile-displayphoto') && !match[1].includes('profile-framedphoto')) {
+          bannerUrl = match[1];
           break;
         }
       }
@@ -1087,6 +1160,7 @@
     return {
       name,
       avatarUrl,
+      bannerUrl,
       headline,
       currentTitle,
       currentCompany,
