@@ -870,17 +870,17 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
     );
   });
 
-  it('guarantees goal chip selection is preserved across popups, clicking updates active selection without auto-generation, and predictions do not override', () => {
+  it('guarantees goal chip selection is preserved across popups, clicking triggers auto-generation, and predictions do not override', () => {
     const fs = require('fs');
     const path = require('path');
     const popupCode = fs.readFileSync(path.join(__dirname, '../popup.js'), 'utf8');
 
-    // 1. Goal clicking updates active goal without auto-generating
+    // 1. Goal clicking updates active goal and triggers auto-generation
     const initGoalBody = popupCode.slice(
       popupCode.indexOf('function initGoalRow'),
       popupCode.indexOf('function getEnabledGoals')
     );
-    assert.doesNotMatch(initGoalBody, /handleQuickGenerate\(\)/, 'Clicking goal chip must NOT auto-generate');
+    assert.match(initGoalBody, /handleQuickGenerate\(\)/, 'Clicking goal chip must auto-generate outreach draft');
     assert.match(initGoalBody, /activeGoalId\s*=/, 'Clicking goal chip must set activeGoalId');
     assert.match(initGoalBody, /saveGoalsConfig\(\)/, 'Clicking goal chip must persist selection');
 

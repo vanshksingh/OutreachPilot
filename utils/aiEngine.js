@@ -474,6 +474,10 @@ const AiEngine = (() => {
     return `${greeting}\n\n${signoff}`;
   }
 
+  function escapeRegExp(string) {
+    return String(string || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
   /**
    * Strictly sanitize generated outreach to ensure no em dashes, ugly unicode artifacts,
    * meta-talk, inbound confusion, reprompt leakage, or emojis survive.
@@ -519,6 +523,35 @@ const AiEngine = (() => {
     cleaned = cleaned.replace(/^(?:Subject:[^\n]+\n+)+/i, '');
     cleaned = cleaned.replace(/^Draft:\s*/i, '');
     cleaned = cleaned.replace(/\s*```$/g, '');
+
+    // Role-reversal & perspective correction:
+    const senderFirst = senderVal ? senderVal.split(/\s+/)[0] : '';
+    const recipientFirst = recipientVal ? recipientVal.split(/\s+/)[0] : '';
+
+    // 1. Inverted greeting: If greeting addresses sender instead of recipient (e.g. "Hello Vansh," when Vansh is sender)
+    if (senderFirst && recipientFirst && senderFirst.toLowerCase() !== recipientFirst.toLowerCase()) {
+      const invertedGreetingRegex = new RegExp(`^\\s*(?:Hi|Hello|Hey|Dear)\\s+${escapeRegExp(senderFirst)}\\b[,!:]*`, 'i');
+      if (invertedGreetingRegex.test(cleaned)) {
+        cleaned = cleaned.replace(invertedGreetingRegex, `Hi ${recipientFirst},`);
+      }
+    }
+
+    // 2. Self-introduction claiming to be the prospect: e.g. "I'm Neelima, the Emulation Power Estimation..."
+    if (recipientFirst && recipientFirst !== 'there') {
+      const prospectNamePattern = prospect.name ? `(?:${escapeRegExp(recipientFirst)}|${escapeRegExp(prospect.name)})` : escapeRegExp(recipientFirst);
+      const introProspectRegex = new RegExp(`(?:^|\\n|[.!?]\\s+)(?:I(?:'m| am)|My name is)\\s+${prospectNamePattern}\\b[^.!?\\n]*[.!?]?`, 'gi');
+      if (introProspectRegex.test(cleaned)) {
+        const replacement = (titleVal && companyVal && companyVal !== 'your team')
+          ? `I noticed your work as ${titleVal} at ${companyVal} and wanted to connect.`
+          : (companyVal && companyVal !== 'your team')
+            ? `I came across your work at ${companyVal} and wanted to reach out.`
+            : 'I came across your profile and wanted to connect.';
+        cleaned = cleaned.replace(introProspectRegex, (match) => {
+          const prefix = /^\n/.test(match) ? '\n' : (/^[.!?]\s+/.test(match) ? ' ' : '');
+          return prefix + replacement;
+        });
+      }
+    }
 
     // Strip glitch sentences (inbound confusion, prompt regurgitation, meta-commentary, pleasantry cliches)
     cleaned = cleaned.replace(/(?:^|\n)\s*(?:Thank you|Thanks) for reaching out(?: to us)?[.!?,]?\s*/gim, '\n');
@@ -1657,14 +1690,34 @@ const AiEngine = (() => {
         ? p.educationEntries.map(e => typeof e === 'string' ? e : (e.school || e.degree || '')).filter(Boolean).slice(0, 2).join(', ')
         : '';
 
+      const greetings = {
+        Formal: `Hello ${pFirstName},`,
+        Neutral: `Hi ${pFirstName},`,
+        Casual: `Hey ${pFirstName},`
+      }[tone] || `Hi ${pFirstName},`;
+
+      const closings = {
+        Formal: 'Kind regards',
+        Neutral: 'Regards',
+        Casual: 'Regards'
+      }[tone] || 'Regards';
+
       const systemPrompt = [
         'You are a high-level executive communication strategist.',
         'Your task is to write an exceptional, highly contextual, and concise LinkedIn outreach message.',
+        '',
+        'CRITICAL PERSPECTIVE & IDENTITY (MANDATORY):',
+        `- SENDER: You are writing as ${uName || 'the sender'}. You are reaching out TO ${pFirstName}.`,
+        `- RECIPIENT: The message is addressed TO ${pFirstName} (${p.name || pFirstName}).`,
+        `- GREETING: Must start strictly with "${greetings}". NEVER address the sender (${uName || 'the sender'}) in the greeting.`,
+        `- IDENTITY: You are ${uName || 'the sender'}, NOT ${pFirstName}. NEVER say "I am ${pFirstName}" or "I am ${p.name}". NEVER claim to hold ${pFirstName}'s role or work at ${pCompany || 'their company'}.`,
+        `- SIGN-OFF: Must conclude with "${closings}," followed by "${uName || 'Sender Name'}".`,
+        '',
         'Mandatory guidelines:',
         isConn
           ? '- Strict length: Maximum 200 characters total (LinkedIn connection request limit). Keep it under 25-30 words, strictly within 200 characters.'
           : '- Strict length: Under 75 words (approximately 300-380 characters).',
-        '- Personalization: Explicitly integrate genuine background details (e.g., current role/company, past experience, key skills, recent post topic, or alumni connection).',
+        '- Personalization: Explicitly integrate genuine background details about the recipient (e.g., current role/company, past experience, key skills, recent post topic, or alumni connection).',
         '- Authenticity: NEVER invent or hallucinate unverified titles, degrees, or mutual contacts.',
         '- Goal alignment: Include a clear, low-friction, polite closing ask tailored to the specified outreach goal.',
         `- Requested tone: ${tone}.`,
@@ -1672,7 +1725,7 @@ const AiEngine = (() => {
       ].join('\n');
 
       const userPromptParts = [
-        `PROSPECT CONTEXT:`,
+        `RECIPIENT (Person receiving this message):`,
         `- Name: ${p.name || pFirstName}`,
         pTitle && pCompany ? `- Current Role: ${pTitle} at ${pCompany}` : (pTitle ? `- Title: ${pTitle}` : (pCompany ? `- Company: ${pCompany}` : '')),
         aboutSnippet ? `- Profile Summary: "${aboutSnippet}"` : '',
@@ -1680,9 +1733,9 @@ const AiEngine = (() => {
         pastCos ? `- Prior Background: ${pastCos}` : '',
         validSkills ? `- Areas of Expertise: ${validSkills}` : '',
         validEdu ? `- Education: ${validEdu}` : '',
-        allHooks.length ? `- Extracted Context Hooks:\n  * ${allHooks.join('\n  * ')}` : '',
+        allHooks.length ? `- Context Hooks:\n  * ${allHooks.join('\n  * ')}` : '',
         '',
-        `SENDER CONTEXT:`,
+        `SENDER (You, writing the message):`,
         `- Name: ${uName || 'Professional'}`,
         uBio ? `- Background: ${uBio}` : '',
         uResume ? `- Portfolio / Resume: ${uResume}` : '',
@@ -1698,12 +1751,12 @@ const AiEngine = (() => {
           `INITIAL QUICK DRAFT TO UPGRADE:`,
           `"${quickDraft}"`,
           '',
-          `TASK: Upgrade and refine this initial draft into a superior, more personalized, and compelling message using the detailed context hooks above. Keep it concise, natural, and punchy.`
+          `TASK: Upgrade and refine this initial draft into a superior, more personalized outreach message from ${uName || 'the sender'} to ${pFirstName}. Begin strictly with "${greetings}" and sign off with "${closings},\\n${uName || 'Sender'}". Do NOT confuse sender and recipient.`
         );
       } else {
         userPromptParts.push(
           '',
-          `TASK: Craft a personalized, compelling outreach message utilizing the detailed context hooks above. Keep it concise, natural, and punchy.`
+          `TASK: Craft a personalized, compelling outreach message from ${uName || 'the sender'} to ${pFirstName}. Begin strictly with "${greetings}" and sign off with "${closings},\\n${uName || 'Sender'}". Do NOT confuse sender and recipient.`
         );
       }
 
@@ -1799,6 +1852,19 @@ const AiEngine = (() => {
         const targetModel = configuredModel || DEEP_WEBLLM_MODEL;
         const engine = await getOrInitWebLlmEngine(targetModel, onProgress);
 
+        const webLlmStopTokens = [
+          '\n\nCRITICAL',
+          '\nRules:',
+          '\n\nRules:',
+          '\nRule',
+          '\nNote:',
+          '\n---',
+          '\nUser:',
+          '\nAssistant:',
+          '<|im_end|>',
+          '<|endoftext|>'
+        ];
+
         let text = '';
         if (typeof onChunk === 'function') {
           const stream = await engine.chat.completions.create({
@@ -1807,8 +1873,9 @@ const AiEngine = (() => {
               { role: 'user', content: userPrompt }
             ],
             stream: true,
-            temperature: 0.65,
-            max_tokens: 380
+            temperature: 0.35,
+            max_tokens: 380,
+            stop: webLlmStopTokens
           });
 
           let accumulated = '';
@@ -1827,8 +1894,9 @@ const AiEngine = (() => {
               { role: 'system', content: systemPrompt },
               { role: 'user', content: userPrompt }
             ],
-            temperature: 0.65,
-            max_tokens: 380
+            temperature: 0.35,
+            max_tokens: 380,
+            stop: webLlmStopTokens
           });
           text = completion.choices[0]?.message?.content || '';
         }

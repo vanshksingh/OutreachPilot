@@ -186,7 +186,15 @@ function initGoalRow() {
     container.querySelectorAll('.goal-btn').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     await saveGoalsConfig();
-    // Goal selection persists without auto-generation
+
+    if (currentProfile && (currentProfile.isOwnProfile || currentProfile.connectionStatus === 'self')) {
+      showOwnProfileInLoader();
+      return;
+    }
+
+    if (!isGenerating && !isUpgradingDeep) {
+      await handleQuickGenerate();
+    }
   });
 }
 

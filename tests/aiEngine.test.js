@@ -1044,6 +1044,52 @@ VANSH KUMAR SINGH`;
       assert.equal(AiEngine.isFeedPostOrSpam('agree? comment below if you want the PDF!'), true);
       assert.equal(AiEngine.isFeedPostOrSpam('Senior Staff Software Engineer at Acme Corp'), false);
     });
+
+    it('buildDeepPrompts enforces strict sender-recipient direction, perspective and identity constraints', () => {
+      const deepPrompts = AiEngine.buildDeepPrompts({
+        prospect: { name: 'Neelima', firstName: 'Neelima', currentTitle: 'Emulation Power Estimation Solution Architect', currentCompany: 'Google' },
+        user: { userName: 'VANSH KUMAR SINGH' },
+        messageType: 'Networking',
+        quickDraft: 'Initial quick draft'
+      });
+
+      assert.match(deepPrompts.systemPrompt, /CRITICAL PERSPECTIVE & IDENTITY/);
+      assert.match(deepPrompts.systemPrompt, /SENDER: You are writing as Vansh Kumar Singh/);
+      assert.match(deepPrompts.systemPrompt, /RECIPIENT: The message is addressed TO Neelima/);
+      assert.match(deepPrompts.systemPrompt, /NEVER address the sender/);
+      assert.match(deepPrompts.systemPrompt, /NEVER say "I am Neelima"/);
+
+      assert.match(deepPrompts.userPrompt, /RECIPIENT \(Person receiving this message\):/);
+      assert.match(deepPrompts.userPrompt, /SENDER \(You, writing the message\):/);
+      assert.match(deepPrompts.userPrompt, /Do NOT confuse sender and recipient/);
+    });
+
+    it('sanitizeOutreach automatically repairs role-reversed greeting and self-introduction claiming to be the prospect', () => {
+      const brokenOutput = `Hello Vansh,
+
+I'm Neelima, the Emulation Power Estimation Solution Architect at Google.
+
+Regards,
+VANSH KUMAR SINGH`;
+
+      const repaired = AiEngine.sanitizeOutreach(brokenOutput, {
+        prospect: { name: 'Neelima', firstName: 'Neelima', currentTitle: 'Emulation Power Estimation Solution Architect', currentCompany: 'Google' },
+        user: { userName: 'VANSH KUMAR SINGH' },
+        messageType: 'Networking'
+      });
+
+      // Must address the recipient (Neelima), NOT the sender (Vansh)
+      assert.match(repaired, /^Hi Neelima,/);
+      assert.doesNotMatch(repaired, /Hello Vansh/);
+
+      // Must NOT introduce sender as the prospect ("I'm Neelima")
+      assert.doesNotMatch(repaired, /I'm Neelima/);
+      assert.doesNotMatch(repaired, /I am Neelima/);
+      assert.match(repaired, /noticed your work as Emulation Power Estimation Solution Architect at Google/);
+
+      // Must sign off cleanly with sender name
+      assert.match(repaired, /Regards,\n(?:Vansh Kumar Singh|VANSH KUMAR SINGH)/);
+    });
   });
 
 });
