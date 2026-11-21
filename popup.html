@@ -412,7 +412,6 @@
               <div class="provider-sub-box" id="webllm-config-box">
                 <div class="webllm-header-row">
                   <div class="provider-sub-title">Browser WebLLM</div>
-                  <span class="webllm-status-pill" id="webllm-cache-badge">Checking...</span>
                 </div>
                 <div class="settings-field-hint" style="margin-bottom: 6px;">
                   On-device neural inference via WebGPU. Runs 100% locally and offline.
@@ -433,14 +432,14 @@
 
                 <div class="webllm-status-card" id="webllm-status-card">
                   <div class="webllm-progress-text" id="webllm-progress-text">
-                    Ready for instant offline inference.
+                    Cached in browser. Ready for instant offline inference.
                   </div>
                   <div class="webllm-progress-bar-wrap hidden" id="webllm-progress-bar-wrap" style="margin: 4px 0;">
                     <div id="webllm-progress-bar" style="height: 100%; width: 0%; background: var(--primary); transition: width 0.2s ease;"></div>
                   </div>
                   <div class="webllm-actions-row">
-                    <button type="button" class="btn btn-sm btn-primary" id="webllm-download-btn" style="flex: 1;">Verify Model</button>
-                    <button type="button" class="btn btn-sm btn-ghost" id="webllm-clear-btn" style="color: var(--text-3); font-size: 10px;">Clear Cache</button>
+                    <button type="button" class="btn btn-sm btn-primary" id="webllm-download-btn" style="flex: 1;">Re-Load / Verify Model</button>
+                    <button type="button" class="btn btn-sm btn-ghost" id="webllm-clear-btn" style="color: var(--text); font-size: 10.5px;">Clear Model Cache</button>
                   </div>
                 </div>
               </div>

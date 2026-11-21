@@ -1540,14 +1540,15 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
       assert.match(js, /enrichLabel\.textContent = config\.provider === 'claude' \? 'Claude' : 'WebLLM';/);
     });
 
-    it('guarantees History card actions place View draft on left and Copy on right with SVG chevron icon', () => {
+    it('guarantees History card places Copy at top right and View draft on bottom left with timestamp on bottom right', () => {
       const fs = require('fs');
       const path = require('path');
       const js = fs.readFileSync(path.join(__dirname, '../popup.js'), 'utf8');
       const css = fs.readFileSync(path.join(__dirname, '../popup.css'), 'utf8');
 
-      // 1. Order of appending in contact-actions: expandBtn first, then copyBtn
-      assert.match(js, /actions\.appendChild\(expandBtn\);\s*actions\.appendChild\(copyBtn\);/);
+      // 1. Copy button appended to header (top right), expandBtn and dateDiv to actions
+      assert.match(js, /header\.appendChild\(copyBtn\);/);
+      assert.match(js, /actions\.appendChild\(expandBtn\);\s*actions\.appendChild\(dateDiv\);/);
 
       // 2. SVG chevron icon attached to expandBtn
       assert.match(js, /chevronSvg\.setAttribute\(['"]class['"],\s*['"]history-chevron['"]\)/);
@@ -1580,7 +1581,7 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
 
       // 3. CSS defines banner backdrop styling and text contrast preservation
       assert.match(css, /\.contact-banner-backdrop\s*\{[^}]*position:\s*absolute/);
-      assert.match(css, /\.contact-banner-backdrop\s*\{[^}]*opacity:\s*0\.38/);
+      assert.match(css, /\.contact-banner-backdrop\s*\{[^}]*opacity:\s*1/);
       assert.match(css, /\.contact-card\.has-banner \.contact-header/);
       assert.match(css, /\.contact-card\.has-banner \.history-badges-row/);
 
@@ -1603,6 +1604,25 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
       assert.match(css, /\.goals-defaults-grid\s*\{[^}]*grid-template-columns:\s*1fr\s+1fr/);
       assert.match(css, /\.goal-default-grid-card/);
     });
-  });
 
+    it('provides context-aware idle instructions and suppressed green success toasts', () => {
+      const fs = require('fs');
+      const path = require('path');
+      const js = fs.readFileSync(path.join(__dirname, '../popup.js'), 'utf8');
+      const css = fs.readFileSync(path.join(__dirname, '../popup.css'), 'utf8');
+
+      // 1. Idle instruction on non-profile pages
+      assert.match(js, /showIdleInstruction\(['"]Open a member's profile to start\.['"]\)/);
+
+      // 2. Own profile instruction
+      assert.match(js, /cueText\.textContent = ['"]Open another member's profile to start\.['"]/);
+
+      // 3. Success toasts suppressed
+      assert.match(js, /if \(type === 'success'\)\s*\{\s*\/\/[^\n]*\s*return;\s*\}/);
+      assert.match(css, /\.status-bar\.status-success\s*\{[^}]*display:\s*none\s*!important/);
+
+      // 4. Extended fact duration (4200ms)
+      assert.match(js, /\},\s*4200\);/);
+    });
+  });
 });

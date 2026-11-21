@@ -467,12 +467,10 @@ async function checkCurrentPageAndAutoActivate() {
     const isMessaging = Boolean(tab?.url && tab.url.includes('linkedin.com/messaging'));
 
     const startBtn = document.getElementById('start-btn');
-    if (startBtn) startBtn.disabled = !isProfilePage && !isMessaging;
-
     const pageWarning = document.getElementById('page-warning');
+
     if (!isProfilePage && !isMessaging) {
-      stopLoaderAnimation();
-      pageWarning?.classList.remove('hidden');
+      showIdleInstruction("Open a member's profile to start.");
       return;
     }
     pageWarning?.classList.add('hidden');
@@ -484,8 +482,8 @@ async function checkCurrentPageAndAutoActivate() {
       profile = await sendToBackground({ action: 'scrapeProfile' });
     } catch (_) { }
 
-    if (!profile) {
-      stopLoaderAnimation();
+    if (!profile || !profile.name) {
+      showIdleInstruction("Open a member's profile to start.");
       return;
     }
     currentProfile = profile;
@@ -532,7 +530,7 @@ async function checkCurrentPageAndAutoActivate() {
     }
 
   } catch (err) {
-    stopLoaderAnimation();
+    showIdleInstruction("Open a member's profile to start.");
   }
 }
 
@@ -551,6 +549,23 @@ function renderConnectionNotice(profile) {
       startBtn.title = 'Generate Outreach';
     }
   }
+}
+
+function formatInitProgressText(text) {
+  if (!text || typeof text !== 'string') return 'Initializing model...';
+  const t = text.trim();
+  if (t.includes('Loading model from cache')) {
+    const match = t.match(/\[(\d+\/\d+)\]:\s*(\d+)%/);
+    return match ? `Loading model from cache (${match[2]}%)` : 'Loading model from cache...';
+  }
+  if (t.includes('Fetching param shard')) {
+    const match = t.match(/shard\s*(\d+\/\d+)/i);
+    return match ? `Fetching model weights (${match[1]})...` : 'Fetching model weights...';
+  }
+  if (t.length > 65) {
+    return t.substring(0, 62) + '...';
+  }
+  return t;
 }
 
 // ─── Quick Generation Flow ────────────────────────────────────────────────────
@@ -651,7 +666,14 @@ async function handleQuickGenerate() {
       onProgress: (report) => {
         const cue = document.getElementById('loader-cue');
         if (cue && report?.text) {
-          cue.textContent = report.text;
+          const clean = formatInitProgressText(report.text);
+          if (cue.textContent !== clean) {
+            cue.style.opacity = '0.5';
+            cue.textContent = clean;
+            requestAnimationFrame(() => {
+              cue.style.opacity = '1';
+            });
+          }
         }
       },
       onChunk: (token, accumulated) => {
@@ -995,7 +1017,7 @@ function startLoaderAnimation() {
         cueText.classList.add('fade-in');
       }
     }, 250);
-  }, 2600);
+  }, 4200);
 }
 
 function stopLoaderAnimation(hideElement = true) {
@@ -1047,7 +1069,7 @@ function showOwnProfileInLoader() {
     loader.classList.add('is-own-profile');
     if (pill) pill.textContent = 'Your Profile';
     if (cueText) {
-      cueText.textContent = 'Cannot generate outreach for your own profile.';
+      cueText.textContent = "Open another member's profile to start.";
       cueText.classList.remove('fade-out');
       cueText.classList.add('fade-in');
     }
@@ -1056,6 +1078,46 @@ function showOwnProfileInLoader() {
   if (startBtn) {
     startBtn.disabled = true;
     startBtn.title = 'Cannot generate outreach for your own profile';
+  }
+  if (sendIcon) sendIcon.classList.remove('hidden');
+  if (startSpinner) startSpinner.classList.add('hidden');
+  clearCurrentStatus();
+  syncPopupHeight(false);
+}
+
+function showIdleInstruction(message = "Open a member's profile to start.", pillText = 'Hubloop AI') {
+  if (loaderInterval) {
+    clearInterval(loaderInterval);
+    loaderInterval = null;
+  }
+  if (loaderTimeout) {
+    clearTimeout(loaderTimeout);
+    loaderTimeout = null;
+  }
+  const loader = document.getElementById('hubloop-loader');
+  const cueText = document.getElementById('loader-cue');
+  const pill = loader ? loader.querySelector('.loader-fact-pill') : null;
+  const startBtn = document.getElementById('start-btn');
+  const startSpinner = document.getElementById('start-spinner');
+  const sendIcon = startBtn ? startBtn.querySelector('.send-icon') : null;
+
+  if (loader) {
+    loader.classList.remove('hidden');
+    loader.classList.remove('is-own-profile');
+    if (pill) pill.textContent = pillText;
+    if (cueText) {
+      cueText.textContent = message;
+      cueText.classList.remove('fade-out');
+      cueText.classList.add('fade-in');
+    }
+  }
+
+  const pageWarning = document.getElementById('page-warning');
+  if (pageWarning) pageWarning.classList.add('hidden');
+
+  if (startBtn) {
+    startBtn.disabled = true;
+    startBtn.title = message;
   }
   if (sendIcon) sendIcon.classList.remove('hidden');
   if (startSpinner) startSpinner.classList.add('hidden');
@@ -2108,36 +2170,42 @@ async function checkWebLlmModelStatus() {
   const badge = document.getElementById('webllm-cache-badge');
   const text = document.getElementById('webllm-progress-text');
   const downloadBtn = document.getElementById('webllm-download-btn');
-  if (!select || !badge) return;
+  if (!select) return;
 
   const modelId = select.value || (typeof AiEngine !== 'undefined' ? AiEngine.DEFAULT_WEBLLM_MODEL : 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC');
 
   if (typeof AiEngine === 'undefined' || !AiEngine.isWebGpuSupported()) {
-    badge.textContent = 'WebGPU Unavailable';
-    badge.style.color = '#ef4444';
+    if (badge) {
+      badge.textContent = 'WebGPU Unavailable';
+      badge.style.color = '#ef4444';
+    }
     if (text) text.textContent = 'WebGPU is not enabled or supported in this browser. Please use Chrome with hardware acceleration.';
     if (downloadBtn) downloadBtn.disabled = true;
     return;
   }
 
-  badge.textContent = 'Checking...';
-  badge.style.color = 'var(--text-2)';
+  if (badge) {
+    badge.textContent = 'Checking...';
+    badge.style.color = 'var(--text-2)';
+  }
 
   try {
     const isCached = await AiEngine.checkModelInCache(modelId);
     if (isCached) {
-      badge.textContent = 'Cached & Ready';
-      badge.className = 'webllm-status-pill cached';
-      badge.style.color = '';
+      if (badge) {
+        badge.textContent = 'Cached & Ready';
+        badge.className = 'webllm-status-pill cached';
+      }
       if (text) text.textContent = 'Cached in browser. Ready for instant offline inference.';
       if (downloadBtn) {
         downloadBtn.textContent = 'Re-Load / Verify Model';
         downloadBtn.disabled = false;
       }
     } else {
-      badge.textContent = 'Not Downloaded';
-      badge.className = 'webllm-status-pill not-cached';
-      badge.style.color = '';
+      if (badge) {
+        badge.textContent = 'Not Downloaded';
+        badge.className = 'webllm-status-pill not-cached';
+      }
       if (text) text.textContent = 'Not downloaded yet. Will auto-download on first use or pre-load below.';
       if (downloadBtn) {
         downloadBtn.textContent = 'Download / Load Model';
@@ -2145,8 +2213,7 @@ async function checkWebLlmModelStatus() {
       }
     }
   } catch (err) {
-    badge.textContent = 'Ready';
-    badge.style.color = 'var(--text-2)';
+    if (badge) badge.textContent = 'Ready';
   }
 }
 
@@ -2452,49 +2519,7 @@ function buildContactCard(contact, idx) {
   }
   header.appendChild(info);
 
-  const dateDiv = document.createElement('div');
-  dateDiv.className = 'contact-date';
-  dateDiv.textContent = timeStr;
-  header.appendChild(dateDiv);
-
-  card.appendChild(header);
-
-  // Badges row
-  if (goalLabel || engineLabel) {
-    const badgesRow = document.createElement('div');
-    badgesRow.className = 'history-badges-row';
-    if (goalLabel) {
-      const gBadge = document.createElement('span');
-      gBadge.className = 'history-badge history-badge-goal';
-      gBadge.textContent = goalLabel;
-      badgesRow.appendChild(gBadge);
-    }
-    if (engineLabel) {
-      const eBadge = document.createElement('span');
-      eBadge.className = 'history-badge history-badge-engine'; // class="history-badge history-badge-engine"
-      eBadge.textContent = engineLabel;
-      badgesRow.appendChild(eBadge);
-    }
-    card.appendChild(badgesRow);
-  }
-
-  // Preview & Full text
-  const prevEl = document.createElement('div');
-  prevEl.className = 'contact-message-preview';
-  prevEl.id = `prev-${idx}`;
-  prevEl.textContent = preview;
-  card.appendChild(prevEl);
-
-  const fullEl = document.createElement('div');
-  fullEl.className = 'contact-message-full hidden';
-  fullEl.id = `full-${idx}`;
-  fullEl.textContent = contact.message || '';
-  card.appendChild(fullEl);
-
-  // Actions
-  const actions = document.createElement('div');
-  actions.className = 'contact-actions';
-
+  // Copy button placed at top right of the card header
   const copyBtn = document.createElement('button');
   copyBtn.type = 'button';
   copyBtn.className = 'btn-copy-history';
@@ -2542,49 +2567,6 @@ function buildContactCard(contact, idx) {
   copyBtn.appendChild(checkSvg);
   copyBtn.appendChild(copyLabel);
 
-  const expandBtn = document.createElement('button');
-  expandBtn.type = 'button';
-  expandBtn.className = 'btn-expand-history';
-  expandBtn.id = `expand-${idx}`;
-  expandBtn.setAttribute('aria-expanded', 'false');
-
-  const expandLabel = document.createElement('span');
-  expandLabel.className = 'expand-label';
-  expandLabel.textContent = 'View draft';
-
-  const chevronSvg = document.createElementNS(svgNs, 'svg');
-  chevronSvg.setAttribute('class', 'history-chevron');
-  chevronSvg.setAttribute('width', '10');
-  chevronSvg.setAttribute('height', '10');
-  chevronSvg.setAttribute('viewBox', '0 0 24 24');
-  chevronSvg.setAttribute('fill', 'none');
-  chevronSvg.setAttribute('stroke', 'currentColor');
-  chevronSvg.setAttribute('stroke-width', '2.5');
-  chevronSvg.setAttribute('stroke-linecap', 'round');
-  chevronSvg.setAttribute('stroke-linejoin', 'round');
-  const chevronPoly = document.createElementNS(svgNs, 'polyline');
-  chevronPoly.setAttribute('points', '6 9 12 15 18 9');
-  chevronSvg.appendChild(chevronPoly);
-
-  expandBtn.appendChild(expandLabel);
-  expandBtn.appendChild(chevronSvg);
-
-  // View draft on left, Copy button on right
-  actions.appendChild(expandBtn);
-  actions.appendChild(copyBtn);
-  card.appendChild(actions);
-
-  // Expand / collapse listener
-  expandBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    const isHidden = fullEl.classList.contains('hidden');
-    prevEl.classList.toggle('hidden', isHidden);
-    fullEl.classList.toggle('hidden', !isHidden);
-    expandBtn.classList.toggle('expanded', isHidden);
-    expandBtn.setAttribute('aria-expanded', isHidden ? 'true' : 'false');
-    expandLabel.textContent = isHidden ? 'Show less' : 'View draft';
-  });
-
   // Copy listener with feedback
   copyBtn.addEventListener('click', async (e) => {
     e.stopPropagation();
@@ -2626,6 +2608,90 @@ function buildContactCard(contact, idx) {
       showCurrentStatus('Failed to copy contact draft.', 'error');
     }
   });
+
+  header.appendChild(copyBtn);
+  card.appendChild(header);
+
+  // Badges row
+  if (goalLabel || engineLabel) {
+    const badgesRow = document.createElement('div');
+    badgesRow.className = 'history-badges-row';
+    if (goalLabel) {
+      const gBadge = document.createElement('span');
+      gBadge.className = 'history-badge history-badge-goal';
+      gBadge.textContent = goalLabel;
+      badgesRow.appendChild(gBadge);
+    }
+    if (engineLabel) {
+      const eBadge = document.createElement('span');
+      eBadge.className = 'history-badge history-badge-engine'; // class="history-badge history-badge-engine"
+      eBadge.textContent = engineLabel;
+      badgesRow.appendChild(eBadge);
+    }
+    card.appendChild(badgesRow);
+  }
+
+  // Preview & Full text
+  const prevEl = document.createElement('div');
+  prevEl.className = 'contact-message-preview';
+  prevEl.id = `prev-${idx}`;
+  prevEl.textContent = preview;
+  card.appendChild(prevEl);
+
+  const fullEl = document.createElement('div');
+  fullEl.className = 'contact-message-full hidden';
+  fullEl.id = `full-${idx}`;
+  fullEl.textContent = contact.message || '';
+  card.appendChild(fullEl);
+
+  // Actions row: View draft on bottom left, Just now / timestamp on bottom right
+  const actions = document.createElement('div');
+  actions.className = 'contact-actions';
+
+  const expandBtn = document.createElement('button');
+  expandBtn.type = 'button';
+  expandBtn.className = 'btn-expand-history';
+  expandBtn.id = `expand-${idx}`;
+  expandBtn.setAttribute('aria-expanded', 'false');
+
+  const expandLabel = document.createElement('span');
+  expandLabel.className = 'expand-label';
+  expandLabel.textContent = 'View draft';
+
+  const chevronSvg = document.createElementNS(svgNs, 'svg');
+  chevronSvg.setAttribute('class', 'history-chevron');
+  chevronSvg.setAttribute('width', '10');
+  chevronSvg.setAttribute('height', '10');
+  chevronSvg.setAttribute('viewBox', '0 0 24 24');
+  chevronSvg.setAttribute('fill', 'none');
+  chevronSvg.setAttribute('stroke', 'currentColor');
+  chevronSvg.setAttribute('stroke-width', '2.5');
+  chevronSvg.setAttribute('stroke-linecap', 'round');
+  chevronSvg.setAttribute('stroke-linejoin', 'round');
+  const chevronPoly = document.createElementNS(svgNs, 'polyline');
+  chevronPoly.setAttribute('points', '6 9 12 15 18 9');
+  chevronSvg.appendChild(chevronPoly);
+
+  expandBtn.appendChild(expandLabel);
+  expandBtn.appendChild(chevronSvg);
+
+  expandBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const isHidden = fullEl.classList.contains('hidden');
+    prevEl.classList.toggle('hidden', isHidden);
+    fullEl.classList.toggle('hidden', !isHidden);
+    expandBtn.classList.toggle('expanded', isHidden);
+    expandBtn.setAttribute('aria-expanded', isHidden ? 'true' : 'false');
+    expandLabel.textContent = isHidden ? 'Show less' : 'View draft';
+  });
+
+  const dateDiv = document.createElement('div');
+  dateDiv.className = 'contact-date';
+  dateDiv.textContent = timeStr;
+
+  actions.appendChild(expandBtn);
+  actions.appendChild(dateDiv);
+  card.appendChild(actions);
 
   return card;
 }
@@ -2789,6 +2855,10 @@ async function handleCopy() {
 }
 
 function showCurrentStatus(msg, type = '') {
+  if (type === 'success') {
+    // Suppress intrusive green success toast notifications
+    return;
+  }
   const el = document.getElementById('status-message');
   if (!el) return;
   el.textContent = msg;
