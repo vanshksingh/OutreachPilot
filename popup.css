@@ -2706,14 +2706,14 @@ body.has-message .app {
   top: 0;
   left: 0;
   right: 0;
-  height: 86px;
+  height: 78px;
   background-size: cover;
   background-position: center;
   background-repeat: no-repeat;
   opacity: 1;
   pointer-events: none;
-  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 85%, rgba(0, 0, 0, 0) 100%);
-  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 85%, rgba(0, 0, 0, 0) 100%);
+  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 75%, rgba(0, 0, 0, 0) 100%);
+  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 75%, rgba(0, 0, 0, 0) 100%);
   z-index: 0;
 }
 
@@ -2724,16 +2724,16 @@ body.has-message .app {
   min-width: 0;
   position: relative;
   z-index: 1;
-  margin-bottom: 4px;
+  margin-bottom: 3px;
 }
 
 .contact-card.has-banner .contact-header {
-  margin-top: 42px;
+  margin-top: 10px;
 }
 
 .history-avatar-wrap {
-  width: 48px;
-  height: 48px;
+  width: 52px;
+  height: 52px;
   border-radius: 50%;
   overflow: hidden;
   flex-shrink: 0;
@@ -2758,7 +2758,7 @@ body.has-message .app {
   justify-content: center;
   color: #FFFFFF;
   font-weight: 700;
-  font-size: 15px;
+  font-size: 16px;
   text-transform: uppercase;
   letter-spacing: 0.5px;
   user-select: none;
@@ -2766,8 +2766,8 @@ body.has-message .app {
 
 /* Identity block: Name, badges & icon-only Copy button on same horizontal row */
 .contact-identity-block {
-  margin-top: 4px;
-  margin-bottom: 5px;
+  margin-top: 2px;
+  margin-bottom: 4px;
   position: relative;
   z-index: 1;
 }
@@ -2903,14 +2903,14 @@ body.has-message .app {
   top: 0;
   left: 0;
   right: 0;
-  height: 86px;
+  height: 78px;
   background-size: cover;
   background-position: center;
   background-repeat: no-repeat;
   opacity: 1;
   pointer-events: none;
-  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 85%, rgba(0, 0, 0, 0) 100%);
-  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 85%, rgba(0, 0, 0, 0) 100%);
+  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 75%, rgba(0, 0, 0, 0) 100%);
+  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 75%, rgba(0, 0, 0, 0) 100%);
   z-index: 0;
 }
 
@@ -2919,16 +2919,16 @@ body.has-message .app {
   align-items: center;
   position: relative;
   z-index: 1;
-  margin-bottom: 5px;
+  margin-bottom: 3px;
 }
 
 .self-profile-card.has-banner .self-profile-header {
-  margin-top: 42px;
+  margin-top: 10px;
 }
 
 .self-profile-avatar-wrap {
-  width: 48px;
-  height: 48px;
+  width: 52px;
+  height: 52px;
   border-radius: 50%;
   overflow: hidden;
   flex-shrink: 0;
@@ -2953,7 +2953,7 @@ body.has-message .app {
   justify-content: center;
   color: #FFFFFF;
   font-weight: 700;
-  font-size: 15px;
+  font-size: 16px;
   text-transform: uppercase;
   letter-spacing: 0.5px;
   user-select: none;
