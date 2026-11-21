@@ -2403,7 +2403,7 @@ function buildContactCard(contact, idx) {
   const engineLabel = getEngineLabel(contact.engine);
   const goalLabel = contact.goal || '';
 
-  // 1. Banner backdrop (vertically prominent)
+  // 1. Banner backdrop (aggressive transition)
   if (contact.bannerUrl && isValidImageUrl(contact.bannerUrl)) {
     card.classList.add('has-banner');
     const cleanBanner = contact.bannerUrl.trim().startsWith('//') ? 'https:' + contact.bannerUrl.trim() : contact.bannerUrl.trim();
@@ -2413,92 +2413,7 @@ function buildContactCard(contact, idx) {
     card.prepend(bannerBg);
   }
 
-  // 2. Copy button (icon only) pinned firmly at top right
-  const copyBtn = document.createElement('button');
-  copyBtn.type = 'button';
-  copyBtn.className = 'btn-copy-history icon-only';
-  copyBtn.id = `copy-c-${idx}`;
-  copyBtn.title = 'Copy to clipboard';
-  copyBtn.setAttribute('aria-label', 'Copy draft');
-
-  const svgNs = 'http://www.w3.org/2000/svg';
-  const copySvg = document.createElementNS(svgNs, 'svg');
-  copySvg.setAttribute('class', 'copy-svg');
-  copySvg.setAttribute('width', '12');
-  copySvg.setAttribute('height', '12');
-  copySvg.setAttribute('viewBox', '0 0 24 24');
-  copySvg.setAttribute('fill', 'none');
-  copySvg.setAttribute('stroke', 'currentColor');
-  copySvg.setAttribute('stroke-width', '2');
-  const rect = document.createElementNS(svgNs, 'rect');
-  rect.setAttribute('x', '9');
-  rect.setAttribute('y', '9');
-  rect.setAttribute('width', '13');
-  rect.setAttribute('height', '13');
-  rect.setAttribute('rx', '2');
-  const pPath = document.createElementNS(svgNs, 'path');
-  pPath.setAttribute('d', 'M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1');
-  copySvg.appendChild(rect);
-  copySvg.appendChild(pPath);
-
-  const checkSvg = document.createElementNS(svgNs, 'svg');
-  checkSvg.setAttribute('class', 'check-svg hidden');
-  checkSvg.setAttribute('width', '12');
-  checkSvg.setAttribute('height', '12');
-  checkSvg.setAttribute('viewBox', '0 0 24 24');
-  checkSvg.setAttribute('fill', 'none');
-  checkSvg.setAttribute('stroke', 'currentColor');
-  checkSvg.setAttribute('stroke-width', '2.5');
-  const polyline = document.createElementNS(svgNs, 'polyline');
-  polyline.setAttribute('points', '20 6 9 17 4 12');
-  checkSvg.appendChild(polyline);
-
-  copyBtn.appendChild(copySvg);
-  copyBtn.appendChild(checkSvg);
-
-  copyBtn.addEventListener('click', async (e) => {
-    e.stopPropagation();
-    let copied = false;
-    try {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        await navigator.clipboard.writeText(contact.message || '');
-        copied = true;
-      } else {
-        throw new Error('Clipboard API unavailable');
-      }
-    } catch (_) {
-      try {
-        const dummy = document.createElement('textarea');
-        dummy.value = contact.message || '';
-        document.body.appendChild(dummy);
-        dummy.select();
-        copied = document.execCommand('copy');
-        document.body.removeChild(dummy);
-      } catch (err) {
-        copied = false;
-      }
-    }
-
-    if (copied) {
-      copyBtn.classList.add('copied');
-      copyBtn.title = 'Copied!';
-      if (copySvg) copySvg.classList.add('hidden');
-      if (checkSvg) checkSvg.classList.remove('hidden');
-
-      clearTimeout(copyBtn._timer);
-      copyBtn._timer = setTimeout(() => {
-        copyBtn.classList.remove('copied');
-        copyBtn.title = 'Copy to clipboard';
-        if (copySvg) copySvg.classList.remove('hidden');
-        if (checkSvg) checkSvg.classList.add('hidden');
-      }, 1200);
-    } else {
-      showCurrentStatus('Failed to copy contact draft.', 'error');
-    }
-  });
-  card.appendChild(copyBtn);
-
-  // 3. Header with PFP (avatar)
+  // 2. Header with PFP (avatar pushed up)
   const header = document.createElement('div');
   header.className = 'contact-header';
 
@@ -2536,9 +2451,12 @@ function buildContactCard(contact, idx) {
   header.appendChild(avatarWrap);
   card.appendChild(header);
 
-  // 4. Identity block: Name & labels positioned below the PFP
+  // 3. Identity block: Name, badges & Copy button on same horizontal row
   const identityBlock = document.createElement('div');
   identityBlock.className = 'contact-identity-block';
+
+  const nameRow = document.createElement('div');
+  nameRow.className = 'contact-name-row';
 
   const nameWrap = document.createElement('div');
   nameWrap.className = 'contact-name-wrap';
@@ -2603,7 +2521,99 @@ function buildContactCard(contact, idx) {
     eBadge.textContent = engineLabel;
     nameWrap.appendChild(eBadge);
   }
-  identityBlock.appendChild(nameWrap);
+  nameRow.appendChild(nameWrap);
+
+  // Copy button: on the same horizontal row as the name (on right) with icon AND text
+  const copyBtn = document.createElement('button');
+  copyBtn.type = 'button';
+  copyBtn.className = 'btn-copy-history';
+  copyBtn.id = `copy-c-${idx}`;
+  copyBtn.title = 'Copy to clipboard';
+  copyBtn.setAttribute('aria-label', 'Copy draft');
+
+  const svgNs = 'http://www.w3.org/2000/svg';
+  const copySvg = document.createElementNS(svgNs, 'svg');
+  copySvg.setAttribute('class', 'copy-svg');
+  copySvg.setAttribute('width', '11');
+  copySvg.setAttribute('height', '11');
+  copySvg.setAttribute('viewBox', '0 0 24 24');
+  copySvg.setAttribute('fill', 'none');
+  copySvg.setAttribute('stroke', 'currentColor');
+  copySvg.setAttribute('stroke-width', '2');
+  const rect = document.createElementNS(svgNs, 'rect');
+  rect.setAttribute('x', '9');
+  rect.setAttribute('y', '9');
+  rect.setAttribute('width', '13');
+  rect.setAttribute('height', '13');
+  rect.setAttribute('rx', '2');
+  const pPath = document.createElementNS(svgNs, 'path');
+  pPath.setAttribute('d', 'M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1');
+  copySvg.appendChild(rect);
+  copySvg.appendChild(pPath);
+
+  const checkSvg = document.createElementNS(svgNs, 'svg');
+  checkSvg.setAttribute('class', 'check-svg hidden');
+  checkSvg.setAttribute('width', '11');
+  checkSvg.setAttribute('height', '11');
+  checkSvg.setAttribute('viewBox', '0 0 24 24');
+  checkSvg.setAttribute('fill', 'none');
+  checkSvg.setAttribute('stroke', 'currentColor');
+  checkSvg.setAttribute('stroke-width', '2.5');
+  const polyline = document.createElementNS(svgNs, 'polyline');
+  polyline.setAttribute('points', '20 6 9 17 4 12');
+  checkSvg.appendChild(polyline);
+
+  const copyLabel = document.createElement('span');
+  copyLabel.className = 'copy-label';
+  copyLabel.textContent = 'Copy';
+
+  copyBtn.appendChild(copySvg);
+  copyBtn.appendChild(checkSvg);
+  copyBtn.appendChild(copyLabel);
+
+  copyBtn.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    let copied = false;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(contact.message || '');
+        copied = true;
+      } else {
+        throw new Error('Clipboard API unavailable');
+      }
+    } catch (_) {
+      try {
+        const dummy = document.createElement('textarea');
+        dummy.value = contact.message || '';
+        document.body.appendChild(dummy);
+        dummy.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(dummy);
+      } catch (err) {
+        copied = false;
+      }
+    }
+
+    if (copied) {
+      copyBtn.classList.add('copied');
+      copyLabel.textContent = 'Copied!';
+      if (copySvg) copySvg.classList.add('hidden');
+      if (checkSvg) checkSvg.classList.remove('hidden');
+
+      clearTimeout(copyBtn._timer);
+      copyBtn._timer = setTimeout(() => {
+        copyBtn.classList.remove('copied');
+        copyLabel.textContent = 'Copy';
+        if (copySvg) copySvg.classList.remove('hidden');
+        if (checkSvg) checkSvg.classList.add('hidden');
+      }, 1200);
+    } else {
+      showCurrentStatus('Failed to copy contact draft.', 'error');
+    }
+  });
+
+  nameRow.appendChild(copyBtn);
+  identityBlock.appendChild(nameRow);
 
   // Meta subtitle (Headline & Company)
   let metaStr = '';
@@ -2620,36 +2630,35 @@ function buildContactCard(contact, idx) {
   }
   card.appendChild(identityBlock);
 
-  // 5. Outreach message body (no inner card for expanded view, clean typography)
+  // 4. Outreach message body: preview on left, ago timestamp at bottom right on same line level
   const messageBody = document.createElement('div');
   messageBody.className = 'contact-message-body';
+
+  const messageContent = document.createElement('div');
+  messageContent.className = 'contact-message-content';
 
   const prevEl = document.createElement('div');
   prevEl.className = 'contact-message-preview';
   prevEl.id = `prev-${idx}`;
   prevEl.textContent = preview;
-  messageBody.appendChild(prevEl);
+  messageContent.appendChild(prevEl);
 
   const fullEl = document.createElement('div');
   fullEl.className = 'contact-message-full hidden';
   fullEl.id = `full-${idx}`;
   fullEl.textContent = contact.message || '';
-  messageBody.appendChild(fullEl);
+  messageContent.appendChild(fullEl);
 
-  card.appendChild(messageBody);
-
-  // 6. Footer: time ago stamp on bottom left
-  const footer = document.createElement('div');
-  footer.className = 'contact-footer';
+  messageBody.appendChild(messageContent);
 
   const dateDiv = document.createElement('div');
   dateDiv.className = 'contact-date';
   dateDiv.textContent = timeStr;
-  footer.appendChild(dateDiv);
+  messageBody.appendChild(dateDiv);
 
-  card.appendChild(footer);
+  card.appendChild(messageBody);
 
-  // 7. Click to toggle expand with drag-selection protection
+  // 5. Click to toggle expand with drag-selection protection
   let downX = 0;
   let downY = 0;
   card.addEventListener('mousedown', (e) => {
