@@ -154,16 +154,35 @@ function initModals() {
 
 // ─── Goal Modes System ────────────────────────────────────────────────────────
 
+function mapGoalValueToId(val) {
+  const v = String(val || '').toLowerCase();
+  if (v.includes('net')) return 'networking';
+  if (v.includes('job')) return 'job_opp';
+  if (v.includes('ref')) return 'referral';
+  if (v.includes('collab')) return 'collab';
+  return 'networking';
+}
+
 function initGoalRow() {
   const container = document.getElementById('type-chips');
   if (!container) return;
-  container.addEventListener('click', (e) => {
+  container.addEventListener('click', async (e) => {
     const btn = e.target.closest('.goal-btn');
     if (!btn) return;
-    activeGoalId = btn.dataset.id;
+    const goalId = btn.dataset.id || (btn.dataset.value ? mapGoalValueToId(btn.dataset.value) : 'networking');
+    activeGoalId = goalId;
     container.querySelectorAll('.goal-btn').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
-    saveGoalsConfig();
+    await saveGoalsConfig();
+
+    if (currentProfile && (currentProfile.isOwnProfile || currentProfile.connectionStatus === 'self')) {
+      showOwnProfileInLoader();
+      return;
+    }
+
+    if (!isGenerating) {
+      await handleQuickGenerate();
+    }
   });
 }
 

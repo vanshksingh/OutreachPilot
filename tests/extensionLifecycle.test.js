@@ -870,18 +870,18 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
     );
   });
 
-  it('guarantees goal chip selection is preserved across popups, clicking does NOT trigger generation, and predictions do not override', () => {
+  it('guarantees goal chip selection is preserved across popups, clicking triggers auto-generation, and predictions do not override', () => {
     const fs = require('fs');
     const path = require('path');
     const popupCode = fs.readFileSync(path.join(__dirname, '../popup.js'), 'utf8');
 
-    // 1. Goal clicking does NOT trigger handleQuickGenerate
+    // 1. Goal clicking automatically triggers handleQuickGenerate
     const initGoalBody = popupCode.slice(
       popupCode.indexOf('function initGoalRow'),
       popupCode.indexOf('function getEnabledGoals')
     );
-    assert.doesNotMatch(initGoalBody, /handleQuickGenerate\(\)/, 'Clicking goal chip must NOT invoke handleQuickGenerate');
-    assert.match(initGoalBody, /activeGoalId\s*=\s*btn\.dataset\.id/, 'Clicking goal chip must set activeGoalId');
+    assert.match(initGoalBody, /handleQuickGenerate\(\)/, 'Clicking goal chip must automatically invoke handleQuickGenerate');
+    assert.match(initGoalBody, /activeGoalId\s*=/, 'Clicking goal chip must set activeGoalId');
     assert.match(initGoalBody, /saveGoalsConfig\(\)/, 'Clicking goal chip must persist selection');
 
     // 2. Profile prediction in checkCurrentPageAndAutoActivate does NOT override activeGoalId
