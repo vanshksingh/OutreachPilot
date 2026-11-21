@@ -280,6 +280,13 @@ async function saveGoalsConfig() {
   await new Promise(r => chrome.storage.local.set({ goalsConfig, activeGoalId }, r));
 }
 
+const COMPACT_DEFAULT_GOAL_HINTS = {
+  networking: 'Connect & chat',
+  job_opp: 'Roles & career',
+  referral: 'Employee referral',
+  collab: 'Projects & partners'
+};
+
 function renderGoalsManager() {
   const listEl = document.getElementById('goals-manager-list');
   const countBadge = document.getElementById('custom-goals-count');
@@ -306,20 +313,22 @@ function renderGoalsManager() {
 
   listEl.innerHTML = '';
 
+  const defaultsGrid = document.createElement('div');
+  defaultsGrid.className = 'goals-defaults-grid';
+
   (goalsConfig.defaults || []).forEach(goal => {
     const card = document.createElement('div');
-    card.className = 'goal-manage-card';
+    card.className = 'goal-default-grid-card';
+    const shortDesc = COMPACT_DEFAULT_GOAL_HINTS[goal.id] || goal.placeholder || '';
     card.innerHTML = `
       <div class="goal-manage-top">
-        <div class="goal-manage-title-wrap">
-          <span class="goal-manage-label-prominent">${esc(goal.label)}</span>
-        </div>
+        <span class="goal-manage-label-prominent" title="${esc(goal.label)}">${esc(goal.label)}</span>
         <label class="switch" title="Toggle visibility on main view">
           <input type="checkbox" class="goal-toggle-def" data-id="${goal.id}" ${goal.enabled !== false ? 'checked' : ''}>
           <span class="switch-slider"></span>
         </label>
       </div>
-      <div class="goal-desc-hint">${esc(goal.placeholder)}</div>
+      <div class="goal-desc-hint">${esc(shortDesc)}</div>
     `;
 
     const toggle = card.querySelector('.goal-toggle-def');
@@ -329,8 +338,10 @@ function renderGoalsManager() {
       renderFrontGoals();
     });
 
-    listEl.appendChild(card);
+    defaultsGrid.appendChild(card);
   });
+
+  listEl.appendChild(defaultsGrid);
 
   (goalsConfig.custom || []).forEach((goal, idx) => {
     const card = document.createElement('div');
@@ -2116,16 +2127,18 @@ async function checkWebLlmModelStatus() {
     const isCached = await AiEngine.checkModelInCache(modelId);
     if (isCached) {
       badge.textContent = 'Cached & Ready';
-      badge.style.color = '#10b981';
-      if (text) text.textContent = `Model ${modelId.split('-')[0]} is cached in your browser. Inference will execute instantly with zero download delay.`;
+      badge.className = 'webllm-status-pill cached';
+      badge.style.color = '';
+      if (text) text.textContent = 'Cached in browser. Ready for instant offline inference.';
       if (downloadBtn) {
         downloadBtn.textContent = 'Re-Load / Verify Model';
         downloadBtn.disabled = false;
       }
     } else {
       badge.textContent = 'Not Downloaded';
-      badge.style.color = 'var(--text-3)';
-      if (text) text.textContent = 'Ready. This model will auto-download on first generation or can be pre-downloaded below.';
+      badge.className = 'webllm-status-pill not-cached';
+      badge.style.color = '';
+      if (text) text.textContent = 'Not downloaded yet. Will auto-download on first use or pre-load below.';
       if (downloadBtn) {
         downloadBtn.textContent = 'Download / Load Model';
         downloadBtn.disabled = false;

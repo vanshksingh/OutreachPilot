@@ -293,9 +293,8 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
     assert.match(html, /id=["']extra-context-input["']/, 'Extra context input must be present');
     assert.match(html, /id=["']start-btn["']/, 'Send button must be present');
 
-    // 4. Has settings notice about Free vs WebLLM/Claude
-    assert.match(html, /id=["']free-mode-custom-notice["']/, 'Settings notice must be present');
-    assert.match(html, /Switch to <strong>Browser WebLLM<\/strong> or\s+<strong>Anthropic Claude<\/strong>/, 'Notice text must guide user');
+    // 4. Lite Engine clutter notice removed from persona settings
+    assert.doesNotMatch(html, /id=["']free-mode-custom-notice["']/, 'Lite Engine redundant notice must be removed');
 
     // 5. Has Storage & Privacy card with cache clear and profile reset
     assert.match(html, /id=["']privacy-settings-card["']/, 'Privacy settings card must be present');
@@ -1194,7 +1193,7 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
 
     // Accordion structure in HTML
     assert.match(html, /id=["']provider-config-accordion["']/, 'Provider config accordion item must exist');
-    assert.match(html, /id=["']deep-upgrade-accordion["']/, 'Deep upgrade accordion item must exist');
+    assert.doesNotMatch(html, /id=["']deep-upgrade-accordion["']/, 'Non-functional deep upgrade accordion item must be removed');
     assert.match(html, /id=["']goals-accordion["']/, 'Goals accordion item must exist');
     assert.match(html, /id=["']persona-accordion["']/, 'Persona accordion item must exist');
     assert.match(html, /id=["']privacy-accordion["']/, 'Privacy accordion item must exist');
@@ -1211,9 +1210,8 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
       assert.match(css, new RegExp(`\\[data-theme=["']${t}["']\\]`), `CSS definition for ${t} theme must be present`);
     }
 
-    // Grouping of dark themes together with theme headers
-    assert.match(html, /class=["']theme-group-header["'][^>]*>Light/, 'Light theme group header must be present');
-    assert.match(html, /class=["']theme-group-header["'][^>]*>Dark/, 'Dark theme group header must be present');
+    // Light and Dark category headers removed to declutter appearance
+    assert.doesNotMatch(html, /class=["']theme-group-header["']/, 'Light & Dark theme group headers must be removed');
 
     // 3-column grid layout per theme group
     assert.match(css, /grid-template-columns:\s*repeat\(3,\s*1fr\)/, 'Themes must be styled in 3 columns per group');
@@ -1582,12 +1580,28 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
 
       // 3. CSS defines banner backdrop styling and text contrast preservation
       assert.match(css, /\.contact-banner-backdrop\s*\{[^}]*position:\s*absolute/);
-      assert.match(css, /\.contact-banner-backdrop\s*\{[^}]*opacity:\s*0\.22/);
+      assert.match(css, /\.contact-banner-backdrop\s*\{[^}]*opacity:\s*0\.38/);
       assert.match(css, /\.contact-card\.has-banner \.contact-header/);
       assert.match(css, /\.contact-card\.has-banner \.history-badges-row/);
 
       // 4. Profile sync excludes bannerUrl from fingerprinting
       assert.match(sync, /'bannerUrl'/, 'profileSync.js excludedKeys must include bannerUrl');
+    });
+
+    it('organizes default outreach goals in a compact 2x2 grid with shortened labels and toggles', () => {
+      const fs = require('fs');
+      const path = require('path');
+      const js = fs.readFileSync(path.join(__dirname, '../popup.js'), 'utf8');
+      const css = fs.readFileSync(path.join(__dirname, '../popup.css'), 'utf8');
+
+      // 1. Grid container created for default goals
+      assert.match(js, /goals-defaults-grid/, 'popup.js must create goals-defaults-grid container');
+      assert.match(js, /COMPACT_DEFAULT_GOAL_HINTS/, 'popup.js must define concise goal hints');
+
+      // 2. CSS styles 2x2 grid layout
+      assert.match(css, /\.goals-defaults-grid\s*\{[^}]*display:\s*grid/);
+      assert.match(css, /\.goals-defaults-grid\s*\{[^}]*grid-template-columns:\s*1fr\s+1fr/);
+      assert.match(css, /\.goal-default-grid-card/);
     });
   });
 

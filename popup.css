@@ -1710,6 +1710,45 @@ body.has-message .app {
   margin-bottom: 4px;
 }
 
+.webllm-header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 3px;
+}
+
+.webllm-header-row .provider-sub-title {
+  margin-bottom: 0;
+}
+
+.webllm-status-pill {
+  font-size: 9.5px;
+  font-weight: 600;
+  padding: 1.5px 6px;
+  border-radius: var(--radius-full);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-2);
+}
+
+.webllm-status-pill.cached {
+  color: #10b981;
+  background: rgba(16, 185, 129, 0.1);
+  border-color: rgba(16, 185, 129, 0.25);
+}
+
+.webllm-status-pill.not-cached {
+  color: var(--text-3);
+  background: var(--surface-2);
+}
+
+.webllm-actions-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-top: 5px;
+}
+
 .icon-only-btn {
   display: flex;
   align-items: center;
@@ -1820,6 +1859,47 @@ body.has-message .app {
   flex-direction: column;
   gap: 6px;
   margin-bottom: 8px;
+}
+
+.goals-defaults-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-bottom: 2px;
+}
+
+.goal-default-grid-card {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 50px;
+  gap: 4px;
+}
+
+.goal-default-grid-card .goal-manage-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px;
+}
+
+.goal-default-grid-card .goal-manage-label-prominent {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.goal-default-grid-card .goal-desc-hint {
+  font-size: 9.5px;
+  color: var(--text-3);
+  line-height: 1.25;
 }
 
 /* ── Goal Modes Manager ────────────────────────────────────────────────────── */
@@ -2607,14 +2687,14 @@ body.has-message .app {
   top: 0;
   left: 0;
   right: 0;
-  height: 54px;
+  height: 56px;
   background-size: cover;
   background-position: center;
   background-repeat: no-repeat;
-  opacity: 0.22;
+  opacity: 0.38;
   pointer-events: none;
-  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0.4) 75%, rgba(0, 0, 0, 0) 100%);
-  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0.4) 75%, rgba(0, 0, 0, 0) 100%);
+  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0.65) 65%, rgba(0, 0, 0, 0) 100%);
+  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0.65) 65%, rgba(0, 0, 0, 0) 100%);
   z-index: 0;
 }
 

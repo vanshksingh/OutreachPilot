@@ -410,18 +410,20 @@
             <div class="settings-accordion-body">
               <!-- WebLLM Setup Card -->
               <div class="provider-sub-box" id="webllm-config-box">
-                <div class="provider-sub-title">Browser WebLLM (On-Device WebGPU)</div>
-                <div class="settings-field-hint">
-                  Runs in-browser neural models via WebGPU. Downloaded models are cached permanently in browser storage.
+                <div class="webllm-header-row">
+                  <div class="provider-sub-title">Browser WebLLM</div>
+                  <span class="webllm-status-pill" id="webllm-cache-badge">Checking...</span>
                 </div>
-                <div class="field-group full" style="margin-bottom: 8px;">
-                  <label class="field-label" for="webllm-model-select">Select On-Device Model</label>
+                <div class="settings-field-hint" style="margin-bottom: 6px;">
+                  On-device neural inference via WebGPU. Runs 100% locally and offline.
+                </div>
+                <div class="field-group full" style="margin-bottom: 6px;">
                   <div class="select-wrapper">
                     <select id="webllm-model-select" class="field-select">
-                      <option value="Qwen2.5-0.5B-Instruct-q4f16_1-MLC">Qwen 2.5 0.5B Instruct (Fast &amp; Lightweight, ~350 MB download)</option>
-                      <option value="Qwen2.5-1.5B-Instruct-q4f16_1-MLC" selected>Qwen 2.5 1.5B Instruct (Recommended, ~980 MB download)</option>
-                      <option value="Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC">Qwen 2.5 Coder 1.5B Instruct (Tech / SWE, ~980 MB download)</option>
-                      <option value="Qwen2.5-3B-Instruct-q4f16_1-MLC">Qwen 2.5 3B Instruct (Best Quality, ~1.8 GB download)</option>
+                      <option value="Qwen2.5-0.5B-Instruct-q4f16_1-MLC">Qwen 2.5 0.5B (~350 MB · Lightweight)</option>
+                      <option value="Qwen2.5-1.5B-Instruct-q4f16_1-MLC" selected>Qwen 2.5 1.5B (~980 MB · Recommended)</option>
+                      <option value="Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC">Qwen 2.5 Coder 1.5B (~980 MB · Tech/SWE)</option>
+                      <option value="Qwen2.5-3B-Instruct-q4f16_1-MLC">Qwen 2.5 3B (~1.8 GB · High Quality)</option>
                     </select>
                     <svg class="select-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                       <polyline points="6 9 12 15 18 9"></polyline>
@@ -430,19 +432,15 @@
                 </div>
 
                 <div class="webllm-status-card" id="webllm-status-card">
-                  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
-                    <span style="font-size: 10px; font-weight: 600; text-transform: uppercase; color: var(--text-3);">Model Status</span>
-                    <span class="webllm-badge" id="webllm-cache-badge">Checking...</span>
-                  </div>
                   <div class="webllm-progress-text" id="webllm-progress-text">
-                    Ready. Models auto-download on first generation or can be pre-downloaded below.
+                    Ready for instant offline inference.
                   </div>
-                  <div class="webllm-progress-bar-wrap hidden" id="webllm-progress-bar-wrap">
+                  <div class="webllm-progress-bar-wrap hidden" id="webllm-progress-bar-wrap" style="margin: 4px 0;">
                     <div id="webllm-progress-bar" style="height: 100%; width: 0%; background: var(--primary); transition: width 0.2s ease;"></div>
                   </div>
-                  <div style="display: flex; gap: 6px;">
-                    <button type="button" class="btn btn-sm btn-primary" id="webllm-download-btn" style="flex: 1;">Download / Load Model</button>
-                    <button type="button" class="btn btn-sm btn-ghost" id="webllm-clear-btn" style="color: var(--text-3); font-size: 10px;">Clear Model Cache</button>
+                  <div class="webllm-actions-row">
+                    <button type="button" class="btn btn-sm btn-primary" id="webllm-download-btn" style="flex: 1;">Verify Model</button>
+                    <button type="button" class="btn btn-sm btn-ghost" id="webllm-clear-btn" style="color: var(--text-3); font-size: 10px;">Clear Cache</button>
                   </div>
                 </div>
               </div>
@@ -470,29 +468,6 @@
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 4px;">
                   <div class="key-validation-status hidden" id="key-validation-status"></div>
                   <button type="button" class="btn-link-danger hidden" id="remove-key-btn" style="font-size: 10px; margin-left: auto;">Remove Key</button>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Expandable Section 2: Deep Upgrade -->
-          <div class="settings-accordion-item" id="deep-upgrade-accordion">
-            <div class="settings-accordion-header" tabindex="0" role="button" aria-expanded="false">
-              <div class="settings-accordion-titles">
-                <div class="settings-accordion-title">Deep Upgrade</div>
-                <div class="settings-accordion-subtitle" id="deep-upgrade-settings-subtitle">Available · WebLLM</div>
-              </div>
-              <svg class="settings-accordion-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                <polyline points="6 9 12 15 18 9"></polyline>
-              </svg>
-            </div>
-            <div class="settings-accordion-body">
-              <div class="deep-info-card">
-                <div class="deep-matrix-summary" id="deep-matrix-summary">
-                  <!-- Dynamic summary injected by JS -->
-                </div>
-                <div class="deep-reuse-note" id="deep-reuse-note" style="margin-top: 8px; font-size: 10.5px; color: var(--text-3); line-height: 1.4;">
-                  <strong>Model Reuse:</strong> When upgrading with WebLLM, Hubloop reuses your configured WebLLM model if available. If no model is configured, it falls back to the lightweight Qwen 2.5 0.5B model without overwriting your Quick settings.
                 </div>
               </div>
             </div>
@@ -547,51 +522,37 @@
               <div class="field-group full" id="persona-input-wrap" style="margin-bottom: 6px;">
                 <textarea id="custom-prompt" class="field-textarea" rows="3" placeholder="e.g. Keep under 75 words; mention I am based in London" spellcheck="false"></textarea>
               </div>
-              <div class="settings-notice" id="free-mode-custom-notice">
-                Lite Engine uses curated deterministic heuristics. Switch to <strong>Browser WebLLM</strong> or
-                <strong>Anthropic Claude</strong> above to enable custom prompt directives and open-ended styling.
-              </div>
             </div>
           </div>
 
           <!-- 4. Appearance -->
           <div class="settings-group">
             <div class="group-title">Appearance</div>
-            <div class="theme-groups-container" id="theme-btn-group">
-              <div class="theme-group-section">
-                <div class="theme-group-header">Light &amp; Pastel</div>
-                <div class="theme-options-grid">
-                  <button type="button" class="theme-btn active" data-theme="nordic" title="Nordic Pastel" aria-label="Nordic Pastel">
-                    <span class="theme-swatch-circle" style="background: #F0F6FA; border: 2px solid #38BDF8;"></span>
-                    <span class="theme-label">Nordic</span>
-                  </button>
-                  <button type="button" class="theme-btn" data-theme="sand" title="Warm Paper" aria-label="Warm Paper">
-                    <span class="theme-swatch-circle" style="background: #F5F2EB; border: 2px solid #D97706;"></span>
-                    <span class="theme-label">Sand</span>
-                  </button>
-                  <button type="button" class="theme-btn" data-theme="sage" title="Calm Sage" aria-label="Calm Sage">
-                    <span class="theme-swatch-circle" style="background: #F3F7F4; border: 2px solid #16A34A;"></span>
-                    <span class="theme-label">Sage</span>
-                  </button>
-                </div>
-              </div>
-              <div class="theme-group-section">
-                <div class="theme-group-header">Dark</div>
-                <div class="theme-options-grid">
-                  <button type="button" class="theme-btn" data-theme="midnight" title="Midnight" aria-label="Midnight">
-                    <span class="theme-swatch-circle" style="background: #070D1B; border: 2px solid #60A5FA;"></span>
-                    <span class="theme-label">Midnight</span>
-                  </button>
-                  <button type="button" class="theme-btn" data-theme="ember" title="Ember" aria-label="Ember">
-                    <span class="theme-swatch-circle" style="background: #140E0A; border: 2px solid #F97316;"></span>
-                    <span class="theme-label">Ember</span>
-                  </button>
-                  <button type="button" class="theme-btn" data-theme="graphite" title="Graphite" aria-label="Graphite">
-                    <span class="theme-swatch-circle" style="background: #121316; border: 2px solid #CBD5E1;"></span>
-                    <span class="theme-label">Graphite</span>
-                  </button>
-                </div>
-              </div>
+            <div class="theme-options-grid" id="theme-btn-group">
+              <button type="button" class="theme-btn active" data-theme="nordic" title="Nordic Pastel" aria-label="Nordic Pastel">
+                <span class="theme-swatch-circle" style="background: #F0F6FA; border: 2px solid #38BDF8;"></span>
+                <span class="theme-label">Nordic</span>
+              </button>
+              <button type="button" class="theme-btn" data-theme="sand" title="Warm Paper" aria-label="Warm Paper">
+                <span class="theme-swatch-circle" style="background: #F5F2EB; border: 2px solid #D97706;"></span>
+                <span class="theme-label">Sand</span>
+              </button>
+              <button type="button" class="theme-btn" data-theme="sage" title="Calm Sage" aria-label="Calm Sage">
+                <span class="theme-swatch-circle" style="background: #F3F7F4; border: 2px solid #16A34A;"></span>
+                <span class="theme-label">Sage</span>
+              </button>
+              <button type="button" class="theme-btn" data-theme="midnight" title="Midnight" aria-label="Midnight">
+                <span class="theme-swatch-circle" style="background: #070D1B; border: 2px solid #60A5FA;"></span>
+                <span class="theme-label">Midnight</span>
+              </button>
+              <button type="button" class="theme-btn" data-theme="ember" title="Ember" aria-label="Ember">
+                <span class="theme-swatch-circle" style="background: #140E0A; border: 2px solid #F97316;"></span>
+                <span class="theme-label">Ember</span>
+              </button>
+              <button type="button" class="theme-btn" data-theme="graphite" title="Graphite" aria-label="Graphite">
+                <span class="theme-swatch-circle" style="background: #121316; border: 2px solid #CBD5E1;"></span>
+                <span class="theme-label">Graphite</span>
+              </button>
             </div>
           </div>
 
