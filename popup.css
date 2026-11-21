@@ -2706,9 +2706,9 @@ body.has-message .app {
   top: 0;
   left: 0;
   right: 0;
-  height: 66px;
+  height: 80px;
   background-size: cover;
-  background-position: center;
+  background-position: top center;
   background-repeat: no-repeat;
   opacity: 1;
   pointer-events: none;
@@ -2728,7 +2728,7 @@ body.has-message .app {
 }
 
 .contact-card.has-banner .contact-header {
-  margin-top: 6px;
+  margin-top: 18px;
 }
 
 .history-avatar-wrap {
@@ -2903,9 +2903,9 @@ body.has-message .app {
   top: 0;
   left: 0;
   right: 0;
-  height: 66px;
+  height: 80px;
   background-size: cover;
-  background-position: center;
+  background-position: top center;
   background-repeat: no-repeat;
   opacity: 1;
   pointer-events: none;
@@ -2923,7 +2923,7 @@ body.has-message .app {
 }
 
 .self-profile-card.has-banner .self-profile-header {
-  margin-top: 6px;
+  margin-top: 18px;
 }
 
 .self-profile-avatar-wrap {
