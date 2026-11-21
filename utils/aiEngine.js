@@ -191,6 +191,8 @@ const AiEngine = (() => {
       '',
       'CRITICAL RULES:',
       '- Outbound introductory note: Never say "Thank you for reaching out" or "I hope this finds you well".',
+      '- NEVER begin by introducing yourself with "I am [Name]" or "My name is [Name]" — your name is already in the sign-off!',
+      `- Sentence 1 MUST be about ${pFirstName}: start directly with "I noticed your work as ${roleStr}" or "I have been following what you and the team are building at ${pCompany || 'your company'}".`,
       '- Strictly 2 to 3 sentences in the body total. No filler or pleasantries.',
       (!isJob && !isRef && !isCollab) ? '- In Networking notes, simply connect to follow their work. Do NOT ask for a referral, job, or project collaboration.' : '',
       `- Sign-off strictly with "${closings}" on one line followed by "${uName || 'Sender Name'}" on the next. Do not repeat the name or add extra sign-offs.`,
@@ -252,11 +254,11 @@ const AiEngine = (() => {
       pCompany ? `Company: ${pCompany}` : '',
       postLine,
       `Sender: ${uName}`,
-      uBio ? `Sender Background: ${uBio}` : '',
+      uBio ? `Sender Focus (shared interest only, NEVER start with "I am [Name]"): ${uBio}` : '',
       (isJobOrReferral && uResumeLink) ? `Resume Link: ${uResumeLink}` : '',
       extraLine,
       `Goal: ${goalLabel} (${goalInstruction})`,
-      `Write the LinkedIn message now following the structure.`
+      `Write the LinkedIn message to ${pFirstName} now. Start with the greeting to ${pFirstName}, then sentence 1 about ${pFirstName}'s work, then sentence 2 with the connection goal, followed by sign-off.`
     ].filter(Boolean).join('\n');
   }
 
@@ -356,6 +358,19 @@ const AiEngine = (() => {
       if (!lastLine) {
         bodyLines.pop();
         continue;
+      }
+
+      // Strip stray single-character/short trailing artifacts generated after signoff (e.g. 'd', '.', '-')
+      if (lastLine.length <= 2 && bodyLines.length > 1) {
+        let prevNonEmpty = '';
+        for (let k = bodyLines.length - 2; k >= 0; k--) {
+          const prev = bodyLines[k].trim();
+          if (prev) { prevNonEmpty = prev; break; }
+        }
+        if (prevNonEmpty && (isLikelyName(prevNonEmpty, senderVal) || singleClosingRegex.test(prevNonEmpty))) {
+          bodyLines.pop();
+          continue;
+        }
       }
 
       // A. Check if lastLine is a closing alone (e.g. 'Thanks,' or 'Regards')
@@ -528,11 +543,23 @@ const AiEngine = (() => {
     const senderFirst = senderVal ? senderVal.split(/\s+/)[0] : '';
     const recipientFirst = recipientVal ? recipientVal.split(/\s+/)[0] : '';
 
-    // 1. Inverted greeting: If greeting addresses sender instead of recipient (e.g. "Hello Vansh," when Vansh is sender)
-    if (senderFirst && recipientFirst && senderFirst.toLowerCase() !== recipientFirst.toLowerCase()) {
-      const invertedGreetingRegex = new RegExp(`^\\s*(?:Hi|Hello|Hey|Dear)\\s+${escapeRegExp(senderFirst)}\\b[,!:]*`, 'i');
-      if (invertedGreetingRegex.test(cleaned)) {
-        cleaned = cleaned.replace(invertedGreetingRegex, `Hi ${recipientFirst},`);
+    // 1. Inverted greeting: If greeting addresses sender instead of recipient (e.g. "Hello Vansh," or "Hi there, Kumar Singh,")
+    const recipientName = (recipientFirst && recipientFirst.toLowerCase() !== 'there')
+      ? recipientFirst
+      : (prospect.name && prospect.name.trim() && prospect.name.trim().toLowerCase() !== 'there'
+          ? prospect.name.trim().split(/\s+/)[0]
+          : 'there');
+
+    if (senderVal) {
+      const senderTokens = senderVal.toLowerCase().split(/\s+/).filter(t => t.length >= 3);
+      const greetingMatch = cleaned.match(/^(\s*(?:Hi|Hello|Hey|Dear)(?:\s+there)?\s*,?\s*)([^,\n!:]+)([,!:]*)/i);
+      if (greetingMatch) {
+        const greetedName = greetingMatch[2].trim().toLowerCase();
+        const matchesSender = greetedName === senderVal.toLowerCase() ||
+          senderTokens.some(t => greetedName.includes(t) || t.includes(greetedName));
+        if (matchesSender && greetedName !== recipientName.toLowerCase()) {
+          cleaned = cleaned.replace(greetingMatch[0], `Hi ${recipientName},`);
+        }
       }
     }
 
@@ -550,6 +577,35 @@ const AiEngine = (() => {
           const prefix = /^\n/.test(match) ? '\n' : (/^[.!?]\s+/.test(match) ? ' ' : '');
           return prefix + replacement;
         });
+      }
+    }
+
+    // 3. Redundant self-introduction by sender: e.g. "I am Vansh Kumar Singh, a tech enthusiast who..."
+    if (senderVal) {
+      const senderTokens = senderVal.split(/\s+/).filter(t => t.length >= 2);
+      const namePattern = senderTokens.map(escapeRegExp).join('|');
+      const introSelfRegex = new RegExp(`(?:^|\\n)\\s*(?:I(?:'m| am)|My name is)\\s+(?:(?:${namePattern})\\s*)+(?:[,\\s-]+[^.\\n]+)?[.!?]?\\s*`, 'i');
+      if (introSelfRegex.test(cleaned)) {
+        const stripped = cleaned.replace(introSelfRegex, '\n\n');
+        const strippedLines = stripped.split('\n').map(l => l.trim()).filter(Boolean);
+        const hasBodyContent = strippedLines.some(l => {
+          if (l.length <= 25) return false;
+          const lower = l.toLowerCase();
+          if (CLOSING_PHRASES.some(c => lower.startsWith(c.toLowerCase()))) return false;
+          if (/^(?:hi|hello|hey|dear)\b/i.test(l)) return false;
+          if (isLikelyName(l, senderVal)) return false;
+          return true;
+        });
+        if (hasBodyContent) {
+          cleaned = stripped;
+        } else {
+          const replacement = (titleVal && companyVal && companyVal !== 'your team')
+            ? `I noticed your work as ${titleVal} at ${companyVal} and would love to connect and follow what your team is building.`
+            : (companyVal && companyVal !== 'your team')
+              ? `I came across your work at ${companyVal} and would love to connect here on LinkedIn.`
+              : 'I came across your profile and would love to connect here on LinkedIn.';
+          cleaned = cleaned.replace(introSelfRegex, '\n\n' + replacement + '\n\n');
+        }
       }
     }
 
@@ -591,8 +647,10 @@ const AiEngine = (() => {
     cleaned = cleaned.replace(/[ \t]+([,.:;!?])/g, '$1');
     cleaned = cleaned.replace(/[ \t]{2,}/g, ' ');
 
-    // Normalize trailing sign-off and closings cleanly
-    cleaned = normalizeSignOff(cleaned, context);
+    // Normalize trailing sign-off and closings cleanly (skip during token streaming)
+    if (!context.isStreaming) {
+      cleaned = normalizeSignOff(cleaned, context);
+    }
 
     if (context.isConnectionNote) {
       cleaned = trimForConnectionNote(cleaned, 200);
@@ -1735,6 +1793,7 @@ const AiEngine = (() => {
         `- RECIPIENT: The message is addressed TO ${pFirstName} (${p.name || pFirstName}).`,
         `- GREETING: Must start strictly with "${greetings}". NEVER address the sender (${uName || 'the sender'}) in the greeting.`,
         `- IDENTITY: You are ${uName || 'the sender'}, NOT ${pFirstName}. NEVER say "I am ${pFirstName}" or "I am ${p.name}". NEVER claim to hold ${pFirstName}'s role or work at ${pCompany || 'their company'}.`,
+        `- NEVER begin by introducing yourself with "I am [Name]" or "My name is [Name]". The message must start with "${greetings}" and immediately address ${pFirstName}'s role or work at ${pCompany || 'their company'}!`,
         `- SIGN-OFF: Must conclude with "${closings}," followed by "${uName || 'Sender Name'}".`,
         '',
         'Mandatory guidelines:',
@@ -1761,7 +1820,7 @@ const AiEngine = (() => {
         '',
         `SENDER (You, writing the message):`,
         `- Name: ${uName || 'Professional'}`,
-        uBio ? `- Background: ${uBio}` : '',
+        uBio ? `- Focus / Expertise (weave in as shared synergy, NEVER introduce with "I am [Name]"): ${uBio}` : '',
         uResume ? `- Portfolio / Resume: ${uResume}` : '',
         '',
         `OUTREACH GOAL: ${messageType || 'Networking'}`,
@@ -1775,12 +1834,12 @@ const AiEngine = (() => {
           `INITIAL QUICK DRAFT TO UPGRADE:`,
           `"${quickDraft}"`,
           '',
-          `TASK: Upgrade and refine this initial draft into a superior, more personalized outreach message from ${uName || 'the sender'} to ${pFirstName}. Begin strictly with "${greetings}" and sign off with "${closings},\\n${uName || 'Sender'}". Do NOT confuse sender and recipient.`
+          `TASK: Upgrade and refine this initial draft into a superior, more personalized outreach message from ${uName || 'the sender'} to ${pFirstName}. Begin strictly with "${greetings}", focus immediately on ${pFirstName}'s work, and sign off with "${closings},\\n${uName || 'Sender'}". Do NOT confuse sender and recipient and do NOT start with "I am ${uName || 'the sender'}".`
         );
       } else {
         userPromptParts.push(
           '',
-          `TASK: Craft a personalized, compelling outreach message from ${uName || 'the sender'} to ${pFirstName}. Begin strictly with "${greetings}" and sign off with "${closings},\\n${uName || 'Sender'}". Do NOT confuse sender and recipient.`
+          `TASK: Craft a personalized, compelling outreach message from ${uName || 'the sender'} to ${pFirstName}. Begin strictly with "${greetings}", focus immediately on ${pFirstName}'s work, and sign off with "${closings},\\n${uName || 'Sender'}". Do NOT confuse sender and recipient and do NOT start with "I am ${uName || 'the sender'}".`
         );
       }
 
@@ -1897,8 +1956,8 @@ const AiEngine = (() => {
               { role: 'user', content: userPrompt }
             ],
             stream: true,
-            temperature: 0.35,
-            max_tokens: 380,
+            temperature: 0.15,
+            max_tokens: 220,
             stop: webLlmStopTokens
           });
 
@@ -1907,7 +1966,7 @@ const AiEngine = (() => {
             const delta = chunk.choices[0]?.delta?.content || '';
             accumulated += delta;
             if (typeof onChunk === 'function') {
-              const sanitizedChunk = sanitizeOutreach(accumulated, { prospect: p, user, tone, messageType, isConnectionNote: isConn });
+              const sanitizedChunk = sanitizeOutreach(accumulated, { prospect: p, user, tone, messageType, isConnectionNote: isConn, isStreaming: true });
               onChunk(delta, isConn ? trimForConnectionNote(sanitizedChunk, 200) : sanitizedChunk);
             }
           }
@@ -1918,8 +1977,8 @@ const AiEngine = (() => {
               { role: 'system', content: systemPrompt },
               { role: 'user', content: userPrompt }
             ],
-            temperature: 0.35,
-            max_tokens: 380,
+            temperature: 0.15,
+            max_tokens: 220,
             stop: webLlmStopTokens
           });
           text = completion.choices[0]?.message?.content || '';

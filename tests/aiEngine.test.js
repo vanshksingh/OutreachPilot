@@ -1199,6 +1199,76 @@ VANSH KUMAR SINGH`;
       // Must sign off cleanly with sender name
       assert.match(repaired, /Regards,\n(?:Vansh Kumar Singh|VANSH KUMAR SINGH)/);
     });
+
+    it('sanitizeOutreach fixes inverted greeting when greeting includes sender tokens like Kumar Singh', () => {
+      const glitched = `Hi there, Kumar Singh,
+I noticed your work as Software Engineer III and I have been following what you and the team are building at your company. I am excited about exploring relevant opportunities at your company and would love to discuss potential openings.
+Feel free to review my background here: https://claude.ai/artifact/Ljsy96SLuJXqoeqiYZ8S6E
+
+Best regards,
+VANSH KUMAR SINGH
+d`;
+
+      const cleaned = AiEngine.sanitizeOutreach(glitched, {
+        prospect: { name: 'Subrat', firstName: 'Subrat', currentTitle: 'Software Engineer III', currentCompany: 'Google' },
+        user: { userName: 'VANSH KUMAR SINGH' },
+        messageType: 'Job Inquiry'
+      });
+
+      // Must address Subrat, not Kumar Singh
+      assert.match(cleaned, /^Hi Subrat,/);
+      assert.doesNotMatch(cleaned, /Kumar Singh,/);
+
+      // Must pop stray trailing 'd' and contain exactly one sign-off
+      assert.doesNotMatch(cleaned, /\nd$/);
+      assert.match(cleaned, /Best regards,\nVANSH KUMAR SINGH$/);
+      const regardsCount = (cleaned.match(/Best regards/g) || []).length;
+      assert.strictEqual(regardsCount, 1);
+    });
+
+    it('sanitizeOutreach replaces empty sender self-bio output with prospect-focused connection note', () => {
+      const emptyBioOutput = `Hey Subrat,
+
+I am Vansh Kumar Singh, a tech enthusiast who has been actively contributing to Google DeepMind as a GSoC 2025 Contributor.
+
+Best regards,
+VANSH KUMAR SINGH`;
+
+      const repaired = AiEngine.sanitizeOutreach(emptyBioOutput, {
+        prospect: { name: 'Subrat', firstName: 'Subrat', currentTitle: 'Software Engineer III', currentCompany: 'Google' },
+        user: { userName: 'VANSH KUMAR SINGH', userBio: 'contributing to Google DeepMind as a GSoC 2025 Contributor' },
+        messageType: 'Networking'
+      });
+
+      // Must keep greeting to Subrat
+      assert.match(repaired, /^Hey Subrat,/);
+      // Must not contain self-introduction "I am Vansh Kumar Singh"
+      assert.doesNotMatch(repaired, /I am Vansh Kumar Singh/i);
+      // Must contain prospect-centric message
+      assert.match(repaired, /noticed your work as Software Engineer III at Google/i);
+      // Must sign off cleanly
+      assert.match(repaired, /Best regards,\nVANSH KUMAR SINGH$/);
+    });
+
+    it('sanitizeOutreach strips self-intro preamble when body already has prospect content', () => {
+      const introWithBody = `Hey Subrat,
+
+I am Vansh Kumar Singh. I noticed your work as Software Engineer III at Google and have been following what you and the team are building.
+
+Best,
+VANSH KUMAR SINGH`;
+
+      const repaired = AiEngine.sanitizeOutreach(introWithBody, {
+        prospect: { name: 'Subrat', firstName: 'Subrat', currentTitle: 'Software Engineer III', currentCompany: 'Google' },
+        user: { userName: 'VANSH KUMAR SINGH' },
+        messageType: 'Networking'
+      });
+
+      assert.match(repaired, /^Hey Subrat,/);
+      assert.doesNotMatch(repaired, /I am Vansh Kumar Singh/i);
+      assert.match(repaired, /noticed your work as Software Engineer III at Google/i);
+      assert.match(repaired, /Best,\nVANSH KUMAR SINGH$/);
+    });
   });
 
 });

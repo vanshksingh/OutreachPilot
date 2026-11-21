@@ -811,6 +811,8 @@ function getDeepProviderConfig(quickEngine, userApiKey) {
   } else if (quickEngine === 'web_llm') {
     if (hasClaudeKey) {
       return { visible: true, provider: 'claude', label: 'Deep with Claude' };
+    } else if (webgpuOk) {
+      return { visible: true, provider: 'web_llm', label: 'Deep with WebLLM' };
     } else {
       return { visible: false, provider: null, label: '' };
     }
@@ -905,37 +907,45 @@ async function handleDeepUpgrade() {
       (currentProfile.hasConnectButton || currentProfile.connectionStatus === 'not_connected' || currentProfile.connectionStatus === '2nd' || currentProfile.connectionStatus === '3rd')
     );
 
-    const result = await AiEngine.generateDeepUpgrade({
-      provider: config.provider,
-      apiKey: apiKey || settings.userApiKey || '',
-      prospect: inputs.prospect || currentProfile,
-      user: inputs.user || settings,
-      messageType: inputs.messageType,
-      tone: inputs.tone,
-      customPrompt: inputs.customPrompt,
-      extraContext: inputs.extraContext,
-      quickDraft: previousDraft,
-      webllmModel: settings.webllmModel || '',
-      isConnectionNote,
-      onProgress: (report) => {
-        if (report?.text) {
-          showCurrentStatus(report.text);
-        }
-      },
-      onChunk: (token, accumulated) => {
-        if (msgEl) {
-          msgEl.value = accumulated;
-          msgEl.scrollTop = msgEl.scrollHeight;
-        }
-        const charCount = document.getElementById('char-count');
-        if (charCount) {
-          charCount.textContent = `${accumulated.length} chars`;
-          charCount.style.color = '';
-        }
-      }
+    const upgradeTimeoutPromise = new Promise((_, reject) => {
+      setTimeout(() => reject(new Error(`${providerName} upgrade timed out. Please try again.`)), 50000);
     });
 
-    if (!result || !result.text || result.wasFallback || result.engineUsed === 'free' || AiEngine.isHalfBakedOutput(result.text)) {
+    const result = await Promise.race([
+      AiEngine.generateDeepUpgrade({
+        provider: config.provider,
+        apiKey: apiKey || settings.userApiKey || '',
+        prospect: inputs.prospect || currentProfile,
+        user: inputs.user || settings,
+        messageType: inputs.messageType,
+        tone: inputs.tone,
+        customPrompt: inputs.customPrompt,
+        extraContext: inputs.extraContext,
+        quickDraft: previousDraft,
+        webllmModel: (inputs.webllmModel || document.getElementById('webllm-model-select')?.value || settings.webllmModel || AiEngine.DEFAULT_WEBLLM_MODEL).trim(),
+        isConnectionNote,
+        onProgress: (report) => {
+          if (report?.text) {
+            const clean = formatInitProgressText(report.text);
+            showCurrentStatus(clean);
+          }
+        },
+        onChunk: (token, accumulated) => {
+          if (msgEl) {
+            msgEl.value = accumulated;
+            msgEl.scrollTop = msgEl.scrollHeight;
+          }
+          const charCount = document.getElementById('char-count');
+          if (charCount) {
+            charCount.textContent = `${accumulated.length} chars`;
+            charCount.style.color = '';
+          }
+        }
+      }),
+      upgradeTimeoutPromise
+    ]);
+
+    if (!result || !result.text || result.wasFallback || result.engineUsed === 'free' || (AiEngine.isHalfBakedOutput(result.text) && result.text.trim().length < 25)) {
       throw new Error(`${providerName} failed to produce a valid upgraded message.`);
     }
 
