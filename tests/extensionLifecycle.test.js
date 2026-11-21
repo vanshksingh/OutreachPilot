@@ -1536,6 +1536,24 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
       // 4. JS Deep Mode label logic
       assert.match(js, /enrichLabel\.textContent = config\.provider === 'claude' \? 'Claude' : 'WebLLM';/);
     });
+
+    it('guarantees History card actions place View draft on left and Copy on right with SVG chevron icon', () => {
+      const fs = require('fs');
+      const path = require('path');
+      const js = fs.readFileSync(path.join(__dirname, '../popup.js'), 'utf8');
+      const css = fs.readFileSync(path.join(__dirname, '../popup.css'), 'utf8');
+
+      // 1. Order of appending in contact-actions: expandBtn first, then copyBtn
+      assert.match(js, /actions\.appendChild\(expandBtn\);\s*actions\.appendChild\(copyBtn\);/);
+
+      // 2. SVG chevron icon attached to expandBtn
+      assert.match(js, /chevronSvg\.setAttribute\(['"]class['"],\s*['"]history-chevron['"]\)/);
+      assert.match(js, /chevronPoly\.setAttribute\(['"]points['"],\s*['"]6 9 12 15 18 9['"]\)/);
+      assert.match(js, /expandBtn\.appendChild\(expandLabel\);\s*expandBtn\.appendChild\(chevronSvg\);/);
+
+      // 3. CSS contains rotation rule on .expanded
+      assert.match(css, /\.btn-expand-history\.expanded \.history-chevron\s*\{[^}]*transform:\s*rotate\(180deg\);/);
+    });
   });
 
 });

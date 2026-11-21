@@ -2799,11 +2799,29 @@ body.has-message .app {
   font-weight: 500;
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 3px;
+  line-height: 1;
+  transition: color 0.15s ease;
 }
 
 .btn-expand-history:hover {
+  text-decoration: none;
+  color: var(--primary-hover, var(--primary));
+}
+
+.btn-expand-history:hover .expand-label {
   text-decoration: underline;
+}
+
+.btn-expand-history .history-chevron {
+  flex-shrink: 0;
+  display: block;
+  transition: transform 0.2s ease;
+  color: var(--primary);
+}
+
+.btn-expand-history.expanded .history-chevron {
+  transform: rotate(180deg);
 }
 
 /* Reduced motion */
@@ -2813,7 +2831,8 @@ body.has-message .app {
   .settings-accordion-body,
   .status-bar,
   .btn-copy-history,
-  .theme-btn {
+  .theme-btn,
+  .history-chevron {
     transition: none !important;
     animation: none !important;
   }

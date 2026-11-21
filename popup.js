@@ -2504,10 +2504,32 @@ function buildContactCard(contact, idx) {
   expandBtn.type = 'button';
   expandBtn.className = 'btn-expand-history';
   expandBtn.id = `expand-${idx}`;
-  expandBtn.textContent = 'View draft ⌄';
+  expandBtn.setAttribute('aria-expanded', 'false');
 
-  actions.appendChild(copyBtn);
+  const expandLabel = document.createElement('span');
+  expandLabel.className = 'expand-label';
+  expandLabel.textContent = 'View draft';
+
+  const chevronSvg = document.createElementNS(svgNs, 'svg');
+  chevronSvg.setAttribute('class', 'history-chevron');
+  chevronSvg.setAttribute('width', '10');
+  chevronSvg.setAttribute('height', '10');
+  chevronSvg.setAttribute('viewBox', '0 0 24 24');
+  chevronSvg.setAttribute('fill', 'none');
+  chevronSvg.setAttribute('stroke', 'currentColor');
+  chevronSvg.setAttribute('stroke-width', '2.5');
+  chevronSvg.setAttribute('stroke-linecap', 'round');
+  chevronSvg.setAttribute('stroke-linejoin', 'round');
+  const chevronPoly = document.createElementNS(svgNs, 'polyline');
+  chevronPoly.setAttribute('points', '6 9 12 15 18 9');
+  chevronSvg.appendChild(chevronPoly);
+
+  expandBtn.appendChild(expandLabel);
+  expandBtn.appendChild(chevronSvg);
+
+  // View draft on left, Copy button on right
   actions.appendChild(expandBtn);
+  actions.appendChild(copyBtn);
   card.appendChild(actions);
 
   // Expand / collapse listener
@@ -2516,7 +2538,9 @@ function buildContactCard(contact, idx) {
     const isHidden = fullEl.classList.contains('hidden');
     prevEl.classList.toggle('hidden', isHidden);
     fullEl.classList.toggle('hidden', !isHidden);
-    expandBtn.textContent = isHidden ? 'Show less ⌃' : 'View draft ⌄';
+    expandBtn.classList.toggle('expanded', isHidden);
+    expandBtn.setAttribute('aria-expanded', isHidden ? 'true' : 'false');
+    expandLabel.textContent = isHidden ? 'Show less' : 'View draft';
   });
 
   // Copy listener with feedback
