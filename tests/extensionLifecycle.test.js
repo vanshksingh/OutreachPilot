@@ -1372,7 +1372,12 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
     assert.match(js, /function getInitials/, 'getInitials must be defined');
     assert.match(js, /class=["']history-avatar-placeholder["']/, 'Avatar placeholder must be rendered');
     assert.match(js, /addEventListener\(['"]error['"]/, 'CSP-safe error listener must be attached');
+    assert.match(js, /img\.referrerPolicy\s*=\s*['"]no-referrer['"]/, 'Avatar images must use no-referrer policy to avoid 403 on CDN');
     assert.doesNotMatch(js, /onerror=/, 'Inline onerror attributes must NOT be present (violates MV3 CSP)');
+
+    // Manifest permissions for LinkedIn CDN
+    const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '../manifest.json'), 'utf8'));
+    assert.ok(manifest.host_permissions.some(p => p.includes('licdn.com')), 'manifest must include licdn.com host permissions');
 
     // Clickable LinkedIn URLs
     assert.match(js, /function isValidLinkedInProfileUrl/, 'isValidLinkedInProfileUrl must validate HTTPS and path');

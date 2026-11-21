@@ -2282,8 +2282,11 @@ function isValidLinkedInProfileUrl(url) {
 
 function isValidImageUrl(url) {
   if (!url || typeof url !== 'string') return false;
+  const clean = url.trim();
+  if (clean.startsWith('data:image/')) return true;
   try {
-    const u = new URL(url);
+    const full = clean.startsWith('//') ? 'https:' + clean : clean;
+    const u = new URL(full);
     return u.protocol === 'https:' || u.protocol === 'http:' || u.protocol === 'data:';
   } catch (_) {
     return false;
@@ -2333,13 +2336,20 @@ function buildContactCard(contact, idx) {
 
   if (contact.avatarUrl && isValidImageUrl(contact.avatarUrl)) {
     placeholder.style.display = 'none';
+    const cleanUrl = contact.avatarUrl.trim().startsWith('//') ? 'https:' + contact.avatarUrl.trim() : contact.avatarUrl.trim();
     const img = document.createElement('img');
     img.className = 'history-avatar-img';
-    img.alt = '';
-    img.src = contact.avatarUrl;
+    img.alt = contact.name ? `${contact.name}'s profile photo` : '';
+    img.referrerPolicy = 'no-referrer';
+    img.crossOrigin = 'anonymous';
+    img.src = cleanUrl;
     img.addEventListener('error', () => {
       img.style.display = 'none';
       placeholder.style.display = 'flex';
+    });
+    img.addEventListener('load', () => {
+      img.style.display = 'block';
+      placeholder.style.display = 'none';
     });
     avatarWrap.appendChild(img);
     avatarWrap.appendChild(placeholder);

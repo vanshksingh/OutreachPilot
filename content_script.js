@@ -488,14 +488,64 @@
   function scrapeProfile() {
     const topCard = getTopCard();
 
-    // 1. Avatar
+    // 1. Avatar (robust cascade supporting modern LinkedIn selectors & lazy-loaded sources)
     let avatarUrl = null;
-    const avatarEl = document.querySelector('img.pv-top-card-profile-picture__image') ||
-      document.querySelector('.evi-image') ||
-      document.querySelector('button.pv-top-card__edit-photo img') ||
-      document.querySelector('.presence-entity__image');
-    if (avatarEl && avatarEl.src && !avatarEl.src.includes('ghost')) {
-      avatarUrl = avatarEl.src;
+    const getValidImgSrc = (el) => {
+      if (!el) return null;
+      const candidates = [
+        el.currentSrc,
+        el.getAttribute && el.getAttribute('data-delayed-url'),
+        el.getAttribute && el.getAttribute('data-src'),
+        el.dataset && el.dataset.delayedUrl,
+        el.dataset && el.dataset.src,
+        el.src
+      ];
+      for (const raw of candidates) {
+        if (!raw || typeof raw !== 'string') continue;
+        const s = raw.trim();
+        if (s.startsWith('data:image/gif') || s.startsWith('data:image/svg')) continue;
+        if (s.includes('ghost-person') || s.includes('ghost_person') || s.includes('ghost-profile')) continue;
+        if (s.startsWith('http://') || s.startsWith('https://') || s.startsWith('//') || s.startsWith('data:image/')) {
+          return s.startsWith('//') ? 'https:' + s : s;
+        }
+      }
+      return null;
+    };
+
+    const avatarSelectors = [
+      'img.pv-top-card-profile-picture__image--show',
+      'img.pv-top-card-profile-picture__image',
+      'img[class*="pv-top-card-profile-picture"]',
+      'img[class*="profile-picture" i]',
+      '.pv-top-card__photo img',
+      '.pv-top-card-profile-picture img',
+      'button[aria-label*="profile photo" i] img',
+      'button[aria-label*="profile picture" i] img',
+      'button[aria-label*="photo" i] img',
+      'button.pv-top-card__edit-photo img',
+      '.profile-photo-edit__preview',
+      '.presence-entity__image',
+      '.evi-image'
+    ];
+
+    for (const sel of avatarSelectors) {
+      const el = (topCard && topCard.querySelector(sel)) || document.querySelector(sel);
+      const validSrc = getValidImgSrc(el);
+      if (validSrc) {
+        avatarUrl = validSrc;
+        break;
+      }
+    }
+
+    if (!avatarUrl && topCard) {
+      const imgs = topCard.querySelectorAll('img');
+      for (const el of imgs) {
+        const validSrc = getValidImgSrc(el);
+        if (validSrc && (validSrc.includes('profile-displayphoto') || validSrc.includes('media.licdn.com/dms/image'))) {
+          avatarUrl = validSrc;
+          break;
+        }
+      }
     }
 
     // 2. Name & Headline
