@@ -687,6 +687,115 @@ VANSH KUMAR SINGH`;
 
     const completeMsg = 'Hi Sarah,\n\nI noticed your work at Stripe and would love to stay in touch.\n\nBest,\nJordan Lee';
     assert.equal(AiEngine.isHalfBakedOutput(completeMsg), false);
+
+    // Standard closings ending with a comma (e.g. when sender name is omitted) must NOT be flagged as half-baked
+    const noNameMsg = 'Hi Sarah,\n\nI noticed your work at Stripe and would love to stay in touch.\n\nRegards,';
+    assert.equal(AiEngine.isHalfBakedOutput(noNameMsg), false);
+    const bestMsg = 'Hi Sarah,\n\nI noticed your work at Stripe and would love to stay in touch.\n\nBest,';
+    assert.equal(AiEngine.isHalfBakedOutput(bestMsg), false);
+
+    // Short but complete connection requests must NOT be flagged as half-baked
+    const shortConnMsg = 'Hi Sarah, would love to connect on LinkedIn!';
+    assert.equal(AiEngine.isHalfBakedOutput(shortConnMsg), false);
+  });
+
+  it('WebLLM preserves generated output and does NOT fall back to Lite engine when sender name is empty', async () => {
+    const restoreNav = mockNavigator({ gpu: {} });
+    const originalWebllm = globalThis.webllm;
+    globalThis.webllm = {
+      hasModelInCache: async () => true,
+      deleteModelAllInfoInCache: async () => true,
+      CreateMLCEngine: async () => ({
+        chat: {
+          completions: {
+            create: async () => ({
+              choices: [{
+                finish_reason: 'stop',
+                message: { content: 'Hi Sarah,\n\nI saw your engineering talk at Stripe. Would love to connect and follow your updates!\n\nRegards,' }
+              }]
+            })
+          }
+        }
+      })
+    };
+
+    try {
+      const res = await AiEngine.generateMessage({
+        engineMode: 'web_llm',
+        prospect: { firstName: 'Sarah', currentTitle: 'Director', currentCompany: 'Stripe' },
+        user: { userName: '' }, // empty user name
+        messageType: 'Networking',
+        tone: 'Neutral',
+        allowFallback: true
+      });
+
+      assert.equal(res.engineUsed, 'web_llm', 'Must use web_llm without fallback');
+      assert.equal(res.wasFallback, false, 'Must NOT mark as fallback');
+      assert.match(res.text, /Stripe/);
+      assert.match(res.text, /Regards,/);
+      assert.equal(AiEngine.isHalfBakedOutput(res.text), false);
+    } finally {
+      restoreNav();
+      globalThis.webllm = originalWebllm;
+      await AiEngine.deleteModelCache();
+    }
+  });
+
+  it('WebLLM streamMessage preserves generated output and does NOT overwrite with Lite engine', async () => {
+    const restoreNav = mockNavigator({ gpu: {} });
+    const originalWebllm = globalThis.webllm;
+    let streamedChunks = [];
+    globalThis.webllm = {
+      hasModelInCache: async () => true,
+      deleteModelAllInfoInCache: async () => true,
+      CreateMLCEngine: async () => ({
+        chat: {
+          completions: {
+            create: async () => {
+              const tokens = [
+                'Hi Sarah,\n\n',
+                'Loved your ',
+                'work on distributed ',
+                'payments at Stripe. ',
+                'Would love to connect!\n\n',
+                'Best regards,\n',
+                'Jordan'
+              ];
+              return (async function* () {
+                for (const t of tokens) {
+                  yield { choices: [{ delta: { content: t } }] };
+                }
+              })();
+            }
+          }
+        }
+      })
+    };
+
+    try {
+      const res = await AiEngine.streamMessage({
+        engineMode: 'web_llm',
+        prospect: { firstName: 'Sarah', currentTitle: 'Director', currentCompany: 'Stripe' },
+        user: { userName: 'Jordan' },
+        messageType: 'Networking',
+        tone: 'Neutral',
+        allowFallback: true,
+        onChunk: (chunk) => {
+          streamedChunks.push(chunk);
+        }
+      });
+
+      assert.equal(res.engineUsed, 'web_llm', 'Must preserve web_llm engine');
+      assert.equal(res.wasFallback, false, 'Must not be fallback');
+      assert.match(res.text, /distributed payments/);
+      assert.match(res.text, /Jordan/);
+      assert.ok(streamedChunks.length > 0, 'Streamed chunks must be emitted');
+      assert.equal(AiEngine.isHalfBakedOutput(res.text), false);
+    } finally {
+      restoreNav();
+      globalThis.webllm = originalWebllm;
+      await AiEngine.deleteModelCache();
+    }
   });
 
   it('WebLLM automatically retries when output is half-baked and produces complete output', async () => {

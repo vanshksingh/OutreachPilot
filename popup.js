@@ -709,21 +709,35 @@ async function handleQuickGenerate() {
       sanitizedResult = AiEngine.trimForConnectionNote(sanitizedResult, 200);
     }
 
-    // Validate that result is NOT half-baked; if it is, recover via Free Heuristic
-    if (AiEngine.isHalfBakedOutput(sanitizedResult)) {
-      console.warn('[Popup] Generation output was incomplete or half-baked, falling back to clean Free engine');
+    // Determine if WebLLM generated a meaningful outreach message
+    const hasMeaningfulWebLlmOutput = (result.engineUsed === 'web_llm' || engineMode === 'web_llm') &&
+      sanitizedResult && sanitizedResult.trim().length >= 25 &&
+      !AiEngine.isSafetyRefusal(sanitizedResult) && !AiEngine.isFeedPostOrSpam(sanitizedResult);
+
+    if (result.wasFallback) {
+      renderMessage(sanitizedResult, 'free');
+      showCurrentStatus(`${result.fallbackReason || 'WebLLM unavailable'}. Switched to Lite Engine.`, 'info');
+    } else if (hasMeaningfulWebLlmOutput) {
+      // PRESERVE WebLLM response: Never overwrite valid WebLLM output with Lite engine
+      if (section) section.classList.remove('hidden');
+      document.body.classList.add('has-message');
+      document.documentElement.classList.add('has-message');
+      if (textarea) textarea.value = sanitizedResult;
+      updateCharCount();
+      syncPopupHeight(false);
+      const provTag = document.getElementById('engine-provenance-tag');
+      if (provTag) provTag.textContent = 'WebLLM Local';
+    } else if (AiEngine.isHalfBakedOutput(sanitizedResult)) {
+      console.warn('[Popup] Generation output was incomplete or empty, falling back to clean Free engine');
       sanitizedResult = AiEngine.generateLocalFree({ prospect: currentProfile, user: settings, messageType, tone, customPrompt, extraContext, isConnectionNote });
       if (isConnectionNote) {
         sanitizedResult = AiEngine.trimForConnectionNote(sanitizedResult, 200);
       }
       result.wasFallback = true;
-      result.fallbackReason = 'WebLLM output was incomplete or truncated';
+      result.fallbackReason = 'WebLLM output was incomplete or empty';
       result.engineUsed = 'free';
-    }
-
-    if (result.wasFallback) {
       renderMessage(sanitizedResult, 'free');
-      showCurrentStatus(`${result.fallbackReason || 'WebLLM unavailable'}. Switched to Lite Engine.`, 'info');
+      showCurrentStatus(`${result.fallbackReason}. Switched to Lite Engine.`, 'info');
     } else if (!startedStreaming || engineMode === 'free') {
       renderMessage(sanitizedResult, result.engineUsed || engineMode);
     } else {

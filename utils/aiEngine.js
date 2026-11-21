@@ -896,10 +896,10 @@ const AiEngine = (() => {
     activeWebLlmModelId = null;
   }
 
-  function isHalfBakedOutput(text, minWords = 8) {
+  function isHalfBakedOutput(text, minWords = 5) {
     if (!text || typeof text !== 'string') return true;
     const trimmed = text.trim();
-    if (trimmed.length < 35) return true;
+    if (trimmed.length < 20) return true;
     const words = trimmed.split(/\s+/).filter(Boolean);
     if (words.length < minWords) return true;
 
@@ -907,8 +907,16 @@ const AiEngine = (() => {
     const danglingPattern = /\b(and|or|the|with|that|about|to|is|for|in|at|my|your|our|their|a|an|because|as|if|when)\s*$/i;
     if (danglingPattern.test(trimmed)) return true;
 
-    // Check if it ends in the middle of a word or hyphen/punctuation without closure
-    if (/[-—,;:\/\\]\s*$/.test(trimmed)) return true;
+    // Check if it ends in dangling punctuation without closure
+    if (/[-—;:\/\\]\s*$/.test(trimmed)) return true;
+    if (/,\s*$/.test(trimmed)) {
+      // A trailing comma is valid IF the last line or trailing phrase is a recognized closing (e.g. "Best regards," or "Regards,")
+      const lines = trimmed.split('\n').map(l => l.trim()).filter(Boolean);
+      const lastLine = lines[lines.length - 1] || '';
+      const isClosingComma = CLOSING_PHRASES.some(c => new RegExp(`^${escapeRegExp(c)},?$`, 'i').test(lastLine)) ||
+        /\b(regards|best|thanks|sincerely|cheers|warmly|thank you),\s*$/i.test(trimmed);
+      if (!isClosingComma) return true;
+    }
 
     // Check if it only has a greeting without any body/closing
     const lines = trimmed.split('\n').map(l => l.trim()).filter(Boolean);
@@ -1159,10 +1167,12 @@ const AiEngine = (() => {
         }
 
         if (isHalfBakedOutput(candidateText)) {
-          console.warn(`[AiEngine] WebLLM produced half-baked output (attempt ${attempt}):`, rawText);
-          resetWebLlmEngine();
-          lastErr = new Error('WebLLM generated incomplete or half-baked output');
-          continue;
+          if (attempt < maxRetries) {
+            console.warn(`[AiEngine] WebLLM produced half-baked output (attempt ${attempt}):`, rawText);
+            resetWebLlmEngine();
+            lastErr = new Error('WebLLM generated incomplete or half-baked output');
+            continue;
+          }
         }
 
         const sanitized = sanitizeOutreach(candidateText, { prospect, user, tone, messageType });
@@ -1291,20 +1301,26 @@ const AiEngine = (() => {
         }
 
         let candidateText = fullText;
-        const trimmed = trimToLastCompleteSentence(fullText);
-        if (trimmed && !isHalfBakedOutput(trimmed)) {
-          candidateText = trimmed;
+        if (isHalfBakedOutput(candidateText)) {
+          const trimmed = trimToLastCompleteSentence(fullText);
+          if (trimmed && !isHalfBakedOutput(trimmed)) {
+            candidateText = trimmed;
+          }
         }
 
-        if (isHalfBakedOutput(candidateText)) {
+        const sanitized = sanitizeOutreach(candidateText, { prospect, user, tone, messageType });
+        if (!isHalfBakedOutput(sanitized)) {
+          return sanitized;
+        }
+
+        if (attempt < maxRetries) {
           console.warn(`[AiEngine] WebLLM stream produced half-baked output (attempt ${attempt}):`, fullText);
           resetWebLlmEngine();
           lastErr = new Error('WebLLM stream produced incomplete or half-baked output');
           continue;
+        } else if (sanitized && sanitized.trim().length >= 25) {
+          return sanitized;
         }
-
-        const sanitized = sanitizeOutreach(candidateText, { prospect, user, tone, messageType });
-        return sanitized;
       } catch (err) {
         lastErr = err;
         console.warn(`[AiEngine] WebLLM stream attempt ${attempt} failed:`, err);
@@ -1360,8 +1376,16 @@ const AiEngine = (() => {
         return { text: fallback, wasFallback: true, fallbackReason: 'WebLLM stream safety refusal or invalid response' };
       }
 
-      const sanitized = sanitizeOutreach(fullText, { prospect, user, tone, messageType });
-      if (!isHalfBakedOutput(sanitized)) {
+      let candidateText = fullText;
+      if (isHalfBakedOutput(candidateText)) {
+        const trimmed = trimToLastCompleteSentence(fullText);
+        if (trimmed && !isHalfBakedOutput(trimmed)) {
+          candidateText = trimmed;
+        }
+      }
+
+      const sanitized = sanitizeOutreach(candidateText, { prospect, user, tone, messageType });
+      if (!isHalfBakedOutput(sanitized) || (sanitized && sanitized.trim().length >= 25)) {
         return sanitized;
       }
     } catch (cacheBustErr) {
