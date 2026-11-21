@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="pastel">
+<html lang="en" data-theme="nordic">
 
 <head>
   <meta charset="UTF-8" />
@@ -79,7 +79,7 @@
       </div>
 
       <!-- Hubloop Animated Loader -->
-      <div class="hubloop-loader-card hidden" id="hubloop-loader">
+      <div class="hubloop-loader-card" id="hubloop-loader">
         <div class="loader-logo-wrap">
           <svg class="loader-spinning-logo" width="34" height="34" viewBox="0 0 24 24" fill="none">
             <circle cx="9" cy="12" r="6" stroke="var(--primary)" stroke-width="2.5" stroke-linecap="round" />
@@ -550,39 +550,41 @@
           <!-- 4. Appearance -->
           <div class="settings-group">
             <div class="group-title">Appearance</div>
-            <div class="theme-options-grid" id="theme-btn-group">
-              <button type="button" class="theme-btn active" data-theme="pastel" title="Soft Pastel" aria-label="Soft Pastel">
-                <span class="theme-swatch-circle" style="background: #F8FAFC; border: 2px solid #E2E8F0;"></span>
-                <span class="theme-label">Pastel</span>
-              </button>
-              <button type="button" class="theme-btn" data-theme="slate" title="Dark Slate" aria-label="Dark Slate">
-                <span class="theme-swatch-circle" style="background: #0B0F19; border: 2px solid #38BDF8;"></span>
-                <span class="theme-label">Slate</span>
-              </button>
-              <button type="button" class="theme-btn" data-theme="sand" title="Warm Paper" aria-label="Warm Paper">
-                <span class="theme-swatch-circle" style="background: #F5F2EB; border: 2px solid #D97706;"></span>
-                <span class="theme-label">Sand</span>
-              </button>
-              <button type="button" class="theme-btn" data-theme="sage" title="Calm Sage" aria-label="Calm Sage">
-                <span class="theme-swatch-circle" style="background: #F3F7F4; border: 2px solid #16A34A;"></span>
-                <span class="theme-label">Sage</span>
-              </button>
-              <button type="button" class="theme-btn" data-theme="lavender" title="Lavender" aria-label="Lavender">
-                <span class="theme-swatch-circle" style="background: #FAF7FD; border: 2px solid #8B5CF6;"></span>
-                <span class="theme-label">Lavender</span>
-              </button>
-              <button type="button" class="theme-btn" data-theme="nordic" title="Nordic Frost" aria-label="Nordic Frost">
-                <span class="theme-swatch-circle" style="background: #F1F5F9; border: 2px solid #0EA5E9;"></span>
-                <span class="theme-label">Nordic</span>
-              </button>
-              <button type="button" class="theme-btn" data-theme="midnight" title="Midnight" aria-label="Midnight">
-                <span class="theme-swatch-circle" style="background: #070D1B; border: 2px solid #60A5FA;"></span>
-                <span class="theme-label">Midnight</span>
-              </button>
-              <button type="button" class="theme-btn" data-theme="graphite" title="Graphite" aria-label="Graphite">
-                <span class="theme-swatch-circle" style="background: #121316; border: 2px solid #CBD5E1;"></span>
-                <span class="theme-label">Graphite</span>
-              </button>
+            <div class="theme-groups-container" id="theme-btn-group">
+              <div class="theme-group-section">
+                <div class="theme-group-header">Light &amp; Pastel</div>
+                <div class="theme-options-grid">
+                  <button type="button" class="theme-btn active" data-theme="nordic" title="Nordic Pastel" aria-label="Nordic Pastel">
+                    <span class="theme-swatch-circle" style="background: #F0F6FA; border: 2px solid #38BDF8;"></span>
+                    <span class="theme-label">Nordic</span>
+                  </button>
+                  <button type="button" class="theme-btn" data-theme="sand" title="Warm Paper" aria-label="Warm Paper">
+                    <span class="theme-swatch-circle" style="background: #F5F2EB; border: 2px solid #D97706;"></span>
+                    <span class="theme-label">Sand</span>
+                  </button>
+                  <button type="button" class="theme-btn" data-theme="sage" title="Calm Sage" aria-label="Calm Sage">
+                    <span class="theme-swatch-circle" style="background: #F3F7F4; border: 2px solid #16A34A;"></span>
+                    <span class="theme-label">Sage</span>
+                  </button>
+                </div>
+              </div>
+              <div class="theme-group-section">
+                <div class="theme-group-header">Dark</div>
+                <div class="theme-options-grid">
+                  <button type="button" class="theme-btn" data-theme="midnight" title="Midnight" aria-label="Midnight">
+                    <span class="theme-swatch-circle" style="background: #070D1B; border: 2px solid #60A5FA;"></span>
+                    <span class="theme-label">Midnight</span>
+                  </button>
+                  <button type="button" class="theme-btn" data-theme="ember" title="Ember" aria-label="Ember">
+                    <span class="theme-swatch-circle" style="background: #140E0A; border: 2px solid #F97316;"></span>
+                    <span class="theme-label">Ember</span>
+                  </button>
+                  <button type="button" class="theme-btn" data-theme="graphite" title="Graphite" aria-label="Graphite">
+                    <span class="theme-swatch-circle" style="background: #121316; border: 2px solid #CBD5E1;"></span>
+                    <span class="theme-label">Graphite</span>
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
 

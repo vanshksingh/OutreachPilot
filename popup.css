@@ -9,22 +9,23 @@
   padding: 0;
 }
 
-/* ── Soft Pastel Theme (Default Light Mode) ────────────────────────────────── */
+/* ── Nordic Pastel Theme (Default Light Mode) ─────────────────────────────── */
 :root,
+[data-theme="nordic"],
 [data-theme="pastel"] {
-  --bg: #F8FAFC;
+  --bg: #F0F6FA;
   --surface: #FFFFFF;
-  --surface-2: #F1F5F9;
-  --surface-hover: #E2E8F0;
-  --border: #E2E8F0;
-  --border-focus: #818CF8;
+  --surface-2: #E8F1F7;
+  --surface-hover: #DEEBF4;
+  --border: #D5E4EE;
+  --border-focus: #38BDF8;
   --text: #0F172A;
-  --text-2: #475569;
-  --text-3: #94A3B8;
-  --primary: #6366F1;
-  --primary-subtle: #A5B4FC;
-  --primary-bg: #EEF2FF;
-  --primary-text: #4338CA;
+  --text-2: #334155;
+  --text-3: #64748B;
+  --primary: #0284C7;
+  --primary-subtle: #7DD3FC;
+  --primary-bg: #E0F2FE;
+  --primary-text: #0369A1;
   --success: #10B981;
   --success-bg: #ECFDF5;
   --warning: #D97706;
@@ -36,7 +37,7 @@
   --radius: 8px;
   --radius-sm: 6px;
   --radius-full: 9999px;
-  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.05);
+  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.05);
   --shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
 }
 
@@ -183,31 +184,31 @@
   --shadow: 0 4px 12px rgba(36, 21, 62, 0.08);
 }
 
-/* ── Nordic Frost Theme ───────────────────────────────────────────────────── */
-[data-theme="nordic"] {
-  --bg: #F1F5F9;
-  --surface: #FFFFFF;
-  --surface-2: #E2E8F0;
-  --surface-hover: #CBD5E1;
-  --border: #CBD5E1;
-  --border-focus: #0284C7;
-  --text: #0F172A;
-  --text-2: #334155;
-  --text-3: #64748B;
-  --primary: #0284C7;
-  --primary-subtle: #7DD3FC;
-  --primary-bg: #E0F2FE;
-  --primary-text: #0369A1;
-  --success: #10B981;
-  --success-bg: #ECFDF5;
-  --warning: #D97706;
-  --warning-bg: #FEF3C7;
-  --error: #EF4444;
-  --error-bg: #FEE2E2;
-  --high-value-bg: #FEF3C7;
-  --high-value-text: #92400E;
-  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.05);
-  --shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+/* ── Ember Theme (Deep Warm Obsidian with Fiery Ember Accent) ─────────────── */
+[data-theme="ember"] {
+  --bg: #140E0A;
+  --surface: #1C140F;
+  --surface-2: #271C15;
+  --surface-hover: #34251D;
+  --border: rgba(249, 115, 22, 0.22);
+  --border-focus: #F97316;
+  --text: #FDF8F6;
+  --text-2: #D1A796;
+  --text-3: #9C7767;
+  --primary: #F97316;
+  --primary-subtle: #FDBA74;
+  --primary-bg: rgba(249, 115, 22, 0.16);
+  --primary-text: #FB923C;
+  --success: #34D399;
+  --success-bg: rgba(52, 211, 153, 0.16);
+  --warning: #FBBF24;
+  --warning-bg: rgba(251, 191, 36, 0.16);
+  --error: #F87171;
+  --error-bg: rgba(248, 113, 113, 0.16);
+  --high-value-bg: rgba(249, 115, 22, 0.22);
+  --high-value-text: #FED7AA;
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.45);
+  --shadow: 0 4px 16px rgba(0, 0, 0, 0.65);
 }
 
 /* ── Midnight Theme (Deep Navy/Black with Cool Cyan/Blue Accent) ───────────── */
@@ -275,6 +276,7 @@
 [data-theme="midnight"] .resume-tab-btn,
 [data-theme="midnight"] .empty-hint,
 [data-theme="midnight"] .goal-desc-hint,
+[data-theme="midnight"] .theme-group-header,
 [data-theme="graphite"] .group-title,
 [data-theme="graphite"] .field-label,
 [data-theme="graphite"] .engine-desc,
@@ -284,13 +286,32 @@
 [data-theme="graphite"] .license-key-desc,
 [data-theme="graphite"] .resume-tab-btn,
 [data-theme="graphite"] .empty-hint,
-[data-theme="graphite"] .goal-desc-hint {
+[data-theme="graphite"] .goal-desc-hint,
+[data-theme="graphite"] .theme-group-header {
   color: #A0AEC0;
+}
+
+[data-theme="ember"] .group-title,
+[data-theme="ember"] .field-label,
+[data-theme="ember"] .engine-desc,
+[data-theme="ember"] .char-count,
+[data-theme="ember"] .profile-company,
+[data-theme="ember"] .diff-card-desc,
+[data-theme="ember"] .license-key-desc,
+[data-theme="ember"] .resume-tab-btn,
+[data-theme="ember"] .empty-hint,
+[data-theme="ember"] .goal-desc-hint,
+[data-theme="ember"] .theme-group-header {
+  color: #D1A796;
 }
 
 [data-theme="midnight"] .settings-field-hint,
 [data-theme="graphite"] .settings-field-hint {
   color: #CBD5E1;
+}
+
+[data-theme="ember"] .settings-field-hint {
+  color: #FDBA74;
 }
 
 [data-theme="midnight"] .diff-item-val,
@@ -299,6 +320,12 @@
 [data-theme="midnight"] .field-textarea,
 [data-theme="midnight"] .message-textarea,
 [data-theme="midnight"] .resume-tab-btn.active,
+[data-theme="ember"] .diff-item-val,
+[data-theme="ember"] .goal-btn:not(.active),
+[data-theme="ember"] .field-input,
+[data-theme="ember"] .field-textarea,
+[data-theme="ember"] .message-textarea,
+[data-theme="ember"] .resume-tab-btn.active,
 [data-theme="graphite"] .diff-item-val,
 [data-theme="graphite"] .goal-btn:not(.active),
 [data-theme="graphite"] .field-input,
@@ -312,6 +339,11 @@
 [data-theme="graphite"] .privacy-card {
   background: rgba(31, 41, 55, 0.6);
   border-color: rgba(255, 255, 255, 0.12);
+}
+
+[data-theme="ember"] .privacy-card {
+  background: rgba(39, 28, 21, 0.65);
+  border-color: rgba(249, 115, 22, 0.18);
 }
 
 html,
@@ -890,6 +922,18 @@ body.has-message .app {
   filter: drop-shadow(0 2px 8px rgba(99, 102, 241, 0.28));
 }
 
+.hubloop-loader-card.is-own-profile .loader-spinning-logo {
+  animation: none;
+  filter: none;
+  opacity: 0.75;
+}
+
+.hubloop-loader-card.is-own-profile .loader-fact-pill {
+  color: var(--text-2);
+  background: var(--surface-2);
+  border-color: var(--border);
+}
+
 @keyframes logoSpin {
   0% {
     transform: rotate(0deg);
@@ -1378,11 +1422,33 @@ body.has-message .app {
   border-radius: 3px;
 }
 
-/* ── Theme Selectable Swatches (8 Themes in Single Horizontal Row) ────────── */
+/* ── Theme Selectable Swatches (6 Themes Grouped into Light & Dark) ───────── */
+.theme-groups-container {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+}
+
+.theme-group-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.theme-group-header {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-3);
+  padding-left: 2px;
+}
+
 .theme-options-grid {
   display: grid;
-  grid-template-columns: repeat(8, 1fr);
-  gap: 4px;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
   width: 100%;
 }
 
@@ -1393,8 +1459,8 @@ body.has-message .app {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
-  padding: 5px 2px;
+  gap: 4px;
+  padding: 6px 4px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--surface-2);

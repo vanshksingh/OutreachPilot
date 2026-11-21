@@ -1185,7 +1185,7 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
     assert.ok(recentIndex < settingsIndex, 'Recent Drafts button must come before Settings button');
   });
 
-  it('guarantees compact settings accordion behavior, mutually exclusive expansion, and 8 complete themes', () => {
+  it('guarantees compact settings accordion behavior, mutually exclusive expansion, and 6 grouped themes', () => {
     const fs = require('fs');
     const path = require('path');
     const html = fs.readFileSync(path.join(__dirname, '../popup.html'), 'utf8');
@@ -1204,15 +1204,49 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
     assert.match(js, /function resetSettingsAccordion/, 'resetSettingsAccordion must be defined');
     assert.match(js, /it\.classList\.remove\(['"]expanded['"]\)/, 'Accordion must collapse other items');
 
-    // 8 themes in HTML swatches
-    const themes = ['pastel', 'slate', 'sand', 'sage', 'lavender', 'nordic', 'midnight', 'graphite'];
+    // Exactly 6 themes in HTML swatches: nordic, sand, sage, midnight, ember, graphite
+    const themes = ['nordic', 'sand', 'sage', 'midnight', 'ember', 'graphite'];
     for (const t of themes) {
       assert.match(html, new RegExp(`data-theme=["']${t}["']`), `Theme swatch for ${t} must be present in HTML`);
       assert.match(css, new RegExp(`\\[data-theme=["']${t}["']\\]`), `CSS definition for ${t} theme must be present`);
     }
 
-    // Single row horizontal layout in CSS
-    assert.match(css, /grid-template-columns:\s*repeat\(8,\s*1fr\)/, 'Themes must be styled in a single row of 8 columns');
+    // Grouping of dark themes together with theme headers
+    assert.match(html, /class=["']theme-group-header["'][^>]*>Light/, 'Light theme group header must be present');
+    assert.match(html, /class=["']theme-group-header["'][^>]*>Dark/, 'Dark theme group header must be present');
+
+    // 3-column grid layout per theme group
+    assert.match(css, /grid-template-columns:\s*repeat\(3,\s*1fr\)/, 'Themes must be styled in 3 columns per group');
+  });
+
+  it('guarantees instant loader animation on extension open and bottom-line loader status update on own profile without toast', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const html = fs.readFileSync(path.join(__dirname, '../popup.html'), 'utf8');
+    const js = fs.readFileSync(path.join(__dirname, '../popup.js'), 'utf8');
+    const css = fs.readFileSync(path.join(__dirname, '../popup.css'), 'utf8');
+
+    // 1. Instant loader in HTML: hubloop-loader is NOT hidden by default
+    assert.match(html, /<div class=["']hubloop-loader-card["'] id=["']hubloop-loader["']>/, 'Loader card must be unhidden in HTML for instant render');
+
+    // 2. DOMContentLoaded invokes startLoaderAnimation immediately
+    const domLoadedBody = js.slice(
+      js.indexOf("document.addEventListener('DOMContentLoaded'"),
+      js.indexOf("syncPopupHeight(false);")
+    );
+    assert.match(domLoadedBody, /startLoaderAnimation\(\)/, 'DOMContentLoaded must trigger startLoaderAnimation immediately');
+
+    // 3. showOwnProfileInLoader function exists and updates the bottom line (#loader-cue)
+    assert.match(js, /function showOwnProfileInLoader\(\)/, 'showOwnProfileInLoader must be defined');
+    const ownProfileBody = js.slice(
+      js.indexOf("function showOwnProfileInLoader()"),
+      js.indexOf("let pendingDiffEdits = {};")
+    );
+    assert.match(ownProfileBody, /Cannot generate outreach for your own profile/, 'Bottom line cue must be updated for own profile');
+    assert.match(ownProfileBody, /clearCurrentStatus\(\)/, 'Must clear current status toast on own profile');
+
+    // 4. CSS defines is-own-profile styling to stop spinning animation
+    assert.match(css, /\.hubloop-loader-card\.is-own-profile\s+\.loader-spinning-logo\s*\{[^}]*animation:\s*none/, 'CSS must stop spinning logo animation for own profile');
   });
 
   it('guarantees history retention limit is 25 entries with deduplication and newest first', async () => {
