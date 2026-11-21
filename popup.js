@@ -2392,44 +2392,6 @@ function getEngineLabel(engine) {
   return '';
 }
 
-function detectImageBrightness(url, callback) {
-  if (!url || typeof Image === 'undefined') return;
-  try {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.referrerPolicy = 'no-referrer';
-    img.onload = () => {
-      try {
-        const canvas = document.createElement('canvas');
-        canvas.width = 16;
-        canvas.height = 16;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-        ctx.drawImage(img, 0, 0, 16, 16);
-        const data = ctx.getImageData(0, 0, 16, 16).data;
-        let totalLuminance = 0;
-        let count = 0;
-        for (let i = 0; i < data.length; i += 4) {
-          const a = data[i + 3];
-          if (a > 30) {
-            totalLuminance += 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
-            count++;
-          }
-        }
-        if (count > 0) {
-          callback((totalLuminance / count) >= 135 ? 'light' : 'dark');
-        }
-      } catch (_) {
-        // Tainted canvas / CORS: gracefully fallback to CSS context rules
-      }
-    };
-    img.onerror = () => {};
-    img.src = url;
-  } catch (_) {
-    // Graceful fallback
-  }
-}
-
 function buildContactCard(contact, idx) {
   const card = document.createElement('div');
   card.className = 'contact-card';
@@ -2448,15 +2410,6 @@ function buildContactCard(contact, idx) {
     bannerBg.className = 'contact-banner-backdrop';
     bannerBg.style.backgroundImage = `url("${cleanBanner.replace(/"/g, '\\"')}")`;
     card.prepend(bannerBg);
-
-    // Asynchronously detect banner brightness for context-dependent contrast
-    detectImageBrightness(cleanBanner, (lum) => {
-      if (lum === 'dark') {
-        card.classList.add('banner-dark');
-      } else if (lum === 'light') {
-        card.classList.add('banner-light');
-      }
-    });
   }
 
   // 1. Header
@@ -2497,7 +2450,7 @@ function buildContactCard(contact, idx) {
   }
   header.appendChild(avatarWrap);
 
-  // Info
+  // Info: name dropped where banner transition ends on solid background
   const info = document.createElement('div');
   info.className = 'contact-info';
 
@@ -2511,6 +2464,7 @@ function buildContactCard(contact, idx) {
     link.rel = 'noopener noreferrer';
     link.className = 'contact-name-link'; // class="contact-name-link"
     link.title = 'Open LinkedIn Profile';
+    link.addEventListener('click', (e) => e.stopPropagation());
 
     const nameSpan = document.createElement('span');
     nameSpan.textContent = contact.name || 'Unknown';
@@ -2549,6 +2503,20 @@ function buildContactCard(contact, idx) {
     nameStatic.textContent = contact.name || 'Unknown';
     nameWrap.appendChild(nameStatic);
   }
+
+  // Put labels immediately after the name with reduced saturation
+  if (goalLabel) {
+    const gBadge = document.createElement('span');
+    gBadge.className = 'history-badge history-badge-goal';
+    gBadge.textContent = goalLabel;
+    nameWrap.appendChild(gBadge);
+  }
+  if (engineLabel) {
+    const eBadge = document.createElement('span');
+    eBadge.className = 'history-badge history-badge-engine'; // class="history-badge history-badge-engine"
+    eBadge.textContent = engineLabel;
+    nameWrap.appendChild(eBadge);
+  }
   info.appendChild(nameWrap);
 
   // Meta subtitle (Headline & Company)
@@ -2566,10 +2534,10 @@ function buildContactCard(contact, idx) {
   }
   header.appendChild(info);
 
-  // Copy button placed at top right of the card header
+  // Copy button (icon only) placed at top right of the card
   const copyBtn = document.createElement('button');
   copyBtn.type = 'button';
-  copyBtn.className = 'btn-copy-history';
+  copyBtn.className = 'btn-copy-history icon-only';
   copyBtn.id = `copy-c-${idx}`;
   copyBtn.title = 'Copy to clipboard';
   copyBtn.setAttribute('aria-label', 'Copy draft');
@@ -2577,8 +2545,8 @@ function buildContactCard(contact, idx) {
   const svgNs = 'http://www.w3.org/2000/svg';
   const copySvg = document.createElementNS(svgNs, 'svg');
   copySvg.setAttribute('class', 'copy-svg');
-  copySvg.setAttribute('width', '11');
-  copySvg.setAttribute('height', '11');
+  copySvg.setAttribute('width', '12');
+  copySvg.setAttribute('height', '12');
   copySvg.setAttribute('viewBox', '0 0 24 24');
   copySvg.setAttribute('fill', 'none');
   copySvg.setAttribute('stroke', 'currentColor');
@@ -2596,8 +2564,8 @@ function buildContactCard(contact, idx) {
 
   const checkSvg = document.createElementNS(svgNs, 'svg');
   checkSvg.setAttribute('class', 'check-svg hidden');
-  checkSvg.setAttribute('width', '11');
-  checkSvg.setAttribute('height', '11');
+  checkSvg.setAttribute('width', '12');
+  checkSvg.setAttribute('height', '12');
   checkSvg.setAttribute('viewBox', '0 0 24 24');
   checkSvg.setAttribute('fill', 'none');
   checkSvg.setAttribute('stroke', 'currentColor');
@@ -2606,15 +2574,9 @@ function buildContactCard(contact, idx) {
   polyline.setAttribute('points', '20 6 9 17 4 12');
   checkSvg.appendChild(polyline);
 
-  const copyLabel = document.createElement('span');
-  copyLabel.className = 'copy-label';
-  copyLabel.textContent = 'Copy';
-
   copyBtn.appendChild(copySvg);
   copyBtn.appendChild(checkSvg);
-  copyBtn.appendChild(copyLabel);
 
-  // Copy listener with feedback
   copyBtn.addEventListener('click', async (e) => {
     e.stopPropagation();
     let copied = false;
@@ -2640,16 +2602,16 @@ function buildContactCard(contact, idx) {
 
     if (copied) {
       copyBtn.classList.add('copied');
+      copyBtn.title = 'Copied!';
       if (copySvg) copySvg.classList.add('hidden');
       if (checkSvg) checkSvg.classList.remove('hidden');
-      if (copyLabel) copyLabel.textContent = 'Copied!';
 
       clearTimeout(copyBtn._timer);
       copyBtn._timer = setTimeout(() => {
         copyBtn.classList.remove('copied');
+        copyBtn.title = 'Copy to clipboard';
         if (copySvg) copySvg.classList.remove('hidden');
         if (checkSvg) checkSvg.classList.add('hidden');
-        if (copyLabel) copyLabel.textContent = 'Copy';
       }, 1200);
     } else {
       showCurrentStatus('Failed to copy contact draft.', 'error');
@@ -2659,86 +2621,43 @@ function buildContactCard(contact, idx) {
   header.appendChild(copyBtn);
   card.appendChild(header);
 
-  // Badges row
-  if (goalLabel || engineLabel) {
-    const badgesRow = document.createElement('div');
-    badgesRow.className = 'history-badges-row';
-    if (goalLabel) {
-      const gBadge = document.createElement('span');
-      gBadge.className = 'history-badge history-badge-goal';
-      gBadge.textContent = goalLabel;
-      badgesRow.appendChild(gBadge);
-    }
-    if (engineLabel) {
-      const eBadge = document.createElement('span');
-      eBadge.className = 'history-badge history-badge-engine'; // class="history-badge history-badge-engine"
-      eBadge.textContent = engineLabel;
-      badgesRow.appendChild(eBadge);
-    }
-    card.appendChild(badgesRow);
-  }
+  // Outreach message row: preview text on left with time ago stamp on right in line
+  const messageRow = document.createElement('div');
+  messageRow.className = 'contact-message-row';
 
-  // Preview & Full text
+  const messageWrap = document.createElement('div');
+  messageWrap.className = 'contact-message-wrap';
+
   const prevEl = document.createElement('div');
   prevEl.className = 'contact-message-preview';
   prevEl.id = `prev-${idx}`;
   prevEl.textContent = preview;
-  card.appendChild(prevEl);
+  messageWrap.appendChild(prevEl);
 
   const fullEl = document.createElement('div');
   fullEl.className = 'contact-message-full hidden';
   fullEl.id = `full-${idx}`;
   fullEl.textContent = contact.message || '';
-  card.appendChild(fullEl);
-
-  // Actions row: View draft on bottom left, Just now / timestamp on bottom right
-  const actions = document.createElement('div');
-  actions.className = 'contact-actions';
-
-  const expandBtn = document.createElement('button');
-  expandBtn.type = 'button';
-  expandBtn.className = 'btn-expand-history';
-  expandBtn.id = `expand-${idx}`;
-  expandBtn.setAttribute('aria-expanded', 'false');
-
-  const expandLabel = document.createElement('span');
-  expandLabel.className = 'expand-label';
-  expandLabel.textContent = 'View draft';
-
-  const chevronSvg = document.createElementNS(svgNs, 'svg');
-  chevronSvg.setAttribute('class', 'history-chevron');
-  chevronSvg.setAttribute('width', '10');
-  chevronSvg.setAttribute('height', '10');
-  chevronSvg.setAttribute('viewBox', '0 0 24 24');
-  chevronSvg.setAttribute('fill', 'none');
-  chevronSvg.setAttribute('stroke', 'currentColor');
-  chevronSvg.setAttribute('stroke-width', '2.5');
-  chevronSvg.setAttribute('stroke-linecap', 'round');
-  chevronSvg.setAttribute('stroke-linejoin', 'round');
-  const chevronPoly = document.createElementNS(svgNs, 'polyline');
-  chevronPoly.setAttribute('points', '6 9 12 15 18 9');
-  chevronSvg.appendChild(chevronPoly);
-
-  expandBtn.appendChild(expandLabel);
-  expandBtn.appendChild(chevronSvg);
-
-  expandBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    const isHidden = fullEl.classList.contains('hidden');
-    prevEl.classList.toggle('hidden', isHidden);
-    fullEl.classList.toggle('hidden', !isHidden);
-    expandBtn.classList.toggle('expanded', isHidden);
-    expandBtn.setAttribute('aria-expanded', isHidden ? 'true' : 'false');
-    expandLabel.textContent = isHidden ? 'Show less' : 'View draft';
-  });
+  messageWrap.appendChild(fullEl);
 
   const dateDiv = document.createElement('div');
   dateDiv.className = 'contact-date';
   dateDiv.textContent = timeStr;
 
-  actions.appendChild(expandBtn);
-  actions.appendChild(dateDiv);
-  card.appendChild(actions);
+  messageRow.appendChild(messageWrap);
+  messageRow.appendChild(dateDiv);
+  card.appendChild(messageRow);
+
+  // Clicking on the card itself toggles expanding the draft
+  card.addEventListener('click', (e) => {
+    if (e.target.closest('a') || e.target.closest('.btn-copy-history')) {
+      return;
+    }
+    const isHidden = fullEl.classList.contains('hidden');
+    prevEl.classList.toggle('hidden', isHidden);
+    fullEl.classList.toggle('hidden', !isHidden);
+    card.classList.toggle('is-expanded', isHidden);
+  });
 
   return card;
 }

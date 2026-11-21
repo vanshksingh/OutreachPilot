@@ -2688,14 +2688,16 @@ body.has-message .app {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 9px 11px;
+  padding: 8px 10px;
   margin-bottom: 7px;
   box-shadow: var(--shadow-sm);
-  transition: border-color 0.15s ease;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .contact-card:hover {
   border-color: var(--border-focus);
+  box-shadow: var(--shadow);
 }
 
 .contact-banner-backdrop {
@@ -2703,153 +2705,41 @@ body.has-message .app {
   top: 0;
   left: 0;
   right: 0;
-  height: 60px;
+  height: 46px;
   background-size: cover;
   background-position: center;
   background-repeat: no-repeat;
   opacity: 1;
   pointer-events: none;
-  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 85%, rgba(0, 0, 0, 0) 100%);
-  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 85%, rgba(0, 0, 0, 0) 100%);
+  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 75%, rgba(0, 0, 0, 0) 100%);
+  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 75%, rgba(0, 0, 0, 0) 100%);
   z-index: 0;
-}
-
-.contact-card.has-banner .contact-header,
-.contact-card.has-banner .history-badges-row {
-  position: relative;
-  z-index: 1;
-}
-
-/* ── Context-Dependent Text Contrast on Banner ────────────────────────────── */
-.contact-card.has-banner .contact-name-link,
-.contact-card.has-banner .contact-name-static {
-  font-weight: 700;
-  color: var(--text);
-  text-shadow: 0 1px 2px var(--surface), 0 0 5px var(--surface);
-}
-
-.contact-card.has-banner .contact-name-link:hover {
-  color: var(--primary);
-  text-shadow: 0 1px 2px var(--surface), 0 0 5px var(--surface);
-}
-
-.contact-card.has-banner .contact-meta {
-  color: var(--text-2);
-  font-weight: 500;
-  text-shadow: 0 1px 2px var(--surface), 0 0 4px var(--surface);
-}
-
-.contact-card.has-banner .btn-copy-history {
-  background: var(--surface);
-  border-color: var(--border-focus);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
-}
-
-/* Context: Dark Banner Detected */
-.contact-card.has-banner.banner-dark .contact-name-link,
-.contact-card.has-banner.banner-dark .contact-name-static {
-  color: #FFFFFF !important;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95), 0 0 6px rgba(0, 0, 0, 0.85);
-}
-
-.contact-card.has-banner.banner-dark .contact-name-link:hover {
-  color: #7DD3FC !important;
-}
-
-.contact-card.has-banner.banner-dark .contact-meta {
-  color: rgba(255, 255, 255, 0.92) !important;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95), 0 0 5px rgba(0, 0, 0, 0.85);
-}
-
-.contact-card.has-banner.banner-dark .btn-copy-history {
-  background: rgba(17, 24, 39, 0.85) !important;
-  color: #FFFFFF !important;
-  border-color: rgba(255, 255, 255, 0.35) !important;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
-}
-
-/* Context: Light Banner Detected */
-.contact-card.has-banner.banner-light .contact-name-link,
-.contact-card.has-banner.banner-light .contact-name-static {
-  color: #0F172A !important;
-  text-shadow: 0 1px 2px rgba(255, 255, 255, 0.95), 0 0 5px rgba(255, 255, 255, 0.9);
-}
-
-.contact-card.has-banner.banner-light .contact-name-link:hover {
-  color: #0284C7 !important;
-}
-
-.contact-card.has-banner.banner-light .contact-meta {
-  color: #334155 !important;
-  text-shadow: 0 1px 2px rgba(255, 255, 255, 0.95), 0 0 4px rgba(255, 255, 255, 0.9);
-}
-
-.contact-card.has-banner.banner-light .btn-copy-history {
-  background: rgba(255, 255, 255, 0.92) !important;
-  color: #0F172A !important;
-  border-color: rgba(0, 0, 0, 0.18) !important;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
-}
-
-/* Context: Dark Theme Fallback */
-[data-theme="slate"] .contact-card.has-banner:not(.banner-light) .contact-name-link,
-[data-theme="slate"] .contact-card.has-banner:not(.banner-light) .contact-name-static,
-[data-theme="midnight"] .contact-card.has-banner:not(.banner-light) .contact-name-link,
-[data-theme="midnight"] .contact-card.has-banner:not(.banner-light) .contact-name-static,
-[data-theme="graphite"] .contact-card.has-banner:not(.banner-light) .contact-name-link,
-[data-theme="graphite"] .contact-card.has-banner:not(.banner-light) .contact-name-static,
-[data-theme="ember"] .contact-card.has-banner:not(.banner-light) .contact-name-link,
-[data-theme="ember"] .contact-card.has-banner:not(.banner-light) .contact-name-static {
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95), 0 0 6px rgba(0, 0, 0, 0.85);
-}
-
-[data-theme="slate"] .contact-card.has-banner:not(.banner-light) .contact-meta,
-[data-theme="midnight"] .contact-card.has-banner:not(.banner-light) .contact-meta,
-[data-theme="graphite"] .contact-card.has-banner:not(.banner-light) .contact-meta,
-[data-theme="ember"] .contact-card.has-banner:not(.banner-light) .contact-meta {
-  color: var(--text-2);
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95), 0 0 5px rgba(0, 0, 0, 0.85);
 }
 
 .contact-header {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 4px;
+  align-items: flex-end;
+  gap: 9px;
   min-width: 0;
+  position: relative;
+  z-index: 1;
+  margin-bottom: 5px;
 }
 
-.contact-header .btn-copy-history {
-  margin-left: auto;
-  flex-shrink: 0;
-  padding: 3px 7px;
-  font-size: 10.5px;
-}
-
-.contact-actions {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-top: 4px;
-}
-
-.contact-actions .contact-date {
-  font-size: 9.5px;
-  color: var(--text-3);
-  margin-left: auto;
-  flex-shrink: 0;
+.contact-card.has-banner .contact-header {
+  margin-top: 14px;
 }
 
 .history-avatar-wrap {
-  width: 32px;
-  height: 32px;
+  width: 40px;
+  height: 40px;
   border-radius: 50%;
   overflow: hidden;
   flex-shrink: 0;
   position: relative;
   z-index: 1;
-  border: 1.5px solid var(--surface);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+  border: 2px solid var(--surface);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.14);
 }
 
 .history-avatar-img {
@@ -2877,12 +2767,14 @@ body.has-message .app {
   flex: 1;
   min-width: 0;
   overflow: hidden;
+  padding-bottom: 2px;
 }
 
 .contact-name-wrap {
   display: flex;
   align-items: center;
   gap: 4px;
+  flex-wrap: wrap;
   min-width: 0;
 }
 
@@ -2920,56 +2812,52 @@ body.has-message .app {
 }
 
 .contact-meta {
-  font-size: 10px;
+  font-size: 9.5px;
   color: var(--text-3);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.contact-date {
-  font-size: 9.5px;
-  color: var(--text-3);
-  flex-shrink: 0;
-  white-space: nowrap;
-  margin-left: auto;
-}
-
-.history-badges-row {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  margin: 4px 0 5px 0;
-  flex-wrap: wrap;
+  margin-top: 1px;
 }
 
 .history-badge {
   display: inline-flex;
   align-items: center;
-  padding: 1.5px 6px;
-  border-radius: 4px;
-  font-size: 9.5px;
-  font-weight: 600;
-  line-height: 1.3;
-}
-
-.history-badge-goal {
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-size: 8.5px;
+  font-weight: 500;
+  line-height: 1.2;
   background: var(--surface-2);
-  color: var(--text-2);
+  color: var(--text-3);
   border: 1px solid var(--border);
 }
 
+.history-badge-goal,
 .history-badge-engine {
-  background: var(--primary-bg);
-  color: var(--primary-text);
+  background: var(--surface-2);
+  color: var(--text-3);
   border: 1px solid var(--border);
+}
+
+.contact-message-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.contact-message-wrap {
+  flex: 1;
+  min-width: 0;
 }
 
 .contact-message-preview {
   font-size: 10.5px;
   color: var(--text-2);
   line-height: 1.35;
-  margin-bottom: 5px;
+  margin-bottom: 0;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -2981,39 +2869,49 @@ body.has-message .app {
   font-size: 10.5px;
   color: var(--text);
   line-height: 1.35;
-  margin-bottom: 5px;
+  margin-bottom: 0;
   white-space: pre-wrap;
-  max-height: 160px;
+  max-height: 180px;
   overflow-y: auto;
-  padding: 4px 6px;
+  padding: 6px 8px;
   background: var(--surface-2);
   border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
 }
 
-.contact-actions {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-top: 5px;
+.contact-message-row .contact-date {
+  font-size: 9.5px;
+  color: var(--text-3);
+  white-space: nowrap;
+  flex-shrink: 0;
+  padding-top: 1px;
+  margin-left: 0;
 }
 
 .btn-copy-history {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  font-size: 10px;
-  font-weight: 500;
-  color: var(--text-3);
-  background: var(--surface-2);
-  border: 1px solid var(--border);
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
   border-radius: var(--radius-sm);
-  padding: 2.5px 7px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-2);
   cursor: pointer;
   transition: all 0.15s ease;
+  flex-shrink: 0;
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  z-index: 2;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
 }
 
 .btn-copy-history:hover {
   background: var(--surface-hover);
+  border-color: var(--border-focus);
   color: var(--text);
 }
 
@@ -3021,41 +2919,6 @@ body.has-message .app {
   background: var(--success-bg, rgba(16, 185, 129, 0.15));
   color: var(--success, #10b981);
   border-color: var(--success, #10b981);
-}
-
-.btn-expand-history {
-  font-size: 10px;
-  color: var(--primary);
-  background: none;
-  border: none;
-  cursor: pointer;
-  padding: 0;
-  font-weight: 500;
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  line-height: 1;
-  transition: color 0.15s ease;
-}
-
-.btn-expand-history:hover {
-  text-decoration: none;
-  color: var(--primary-hover, var(--primary));
-}
-
-.btn-expand-history:hover .expand-label {
-  text-decoration: underline;
-}
-
-.btn-expand-history .history-chevron {
-  flex-shrink: 0;
-  display: block;
-  transition: transform 0.2s ease;
-  color: var(--primary);
-}
-
-.btn-expand-history.expanded .history-chevron {
-  transform: rotate(180deg);
 }
 
 /* Reduced motion */
