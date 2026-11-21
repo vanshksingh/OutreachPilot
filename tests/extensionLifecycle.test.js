@@ -1540,17 +1540,16 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
       assert.match(js, /enrichLabel\.textContent = config\.provider === 'claude' \? 'Claude' : 'WebLLM';/);
     });
 
-    it('guarantees History card places Copy at name level on right with icon and text, aligns timestamp at bottom right of preview, and expands on click', () => {
+    it('guarantees History card places icon-only Copy at name level on right, aligns timestamp at bottom right of preview, and expands on click', () => {
       const fs = require('fs');
       const path = require('path');
       const js = fs.readFileSync(path.join(__dirname, '../popup.js'), 'utf8');
       const css = fs.readFileSync(path.join(__dirname, '../popup.css'), 'utf8');
 
-      // 1. Copy button with icon and text placed at name level on the right
+      // 1. Icon-only copy button placed at name level on the right
       assert.match(js, /nameRow\.appendChild\(copyBtn\);/);
-      assert.match(js, /copyBtn\.className = ['"]btn-copy-history['"];/);
-      assert.match(js, /copyBtn\.appendChild\(copyLabel\);/);
-      assert.match(js, /copyLabel\.textContent = ['"]Copy['"];/);
+      assert.match(js, /copyBtn\.className = ['"]btn-copy-history icon-only['"];/);
+      assert.ok(!js.includes("copyLabel.className = 'copy-label'"), 'copyLabel must be removed for icon-only copy button');
       assert.match(css, /\.contact-name-row\s*\{[^}]*display:\s*flex/);
       assert.match(css, /\.contact-name-row\s*\{[^}]*justify-content:\s*space-between/);
       assert.match(css, /\.btn-copy-history\s*\{[^}]*display:\s*inline-flex/);
@@ -1570,9 +1569,10 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
       assert.match(css, /\.contact-message-body\s*\{[^}]*justify-content:\s*space-between/);
     });
 
-    it('discriminates true PFP from cover photo banner and renders subtle banner backdrop in History', () => {
+    it('discriminates true PFP from cover photo banner and renders banner backdrop in History and Profile tab', () => {
       const fs = require('fs');
       const path = require('path');
+      const html = fs.readFileSync(path.join(__dirname, '../popup.html'), 'utf8');
       const cs = fs.readFileSync(path.join(__dirname, '../content_script.js'), 'utf8');
       const js = fs.readFileSync(path.join(__dirname, '../popup.js'), 'utf8');
       const css = fs.readFileSync(path.join(__dirname, '../popup.css'), 'utf8');
@@ -1590,14 +1590,14 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
       assert.match(js, /bannerBg\.className = ['"]contact-banner-backdrop['"]/, 'popup.js must create contact-banner-backdrop');
       assert.match(js, /card\.prepend\(bannerBg\)/, 'popup.js must prepend bannerBg to card');
 
-      // 3. CSS defines banner backdrop styling, 38px PFP, name below PFP, and high-contrast badges
+      // 3. CSS defines banner backdrop styling, 40px PFP, name below PFP, and high-contrast badges
       assert.match(css, /\.contact-banner-backdrop\s*\{[^}]*position:\s*absolute/);
       assert.match(css, /\.contact-banner-backdrop\s*\{[^}]*opacity:\s*1/);
-      assert.match(css, /\.contact-banner-backdrop\s*\{[^}]*height:\s*60px/);
-      assert.match(css, /\.contact-banner-backdrop\s*\{[^}]*mask-image:[^}]*70%/);
+      assert.match(css, /\.contact-banner-backdrop\s*\{[^}]*height:\s*86px/);
+      assert.match(css, /\.contact-banner-backdrop\s*\{[^}]*mask-image:[^}]*85%/);
       assert.match(css, /\.contact-card\.has-banner \.contact-header/);
-      assert.match(css, /\.history-avatar-wrap\s*\{[^}]*width:\s*38px/);
-      assert.match(css, /\.history-avatar-wrap\s*\{[^}]*height:\s*38px/);
+      assert.match(css, /\.history-avatar-wrap\s*\{[^}]*width:\s*40px/);
+      assert.match(css, /\.history-avatar-wrap\s*\{[^}]*height:\s*40px/);
       assert.match(css, /\.contact-name-link\s*\{[^}]*font-weight:\s*700/);
       assert.match(css, /\.contact-name-static\s*\{[^}]*font-weight:\s*700/);
       assert.match(js, /card\.appendChild\(identityBlock\)/);
@@ -1605,7 +1605,12 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
       assert.match(js, /nameWrap\.appendChild\(eBadge\)/);
       assert.match(css, /\.history-badge-engine\s*\{[^}]*background:\s*var\(--primary-bg\)/);
 
-      // 4. Profile sync excludes bannerUrl from fingerprinting
+      // 4. Self profile preview card renders in Profile & Resume modal
+      assert.match(html, /id=['"]self-profile-card-container['"]/);
+      assert.match(js, /function renderSelfProfileCard/);
+      assert.match(css, /\.self-profile-card/);
+
+      // 5. Profile sync excludes bannerUrl from fingerprinting
       assert.match(sync, /'bannerUrl'/, 'profileSync.js excludedKeys must include bannerUrl');
     });
 

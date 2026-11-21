@@ -1338,6 +1338,9 @@ async function renderProfileModalData() {
     renderStructuredResumeFields(s.resumeJson);
   }
 
+  // Render Self Profile Preview Card
+  renderSelfProfileCard(s, effectiveName, effectiveBio, effectiveUrl);
+
   // Render Pending Diffs with Per-Change Approval and Inline Editing
   await renderPendingDiffs();
 }
@@ -2392,6 +2395,137 @@ function getEngineLabel(engine) {
   return '';
 }
 
+function renderSelfProfileCard(s, effectiveName, effectiveBio, effectiveUrl) {
+  const container = document.getElementById('self-profile-card-container');
+  if (!container) return;
+  container.innerHTML = '';
+
+  const candidateSource = s.selfProfileData || s.observedProfile || {};
+  const bannerUrl = safeString(candidateSource.bannerUrl || s.approvedProfile?.bannerUrl || '');
+  const avatarUrl = safeString(candidateSource.avatarUrl || s.approvedProfile?.avatarUrl || '');
+  const name = effectiveName || candidateSource.name || 'Your Profile';
+  const headline = (effectiveBio || candidateSource.headline || '').split('\n')[0].trim();
+  const profileUrl = effectiveUrl || candidateSource.profileUrl || '';
+
+  const card = document.createElement('div');
+  card.className = 'self-profile-card';
+
+  if (bannerUrl && isValidImageUrl(bannerUrl)) {
+    card.classList.add('has-banner');
+    const bannerBg = document.createElement('div');
+    bannerBg.className = 'self-profile-banner';
+    const cleanBanner = bannerUrl.trim().startsWith('//') ? 'https:' + bannerUrl.trim() : bannerUrl.trim();
+    bannerBg.style.backgroundImage = `url("${cleanBanner.replace(/"/g, '\\"')}")`;
+    card.prepend(bannerBg);
+  }
+
+  const header = document.createElement('div');
+  header.className = 'self-profile-header';
+
+  const avatarWrap = document.createElement('div');
+  avatarWrap.className = 'self-profile-avatar-wrap';
+
+  const initials = getInitials(name || 'User');
+  const avatarColor = getDeterministicAvatarColor(profileUrl || name || 'User');
+
+  const placeholder = document.createElement('div');
+  placeholder.className = 'self-profile-avatar-placeholder';
+  placeholder.style.backgroundColor = avatarColor;
+  placeholder.textContent = initials;
+
+  if (avatarUrl && isValidImageUrl(avatarUrl)) {
+    placeholder.style.display = 'none';
+    const cleanUrl = avatarUrl.trim().startsWith('//') ? 'https:' + avatarUrl.trim() : avatarUrl.trim();
+    const img = document.createElement('img');
+    img.className = 'self-profile-avatar-img';
+    img.alt = `${name}'s profile photo`;
+    img.referrerPolicy = 'no-referrer';
+    img.crossOrigin = 'anonymous';
+    img.src = cleanUrl;
+    img.addEventListener('error', () => {
+      img.style.display = 'none';
+      placeholder.style.display = 'flex';
+    });
+    img.addEventListener('load', () => {
+      img.style.display = 'block';
+      placeholder.style.display = 'none';
+    });
+    avatarWrap.appendChild(img);
+    avatarWrap.appendChild(placeholder);
+  } else {
+    placeholder.style.display = 'flex';
+    avatarWrap.appendChild(placeholder);
+  }
+  header.appendChild(avatarWrap);
+  card.appendChild(header);
+
+  const identityBlock = document.createElement('div');
+  identityBlock.className = 'self-profile-identity';
+
+  const nameRow = document.createElement('div');
+  nameRow.className = 'self-profile-name-row';
+
+  if (profileUrl && (profileUrl.startsWith('http://') || profileUrl.startsWith('https://'))) {
+    const link = document.createElement('a');
+    link.href = profileUrl;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.className = 'self-profile-name-link';
+    link.title = 'Open LinkedIn Profile';
+
+    const nameSpan = document.createElement('span');
+    nameSpan.textContent = name;
+    link.appendChild(nameSpan);
+
+    const svgNs = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(svgNs, 'svg');
+    svg.setAttribute('class', 'external-link-icon');
+    svg.setAttribute('width', '11');
+    svg.setAttribute('height', '11');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2.2');
+    const path = document.createElementNS(svgNs, 'path');
+    path.setAttribute('d', 'M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6');
+    const poly = document.createElementNS(svgNs, 'polyline');
+    poly.setAttribute('points', '15 3 21 3 21 9');
+    const line = document.createElementNS(svgNs, 'line');
+    line.setAttribute('x1', '10');
+    line.setAttribute('y1', '14');
+    line.setAttribute('x2', '21');
+    line.setAttribute('y2', '3');
+    svg.appendChild(path);
+    svg.appendChild(poly);
+    svg.appendChild(line);
+
+    link.appendChild(svg);
+    nameRow.appendChild(link);
+  } else {
+    const nameStatic = document.createElement('span');
+    nameStatic.className = 'self-profile-name-static';
+    nameStatic.textContent = name;
+    nameRow.appendChild(nameStatic);
+  }
+
+  const youBadge = document.createElement('span');
+  youBadge.className = 'self-badge';
+  youBadge.textContent = 'You';
+  nameRow.appendChild(youBadge);
+
+  identityBlock.appendChild(nameRow);
+
+  if (headline) {
+    const metaEl = document.createElement('div');
+    metaEl.className = 'self-profile-meta';
+    metaEl.textContent = headline;
+    identityBlock.appendChild(metaEl);
+  }
+
+  card.appendChild(identityBlock);
+  container.appendChild(card);
+}
+
 function buildContactCard(contact, idx) {
   const card = document.createElement('div');
   card.className = 'contact-card';
@@ -2523,10 +2657,10 @@ function buildContactCard(contact, idx) {
   }
   nameRow.appendChild(nameWrap);
 
-  // Copy button: on the same horizontal row as the name (on right) with icon AND text
+  // Copy button: on the same horizontal row as the name (on right) with icon only
   const copyBtn = document.createElement('button');
   copyBtn.type = 'button';
-  copyBtn.className = 'btn-copy-history';
+  copyBtn.className = 'btn-copy-history icon-only';
   copyBtn.id = `copy-c-${idx}`;
   copyBtn.title = 'Copy to clipboard';
   copyBtn.setAttribute('aria-label', 'Copy draft');
@@ -2563,13 +2697,8 @@ function buildContactCard(contact, idx) {
   polyline.setAttribute('points', '20 6 9 17 4 12');
   checkSvg.appendChild(polyline);
 
-  const copyLabel = document.createElement('span');
-  copyLabel.className = 'copy-label';
-  copyLabel.textContent = 'Copy';
-
   copyBtn.appendChild(copySvg);
   copyBtn.appendChild(checkSvg);
-  copyBtn.appendChild(copyLabel);
 
   copyBtn.addEventListener('click', async (e) => {
     e.stopPropagation();
@@ -2596,14 +2725,12 @@ function buildContactCard(contact, idx) {
 
     if (copied) {
       copyBtn.classList.add('copied');
-      copyLabel.textContent = 'Copied!';
       if (copySvg) copySvg.classList.add('hidden');
       if (checkSvg) checkSvg.classList.remove('hidden');
 
       clearTimeout(copyBtn._timer);
       copyBtn._timer = setTimeout(() => {
         copyBtn.classList.remove('copied');
-        copyLabel.textContent = 'Copy';
         if (copySvg) copySvg.classList.remove('hidden');
         if (checkSvg) checkSvg.classList.add('hidden');
       }, 1200);

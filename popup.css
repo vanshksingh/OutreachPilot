@@ -2688,8 +2688,8 @@ body.has-message .app {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 8px 10px;
-  margin-bottom: 6px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
   box-shadow: var(--shadow-sm);
   cursor: pointer;
   user-select: text;
@@ -2706,18 +2706,18 @@ body.has-message .app {
   top: 0;
   left: 0;
   right: 0;
-  height: 60px;
+  height: 86px;
   background-size: cover;
   background-position: center;
   background-repeat: no-repeat;
   opacity: 1;
   pointer-events: none;
-  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 70%, rgba(0, 0, 0, 0) 100%);
-  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 70%, rgba(0, 0, 0, 0) 100%);
+  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 85%, rgba(0, 0, 0, 0) 100%);
+  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 85%, rgba(0, 0, 0, 0) 100%);
   z-index: 0;
 }
 
-/* Header & Avatar pushed up */
+/* Header & Avatar overlapping banner */
 .contact-header {
   display: flex;
   align-items: center;
@@ -2728,19 +2728,19 @@ body.has-message .app {
 }
 
 .contact-card.has-banner .contact-header {
-  margin-top: 10px;
+  margin-top: 50px;
 }
 
 .history-avatar-wrap {
-  width: 38px;
-  height: 38px;
+  width: 40px;
+  height: 40px;
   border-radius: 50%;
   overflow: hidden;
   flex-shrink: 0;
   position: relative;
   z-index: 1;
-  border: 2px solid var(--surface);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.14);
+  border: 2.5px solid var(--surface);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
 }
 
 .history-avatar-img {
@@ -2758,16 +2758,16 @@ body.has-message .app {
   justify-content: center;
   color: #FFFFFF;
   font-weight: 700;
-  font-size: 12px;
+  font-size: 13px;
   text-transform: uppercase;
   letter-spacing: 0.5px;
   user-select: none;
 }
 
-/* Identity block: Name, badges & Copy button on same horizontal row */
+/* Identity block: Name, badges & icon-only Copy button on same horizontal row */
 .contact-identity-block {
-  margin-top: 2px;
-  margin-bottom: 4px;
+  margin-top: 4px;
+  margin-bottom: 5px;
   position: relative;
   z-index: 1;
 }
@@ -2793,7 +2793,7 @@ body.has-message .app {
   align-items: center;
   gap: 4px;
   font-weight: 700;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text);
   text-decoration: none;
   white-space: nowrap;
@@ -2814,7 +2814,7 @@ body.has-message .app {
 
 .contact-name-static {
   font-weight: 700;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text);
   white-space: nowrap;
   overflow: hidden;
@@ -2853,29 +2853,167 @@ body.has-message .app {
   border: 1px solid var(--border);
 }
 
-/* Copy button on same horizontal row as name */
+/* Copy button: icon-only on same horizontal row as name */
 .btn-copy-history {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  font-size: 10px;
-  font-weight: 500;
-  color: var(--text-2);
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: var(--radius-sm);
   background: var(--surface-2);
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: 2.5px 7px;
+  color: var(--text-2);
   cursor: pointer;
   transition: all 0.15s ease;
   flex-shrink: 0;
   margin-left: auto;
-  line-height: 1.2;
 }
 
 .btn-copy-history:hover {
   background: var(--surface-hover);
   border-color: var(--border-focus);
   color: var(--text);
+}
+
+.btn-copy-history.copied {
+  background: var(--success-bg, rgba(16, 185, 129, 0.15));
+  color: var(--success, #10b981);
+  border-color: var(--success, #10b981);
+}
+
+/* ── Self Profile Preview Card (Profile & Resume Tab) ────────────────────── */
+.self-profile-card-container {
+  margin-bottom: 12px;
+}
+
+.self-profile-card {
+  position: relative;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+  box-shadow: var(--shadow-sm);
+}
+
+.self-profile-banner {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 86px;
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  opacity: 1;
+  pointer-events: none;
+  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 85%, rgba(0, 0, 0, 0) 100%);
+  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 85%, rgba(0, 0, 0, 0) 100%);
+  z-index: 0;
+}
+
+.self-profile-header {
+  display: flex;
+  align-items: center;
+  position: relative;
+  z-index: 1;
+  margin-bottom: 5px;
+}
+
+.self-profile-card.has-banner .self-profile-header {
+  margin-top: 50px;
+}
+
+.self-profile-avatar-wrap {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  overflow: hidden;
+  flex-shrink: 0;
+  position: relative;
+  z-index: 1;
+  border: 2.5px solid var(--surface);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
+}
+
+.self-profile-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.self-profile-avatar-placeholder {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #FFFFFF;
+  font-weight: 700;
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  user-select: none;
+}
+
+.self-profile-identity {
+  position: relative;
+  z-index: 1;
+  margin-top: 2px;
+}
+
+.self-profile-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.self-profile-name-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 700;
+  font-size: 13px;
+  color: var(--text);
+  text-decoration: none;
+  transition: color 0.15s ease;
+}
+
+.self-profile-name-link:hover {
+  color: var(--primary);
+  text-decoration: underline;
+}
+
+.self-profile-name-static {
+  font-weight: 700;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.self-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 9px;
+  font-weight: 700;
+  background: var(--primary-bg);
+  color: var(--primary-text);
+  border: 1px solid var(--border);
+  letter-spacing: 0.02em;
+}
+
+.self-profile-meta {
+  font-size: 10.5px;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 2px;
 }
 
 .btn-copy-history.copied {
