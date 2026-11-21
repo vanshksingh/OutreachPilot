@@ -1,7 +1,7 @@
 {
   "name": "hubloop-outreach-ai",
   "version": "3.1.0",
-  "description": "LinkedIn outreach message generator. Supports Free Local Heuristics, Ollama Local LLMs, and Anthropic Claude.",
+  "description": "LinkedIn outreach message generator. Supports Free Local Heuristics, WebLLM Local WebGPU Models, and Anthropic Claude.",
   "main": "background.js",
   "scripts": {
     "test": "node --test tests/*.test.js"

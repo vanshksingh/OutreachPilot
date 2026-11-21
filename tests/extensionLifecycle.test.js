@@ -1475,6 +1475,39 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
       assert.match(bg, /chrome\.runtime\.onInstalled\.addListener\([\s\S]*?restorePendingProfileBadge\(\)/);
       assert.match(bg, /chrome\.runtime\.onStartup\.addListener\([\s\S]*?restorePendingProfileBadge\(\)/);
     });
+
+    it('guarantees background approval only removes diff on confirmed transaction success and leaves failed diffs pending', () => {
+      const fs = require('fs');
+      const path = require('path');
+      const bg = fs.readFileSync(path.join(__dirname, '../background.js'), 'utf8');
+
+      // Individual approve check
+      assert.match(bg, /if\s*\(!applyRes\s*\|\|\s*!applyRes\.success\s*\|\|\s*!applyRes\.applied\)/);
+      assert.match(bg, /update\.diffs\.filter\(d => d\.id !== changeId\)/);
+
+      // Approve all check
+      assert.match(bg, /const appliedSet = new Set\(applyAllRes\.appliedChangeIds \|\| \[\]\);/);
+      assert.match(bg, /update\.diffs\.filter\(d => !appliedSet\.has\(d\.id\)\)/);
+    });
+
+    it('guarantees background saves require fresh observed profile (< 24 hours old) before recomputing diffs', () => {
+      const fs = require('fs');
+      const path = require('path');
+      const bg = fs.readFileSync(path.join(__dirname, '../background.js'), 'utf8');
+
+      assert.match(bg, /const MAX_OBSERVED_AGE_MS\s*=\s*24 \* 60 \* 60 \* 1000;/);
+      assert.match(bg, /const isFresh\s*=\s*observedTime > 0 && \(Date\.now\(\) - observedTime < MAX_OBSERVED_AGE_MS\);/);
+    });
+
+    it('guarantees API key validation preserves header status badge for active Quick engine without forcing Claude', () => {
+      const fs = require('fs');
+      const path = require('path');
+      const js = fs.readFileSync(path.join(__dirname, '../popup.js'), 'utf8');
+
+      const valFn = js.slice(js.indexOf('async function handleValidateApiKey'), js.indexOf('async function checkWebLlmModelStatus'));
+      assert.match(valFn, /const activeEngine = currentEngineMode \|\| 'free';/);
+      assert.match(valFn, /updateHeaderStatusBadge\(activeEngine\);/);
+    });
   });
 
 });

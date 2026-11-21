@@ -5,7 +5,7 @@
  * 
  * Supports:
  * 1. Free Local Mode: Fast, deterministic heuristic slot synthesis running 100% locally with zero server dependency.
- * 2. Ollama Local LLM: Real on-device neural model inference via Ollama (http://localhost:11434) with streaming.
+ * 2. WebLLM Local WebGPU: Real on-device neural model inference via WebGPU with streaming.
  * 3. Anthropic Claude: Direct browser integration using user's personal Anthropic API key (BYOK).
  *
  * Strict guardrails: Zero em dashes and authentic, human-written tone.
@@ -16,9 +16,6 @@ const AiEngine = (() => {
   const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';
   const ANTHROPIC_MODEL = 'claude-haiku-4-5-20251001';
   const ANTHROPIC_MODEL_LABEL = 'Claude Haiku 4.5';
-
-  const OLLAMA_DEFAULT_URL = 'http://localhost:11434';
-  const OLLAMA_DEFAULT_MODEL = 'llama3.2';
 
   /**
    * Predict optimal message type and tone from prospect profile
@@ -107,8 +104,13 @@ const AiEngine = (() => {
    * Guides on-device models (Qwen 1.5B, Qwen 0.5B, Claude) to produce grounded, personalized notes
    * without reprompting, hallucination, or bracket placeholder leakage.
    */
-  function buildSystemPrompt({ prospect = {}, user = {}, messageType = 'Networking', tone = 'Neutral', customPrompt = '', resumeLink = '' } = {}) {
+  function buildSystemPrompt({ prospect = {}, user = {}, messageType = 'Networking', tone = 'Neutral', customPrompt = '', resumeLink = '', isConnectionNote = false } = {}) {
     const p = normalizeProfile(prospect);
+    const isConn = Boolean(
+      isConnectionNote ||
+      prospect?.isConnectionNote ||
+      (prospect && (prospect.hasConnectButton || prospect.connectionStatus === 'not_connected' || prospect.connectionStatus === '2nd' || prospect.connectionStatus === '3rd'))
+    );
     const pFirstName = p.firstName || 'there';
     const pTitle = (p.currentTitle && !isDateString(p.currentTitle)) ? p.currentTitle.trim() : (p.headline || '');
     const pCompany = (p.currentCompany && !isDateString(p.currentCompany)) ? p.currentCompany.trim() : '';
@@ -195,6 +197,7 @@ const AiEngine = (() => {
       '- Do not add pleasantries like "Looking forward to hearing back".',
       `- Never claim to work at ${pCompany || 'the recipient company'}.`,
       '- Never use emojis, em dashes (—), or square brackets. Never output placeholder tokens like [Company] or [Link].',
+      isConn ? '- Strict LinkedIn connection request character limit: Output MUST be under 200 characters total including greeting and sign-off.' : '',
       customPrompt ? `Custom Instruction: ${customPrompt}` : '',
       'Return ONLY the ready-to-send note.'
     ].filter(Boolean).join('\n');
@@ -260,8 +263,13 @@ const AiEngine = (() => {
   /**
    * Build prompts for on-device Small Language Models (WebLLM)
    */
-  function buildWebLlmPrompts({ prospect, user, messageType = 'Networking', tone = 'Neutral', customPrompt = '', extraContext = '' }) {
-    const systemPrompt = buildSystemPrompt({ prospect, user, messageType, tone, customPrompt, resumeLink: user.resumeLink });
+  function buildWebLlmPrompts({ prospect, user, messageType = 'Networking', tone = 'Neutral', customPrompt = '', extraContext = '', isConnectionNote = false }) {
+    const isConn = Boolean(
+      isConnectionNote ||
+      prospect?.isConnectionNote ||
+      (prospect && (prospect.hasConnectButton || prospect.connectionStatus === 'not_connected' || prospect.connectionStatus === '2nd' || prospect.connectionStatus === '3rd'))
+    );
+    const systemPrompt = buildSystemPrompt({ prospect, user, messageType, tone, customPrompt, resumeLink: user.resumeLink, isConnectionNote: isConn });
     const userPrompt = buildUserPrompt({ prospect, user, messageType, tone, extraContext });
     return { systemPrompt, userPrompt };
   }
@@ -932,20 +940,35 @@ const AiEngine = (() => {
     }
   }
 
-  async function deleteAllModelCache() {
+  async function deleteAllModelCache(configuredModel = null) {
     resetWebLlmEngine();
+    const modelsSet = new Set([
+      'Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC',
+      'Qwen2.5-3B-Instruct-q4f16_1-MLC',
+      'Qwen2.5-1.5B-Instruct-q4f16_1-MLC',
+      'Qwen2.5-0.5B-Instruct-q4f16_1-MLC',
+      DEFAULT_WEBLLM_MODEL,
+      DEEP_WEBLLM_MODEL
+    ]);
+    if (configuredModel && typeof configuredModel === 'string') {
+      modelsSet.add(configuredModel.trim());
+    }
+    const modelsToDelete = Array.from(modelsSet);
+    const cleared = [];
+    const failed = [];
+
     try {
       const lib = await getWebLlmLibrary();
-      const modelsToDelete = [
-        DEFAULT_WEBLLM_MODEL,
-        DEEP_WEBLLM_MODEL,
-        'Llama-3.2-1B-Instruct-q4f16_1-MLC',
-        'Llama-3.2-3B-Instruct-q4f16_1-MLC',
-        'SmolLM2-1.7B-Instruct-q4f16_1-MLC'
-      ];
       for (const m of modelsToDelete) {
-        if (typeof lib.deleteModelAllInfoInCache === 'function') {
-          await lib.deleteModelAllInfoInCache(m).catch(() => {});
+        try {
+          if (typeof lib.deleteModelAllInfoInCache === 'function') {
+            await lib.deleteModelAllInfoInCache(m);
+            cleared.push(m);
+          } else {
+            failed.push(m);
+          }
+        } catch (_) {
+          failed.push(m);
         }
       }
       if (typeof caches !== 'undefined' && typeof caches.delete === 'function') {
@@ -953,9 +976,9 @@ const AiEngine = (() => {
         await caches.delete('webllm/wasm').catch(() => {});
         await caches.delete('tvmjs').catch(() => {});
       }
-      return { success: true };
+      return { success: failed.length === 0, cleared, failed };
     } catch (_) {
-      return { success: false };
+      return { success: false, cleared, failed: modelsToDelete.filter(m => !cleared.includes(m)) };
     }
   }
 
@@ -1591,9 +1614,15 @@ const AiEngine = (() => {
       tone = 'Neutral',
       customPrompt = '',
       extraContext = '',
-      quickDraft = ''
+      quickDraft = '',
+      isConnectionNote = false
     } = {}) {
       const p = normalizeProfile(prospect);
+      const isConn = Boolean(
+        isConnectionNote ||
+        prospect?.isConnectionNote ||
+        (prospect && (prospect.hasConnectButton || prospect.connectionStatus === 'not_connected' || prospect.connectionStatus === '2nd' || prospect.connectionStatus === '3rd'))
+      );
       const pFirstName = p.firstName || 'there';
       const pTitle = (p.currentTitle && !isDateString(p.currentTitle)) ? p.currentTitle.trim() : (p.headline || '');
       const pCompany = (p.currentCompany && !isDateString(p.currentCompany)) ? p.currentCompany.trim() : '';
@@ -1632,7 +1661,9 @@ const AiEngine = (() => {
         'You are a high-level executive communication strategist.',
         'Your task is to write an exceptional, highly contextual, and concise LinkedIn outreach message.',
         'Mandatory guidelines:',
-        '- Strict length: Under 75 words (approximately 300-380 characters).',
+        isConn
+          ? '- Strict length: Maximum 200 characters total (LinkedIn connection request limit). Keep it under 25-30 words, strictly within 200 characters.'
+          : '- Strict length: Under 75 words (approximately 300-380 characters).',
         '- Personalization: Explicitly integrate genuine background details (e.g., current role/company, past experience, key skills, recent post topic, or alumni connection).',
         '- Authenticity: NEVER invent or hallucinate unverified titles, degrees, or mutual contacts.',
         '- Goal alignment: Include a clear, low-friction, polite closing ask tailored to the specified outreach goal.',
@@ -1697,6 +1728,7 @@ const AiEngine = (() => {
       extraContext = '',
       quickDraft = '',
       webllmModel = '',
+      isConnectionNote = false,
       onProgress,
       onChunk
     }) {
@@ -1705,6 +1737,11 @@ const AiEngine = (() => {
       }
 
       const p = normalizeProfile(prospect);
+      const isConn = Boolean(
+        isConnectionNote ||
+        prospect?.isConnectionNote ||
+        (prospect && (prospect.hasConnectButton || prospect.connectionStatus === 'not_connected' || prospect.connectionStatus === '2nd' || prospect.connectionStatus === '3rd'))
+      );
       const { systemPrompt, userPrompt, allHooks } = buildDeepPrompts({
         prospect: p,
         user,
@@ -1712,7 +1749,8 @@ const AiEngine = (() => {
         tone,
         customPrompt,
         extraContext,
-        quickDraft
+        quickDraft,
+        isConnectionNote: isConn
       });
 
       if (provider === 'claude') {
@@ -1727,7 +1765,8 @@ const AiEngine = (() => {
         if (typeof onChunk === 'function') {
           text = await callClaudeStream(cleanKey, fullPrompt, 400, (token, accum) => {
             if (!isSafetyRefusal(accum) && !isFeedPostOrSpam(accum) && typeof onChunk === 'function') {
-              onChunk(token, sanitizeOutreach(accum, { prospect: p, user, tone, messageType }));
+              const sanitizedChunk = sanitizeOutreach(accum, { prospect: p, user, tone, messageType, isConnectionNote: isConn });
+              onChunk(token, isConn ? trimForConnectionNote(sanitizedChunk, 200) : sanitizedChunk);
             }
           });
         } else {
@@ -1738,7 +1777,10 @@ const AiEngine = (() => {
           throw new Error('Claude returned an invalid, safety-refused, or incomplete response.');
         }
 
-        const sanitized = sanitizeOutreach(text, { prospect: p, user, tone, messageType });
+        let sanitized = sanitizeOutreach(text, { prospect: p, user, tone, messageType, isConnectionNote: isConn });
+        if (isConn) {
+          sanitized = trimForConnectionNote(sanitized, 200);
+        }
         return {
           text: sanitized,
           engineUsed: 'claude',
@@ -1774,7 +1816,8 @@ const AiEngine = (() => {
             const delta = chunk.choices[0]?.delta?.content || '';
             accumulated += delta;
             if (typeof onChunk === 'function') {
-              onChunk(delta, sanitizeOutreach(accumulated, { prospect: p, user, tone, messageType }));
+              const sanitizedChunk = sanitizeOutreach(accumulated, { prospect: p, user, tone, messageType, isConnectionNote: isConn });
+              onChunk(delta, isConn ? trimForConnectionNote(sanitizedChunk, 200) : sanitizedChunk);
             }
           }
           text = accumulated;
@@ -1794,7 +1837,10 @@ const AiEngine = (() => {
           throw new Error('WebLLM returned an empty or truncated response.');
         }
 
-        const sanitized = sanitizeOutreach(text, { prospect: p, user, tone, messageType });
+        let sanitized = sanitizeOutreach(text, { prospect: p, user, tone, messageType, isConnectionNote: isConn });
+        if (isConn) {
+          sanitized = trimForConnectionNote(sanitized, 200);
+        }
         return {
           text: sanitized,
           engineUsed: 'web_llm',

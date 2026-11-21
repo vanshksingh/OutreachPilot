@@ -17,13 +17,15 @@ describe('ProfileSync & Fingerprinting Test Suite', () => {
         title: 'Senior Cloud Architect',
         company: 'Cyberdyne Systems',
         duration: 'Jan 2021 - Present',
-        bullets: ['Led cloud transformation across 5 regions.']
+        bullets: ['Led cloud transformation across 5 regions.'],
+        source: 'linkedin'
       },
       {
         title: 'Systems Engineer',
         company: 'Skynet Solutions',
         duration: 'Mar 2018 - Dec 2020',
-        bullets: ['Maintained high-availability telemetry pipelines.']
+        bullets: ['Maintained high-availability telemetry pipelines.'],
+        source: 'linkedin'
       }
     ],
     educationEntries: [
@@ -622,8 +624,8 @@ describe('ProfileSync & Fingerprinting Test Suite', () => {
   it('proposes confirmed deletion when entire collection is removed with high confidence, but never on failed extraction', () => {
     const approved = {
       experienceEntries: [
-        { title: 'Software Engineer', company: 'Apple', duration: '2020 - 2022' },
-        { title: 'Senior Engineer', company: 'Netflix', duration: '2022 - 2024' }
+        { title: 'Software Engineer', company: 'Apple', duration: '2020 - 2022', source: 'linkedin' },
+        { title: 'Senior Engineer', company: 'Netflix', duration: '2022 - 2024', source: 'linkedin' }
       ]
     };
 
@@ -646,7 +648,12 @@ describe('ProfileSync & Fingerprinting Test Suite', () => {
 
   it('suppresses skills DELETE when skills extraction completeness cannot be established, but allows ADD', () => {
     const approved = {
-      skills: ['Python', 'Docker', 'Kubernetes', 'Go']
+      skills: [
+        { name: 'Python', source: 'linkedin' },
+        { name: 'Docker', source: 'linkedin' },
+        { name: 'Kubernetes', source: 'resume' },
+        'Go'
+      ]
     };
     const observedPartial = {
       skills: ['Python', 'Rust']
@@ -665,6 +672,16 @@ describe('ProfileSync & Fingerprinting Test Suite', () => {
     });
     const delSkillComplete = diffsComplete.find(d => d.section === 'skills' && d.type === 'DELETE');
     assert.ok(delSkillComplete, 'Should detect skills DELETE when extraction is certified complete');
+    assert.equal(delSkillComplete.skills.length, 1);
+    assert.equal(delSkillComplete.skills[0].name, 'Docker');
+
+    // Untracked plain string skills lack individual provenance and are strictly protected against deletion
+    const stringSkillsApproved = { skills: ['Python', 'Docker', 'Kubernetes'] };
+    const diffsStrings = ProfileSync.computeProfileDiff(stringSkillsApproved, observedPartial, {
+      sectionMeta: { skills: { status: 'extracted', confidence: 0.95, isComplete: true } }
+    });
+    const delStringSkill = diffsStrings.find(d => d.section === 'skills' && d.type === 'DELETE');
+    assert.equal(delStringSkill, undefined, 'Must NOT propose deletion for skills lacking reliable individual provenance');
   });
 
   it('correctly detects Education UPDATE when scraper produces string entries and updates both representations', () => {
@@ -929,6 +946,224 @@ describe('ProfileSync & Fingerprinting Test Suite', () => {
 
       const deleteDiffs = diffs.filter(d => d.section === 'experience' && d.action === 'DELETE');
       assert.equal(deleteDiffs.length, 0, 'Resume-sourced entries must NEVER be proposed for deletion');
+    });
+  });
+
+  describe('v29 Approval Atomicity, Provenance & Target Resolution Suite', () => {
+    it('applyApprovedChange rejects UPDATE with TARGET_MISSING when target cannot be resolved and leaves data untouched', () => {
+      const approved = {
+        experienceEntries: [
+          { title: 'Software Engineer', company: 'Acme Corp', duration: '2020 - 2022', source: 'linkedin' }
+        ]
+      };
+      const resume = {
+        experience: [
+          { title: 'Software Engineer', company: 'Acme Corp', duration: '2020 - 2022' }
+        ]
+      };
+
+      const diff = {
+        id: 'diff-missing',
+        section: 'experience',
+        action: 'UPDATE',
+        type: 'UPDATE',
+        targetIndex: 99,
+        targetEntry: { title: 'Staff Architect', company: 'NonExistent Corp' },
+        entry: { title: 'Principal Architect', company: 'NonExistent Corp', duration: '2023 - Present' },
+        newVal: 'Principal Architect at NonExistent Corp'
+      };
+
+      const result = ProfileSync.applyApprovedChange(approved, resume, diff);
+      assert.equal(result.success, false);
+      assert.equal(result.applied, false);
+      assert.equal(result.errorCode, 'TARGET_MISSING');
+      // Must not mutate or unshift at index 0
+      assert.equal(result.approvedProfile.experienceEntries.length, 1);
+      assert.equal(result.approvedProfile.experienceEntries[0].title, 'Software Engineer');
+      assert.equal(result.resumeJson.experience.length, 1);
+      assert.equal(result.resumeJson.experience[0].title, 'Software Engineer');
+    });
+
+    it('applyApprovedChange rejects UPDATE with TARGET_AMBIGUOUS when multiple indistinguishable roles match', () => {
+      const approved = {
+        experienceEntries: [
+          { title: 'Consultant', company: 'Deloitte', duration: '' },
+          { title: 'Consultant', company: 'Deloitte', duration: '' }
+        ]
+      };
+      const resume = {
+        experience: [
+          { title: 'Consultant', company: 'Deloitte', duration: '' },
+          { title: 'Consultant', company: 'Deloitte', duration: '' }
+        ]
+      };
+
+      const diff = {
+        id: 'diff-ambiguous',
+        section: 'experience',
+        action: 'UPDATE',
+        type: 'UPDATE',
+        targetIndex: 0,
+        targetEntry: { title: 'Consultant', company: 'Deloitte', duration: '' },
+        entry: { title: 'Senior Consultant', company: 'Deloitte', duration: '2022 - 2024' }
+      };
+
+      const result = ProfileSync.applyApprovedChange(approved, resume, diff);
+      assert.equal(result.success, false);
+      assert.equal(result.applied, false);
+      assert.equal(result.errorCode, 'TARGET_AMBIGUOUS');
+      // Neither entry is mutated
+      assert.equal(result.approvedProfile.experienceEntries[0].title, 'Consultant');
+      assert.equal(result.approvedProfile.experienceEntries[1].title, 'Consultant');
+    });
+
+    it('findBestExperienceIndex successfully disambiguates same company and title using duration', () => {
+      const list = [
+        { title: 'Software Engineer', company: 'Meta', duration: 'Jan 2019 - Dec 2020' },
+        { title: 'Software Engineer', company: 'Meta', duration: 'Jan 2021 - Present' }
+      ];
+
+      const matchIdx = ProfileSync.findBestExperienceIndex(list, {
+        title: 'Software Engineer',
+        company: 'Meta',
+        duration: 'Jan 2021 - Present'
+      });
+      assert.equal(matchIdx, 1, 'Must disambiguate by matching duration');
+    });
+
+    it('applyApprovedChange rejects DELETE when target entry is missing from resume representation', () => {
+      const approved = {
+        experienceEntries: [
+          { title: 'Designer', company: 'Figma', duration: '2021 - 2023', source: 'linkedin' }
+        ]
+      };
+      // Target does not exist in resume
+      const resume = {
+        experience: []
+      };
+
+      const diff = {
+        id: 'diff-del-missing',
+        section: 'experience',
+        action: 'DELETE',
+        type: 'DELETE',
+        targetIndex: 0,
+        targetEntry: { title: 'Designer', company: 'Figma', duration: '2021 - 2023' }
+      };
+
+      const result = ProfileSync.applyApprovedChange(approved, resume, diff);
+      assert.equal(result.success, false);
+      assert.equal(result.applied, false);
+      assert.equal(result.errorCode, 'TARGET_MISSING');
+      // Atomicity: approvedProfile was NOT modified either
+      assert.equal(result.approvedProfile.experienceEntries.length, 1);
+    });
+
+    it('applyApprovedChange ADD prevents duplicate insertions if identical entry already exists', () => {
+      const approved = {
+        experienceEntries: [
+          { title: 'Lead Engineer', company: 'Stripe', duration: '2021 - Present' }
+        ]
+      };
+      const resume = {
+        experience: [
+          { title: 'Lead Engineer', company: 'Stripe', duration: '2021 - Present' }
+        ]
+      };
+
+      const diff = {
+        id: 'diff-add-dup',
+        section: 'experience',
+        action: 'ADD',
+        type: 'ADD',
+        entry: { title: 'Lead Engineer', company: 'Stripe', duration: '2021 - Present' }
+      };
+
+      const result = ProfileSync.applyApprovedChange(approved, resume, diff);
+      assert.equal(result.success, false);
+      assert.equal(result.errorCode, 'ALREADY_EXISTS');
+      assert.equal(result.approvedProfile.experienceEntries.length, 1);
+      assert.equal(result.resumeJson.experience.length, 1);
+    });
+
+    it('computeProfileDiff strictly protects unprovenanced (missing source / resume / manual) entries from deletion', () => {
+      const approved = {
+        experienceEntries: [
+          { title: 'Founder', company: 'Stealth Startup', duration: '2018 - 2020' }, // missing source
+          { title: 'Advisor', company: 'Angel Fund', duration: '2020 - Present', source: 'manual' }, // manual source
+          { title: 'Intern', company: 'Old Co', duration: '2017 - 2018', source: 'resume' }, // resume source
+          { title: 'Engineer', company: 'Current Co', duration: '2021 - Present', source: 'linkedin' } // linkedin source
+        ],
+        skills: ['JavaScript', 'System Architecture', 'Go']
+      };
+
+      // LinkedIn only observed 'Current Co' and skill 'Go'
+      const observed = {
+        experienceEntries: [
+          { title: 'Engineer', company: 'Current Co', duration: '2021 - Present' }
+        ],
+        skills: ['Go']
+      };
+
+      const diffs = ProfileSync.computeProfileDiff(approved, observed, {
+        sectionMeta: {
+          experience: { status: 'extracted', confidence: 0.95, isComplete: true },
+          skills: { status: 'extracted', confidence: 0.95, isComplete: true }
+        }
+      });
+
+      const expDeletes = diffs.filter(d => d.section === 'experience' && d.action === 'DELETE');
+      // None of the 3 non-linkedin roles should be deleted
+      assert.equal(expDeletes.length, 0, 'Non-linkedin entries must never be proposed for DELETE');
+
+      const skillDeletes = diffs.filter(d => d.section === 'skills' && d.action === 'DELETE');
+      // Skills lacking individual linkedin provenance should be protected
+      assert.equal(skillDeletes.length, 0, 'Untracked string skills must not be proposed for DELETE');
+    });
+
+    it('applyAllApprovedChanges returns structured batch result and keeps failed changes intact', () => {
+      const approved = {
+        experienceEntries: [
+          { title: 'Backend Dev', company: 'Shopify', duration: '2020 - Present', source: 'linkedin' }
+        ]
+      };
+      const resume = {
+        experience: [
+          { title: 'Backend Dev', company: 'Shopify', duration: '2020 - Present' }
+        ]
+      };
+
+      const diffs = [
+        {
+          id: 'diff-valid-upd',
+          section: 'experience',
+          action: 'UPDATE',
+          targetIndex: 0,
+          targetEntry: { title: 'Backend Dev', company: 'Shopify', duration: '2020 - Present' },
+          entry: { title: 'Senior Backend Dev', company: 'Shopify', duration: '2020 - Present' },
+          newVal: 'Senior Backend Dev at Shopify'
+        },
+        {
+          id: 'diff-invalid-missing',
+          section: 'experience',
+          action: 'UPDATE',
+          targetIndex: 99,
+          targetEntry: { title: 'Missing Role', company: 'Ghost' },
+          entry: { title: 'New Role', company: 'Ghost' },
+          newVal: 'New Role at Ghost'
+        }
+      ];
+
+      const res = ProfileSync.applyAllApprovedChanges(approved, resume, diffs);
+      assert.equal(res.appliedCount, 1);
+      assert.equal(res.appliedChangeIds.length, 1);
+      assert.equal(res.appliedChangeIds[0], 'diff-valid-upd');
+      assert.equal(res.failedChanges.length, 1);
+      assert.equal(res.failedChanges[0].diff.id, 'diff-invalid-missing');
+      assert.equal(res.failedChanges[0].result.errorCode, 'TARGET_MISSING');
+      // Valid was applied
+      assert.equal(res.approvedProfile.experienceEntries[0].title, 'Senior Backend Dev');
+      assert.equal(res.resumeJson.experience[0].title, 'Senior Backend Dev');
     });
   });
 

@@ -607,6 +607,11 @@ async function handleQuickGenerate() {
     const ctxInput = document.getElementById('extra-context-input');
     if (ctxInput) ctxInput.value = '';
 
+    const isConnectionNote = Boolean(
+      currentProfile &&
+      (currentProfile.hasConnectButton || currentProfile.connectionStatus === 'not_connected' || currentProfile.connectionStatus === '2nd' || currentProfile.connectionStatus === '3rd')
+    );
+
     let startedStreaming = false;
     const section = document.getElementById('message-section');
     const textarea = document.getElementById('generated-message');
@@ -622,6 +627,7 @@ async function handleQuickGenerate() {
       tone,
       customPrompt,
       extraContext,
+      isConnectionNote,
       allowFallback: true,
       onProgress: (report) => {
         const cue = document.getElementById('loader-cue');
@@ -649,19 +655,33 @@ async function handleQuickGenerate() {
           textarea.value = accumulated;
           textarea.scrollTop = textarea.scrollHeight;
         }
-        if (charCount) charCount.textContent = `${accumulated.length} chars`;
+        if (charCount) {
+          charCount.textContent = isConnectionNote ? `${accumulated.length}/200 chars` : `${accumulated.length} chars`;
+          if (isConnectionNote && accumulated.length > 200) {
+            charCount.style.color = 'var(--status-error-text, #ef4444)';
+          } else {
+            charCount.style.color = '';
+          }
+        }
       }
     });
 
     stopLoaderAnimation();
-    let sanitizedResult = AiEngine.sanitizeOutreach(result.text || result, { prospect: currentProfile, user: settings, tone, messageType });
+    let sanitizedResult = AiEngine.sanitizeOutreach(result.text || result, { prospect: currentProfile, user: settings, tone, messageType, isConnectionNote });
+    if (isConnectionNote) {
+      sanitizedResult = AiEngine.trimForConnectionNote(sanitizedResult, 200);
+    }
 
     // Validate that result is NOT half-baked; if it is, recover via Free Heuristic
     if (AiEngine.isHalfBakedOutput(sanitizedResult)) {
       console.warn('[Popup] Generation output was incomplete or half-baked, falling back to clean Free engine');
-      sanitizedResult = AiEngine.generateLocalFree({ prospect: currentProfile, user: settings, messageType, tone, customPrompt, extraContext });
+      sanitizedResult = AiEngine.generateLocalFree({ prospect: currentProfile, user: settings, messageType, tone, customPrompt, extraContext, isConnectionNote });
+      if (isConnectionNote) {
+        sanitizedResult = AiEngine.trimForConnectionNote(sanitizedResult, 200);
+      }
       result.wasFallback = true;
       result.fallbackReason = 'WebLLM output was incomplete or truncated';
+      result.engineUsed = 'free';
     }
 
     if (result.wasFallback) {
@@ -674,13 +694,13 @@ async function handleQuickGenerate() {
       document.body.classList.add('has-message');
       document.documentElement.classList.add('has-message');
       if (textarea) textarea.value = sanitizedResult;
-      if (charCount) charCount.textContent = `${sanitizedResult.length} chars`;
+      updateCharCount();
       syncPopupHeight(false);
     }
 
     syncPopupHeight(false);
 
-    const actualEngine = result.engineUsed || engineMode;
+    const actualEngine = (result.wasFallback || result.engineUsed === 'free') ? 'free' : (result.engineUsed || engineMode);
     await Cache.addContact({
       profileUrl: (currentProfile && currentProfile.profileUrl) || '',
       avatarUrl: (currentProfile && currentProfile.avatarUrl) || '',
@@ -828,6 +848,11 @@ async function handleDeepUpgrade() {
       webllmModel: settings.webllmModel || AiEngine.DEFAULT_WEBLLM_MODEL
     };
 
+    const isConnectionNote = Boolean(
+      currentProfile &&
+      (currentProfile.hasConnectButton || currentProfile.connectionStatus === 'not_connected' || currentProfile.connectionStatus === '2nd' || currentProfile.connectionStatus === '3rd')
+    );
+
     const result = await AiEngine.generateDeepUpgrade({
       provider: config.provider,
       apiKey: apiKey || settings.userApiKey || '',
@@ -839,6 +864,7 @@ async function handleDeepUpgrade() {
       extraContext: inputs.extraContext,
       quickDraft: previousDraft,
       webllmModel: settings.webllmModel || '',
+      isConnectionNote,
       onProgress: (report) => {
         if (report?.text) {
           showCurrentStatus(report.text);
@@ -850,7 +876,14 @@ async function handleDeepUpgrade() {
           msgEl.scrollTop = msgEl.scrollHeight;
         }
         const charCount = document.getElementById('char-count');
-        if (charCount) charCount.textContent = `${accumulated.length} chars`;
+        if (charCount) {
+          charCount.textContent = isConnectionNote ? `${accumulated.length}/200 chars` : `${accumulated.length} chars`;
+          if (isConnectionNote && accumulated.length > 200) {
+            charCount.style.color = 'var(--status-error-text, #ef4444)';
+          } else {
+            charCount.style.color = '';
+          }
+        }
       }
     });
 
@@ -861,8 +894,7 @@ async function handleDeepUpgrade() {
     if (msgEl) {
       msgEl.value = result.text;
     }
-    const charCount = document.getElementById('char-count');
-    if (charCount) charCount.textContent = `${result.text.length} chars`;
+    updateCharCount();
 
     const provTag = document.getElementById('engine-provenance-tag');
     if (provTag) {
@@ -1292,12 +1324,24 @@ async function renderPendingDiffs() {
     const rejectBtn = row.querySelector('.btn-diff-action.reject');
     const saveEditBtn = row.querySelector('.btn-save-edit');
 
-    // Per-change Approve (single listener guarded by isApproving lock)
+    // Per-change in-flight action protection (locks row buttons during any mutation)
     let isApproving = false;
+    let isRowActionInFlight = false;
+    function setRowBusy(busy) {
+      isApproving = busy;
+      isRowActionInFlight = busy;
+      if (approveBtn) approveBtn.disabled = busy;
+      if (saveEditBtn) saveEditBtn.disabled = busy;
+      if (rejectBtn) rejectBtn.disabled = busy;
+      if (editBtn) editBtn.disabled = busy;
+    }
+
+    // Per-change Approve
     approveBtn?.addEventListener('click', async () => {
-      if (isApproving) return;
+      if (isRowActionInFlight || isApproving) return;
       isApproving = true;
-      approveBtn.disabled = true;
+      if (approveBtn) approveBtn.disabled = true;
+      setRowBusy(true);
       try {
         const customVal = pendingDiffEdits[diff.id] || null;
         const res = await new Promise(resolve => {
@@ -1314,13 +1358,13 @@ async function renderPendingDiffs() {
         }
       } finally {
         isApproving = false;
-        if (approveBtn) approveBtn.disabled = false;
+        setRowBusy(false);
       }
     });
 
-    // Per-change Edit
+    // Per-change Edit toggle
     editBtn?.addEventListener('click', () => {
-      if (!editWrap) return;
+      if (isRowActionInFlight || !editWrap) return;
       editWrap.classList.toggle('hidden');
       if (!editWrap.classList.contains('hidden') && editInput) {
         editInput.focus();
@@ -1329,39 +1373,50 @@ async function renderPendingDiffs() {
 
     // Apply edited value
     saveEditBtn?.addEventListener('click', async () => {
-      if (!editInput) return;
-      const editedVal = editInput.value.trim();
-      pendingDiffEdits[diff.id] = editedVal;
-      if (valEl) valEl.textContent = editedVal;
-      editWrap?.classList.add('hidden');
+      if (isRowActionInFlight || !editInput) return;
+      setRowBusy(true);
+      try {
+        const editedVal = editInput.value.trim();
+        pendingDiffEdits[diff.id] = editedVal;
+        if (valEl) valEl.textContent = editedVal;
+        editWrap?.classList.add('hidden');
 
-      const res = await new Promise(resolve => {
-        chrome.runtime.sendMessage({
-          type: 'APPROVE_CHANGE',
-          payload: { changeId: diff.id, customNewVal: editedVal }
-        }, resolve);
-      });
-      if (res && res.success) {
-        await renderProfileModalData();
-        await checkProfileSyncNotice();
-      } else {
-        showStatusBanner('profile-save-status', res?.error || 'Failed to approve edited change.', 'error');
+        const res = await new Promise(resolve => {
+          chrome.runtime.sendMessage({
+            type: 'APPROVE_CHANGE',
+            payload: { changeId: diff.id, customNewVal: editedVal }
+          }, resolve);
+        });
+        if (res && res.success) {
+          await renderProfileModalData();
+          await checkProfileSyncNotice();
+        } else {
+          showStatusBanner('profile-save-status', res?.error || 'Failed to approve edited change.', 'error');
+        }
+      } finally {
+        setRowBusy(false);
       }
     });
 
     // Per-change Dismiss
     rejectBtn?.addEventListener('click', async () => {
-      const res = await new Promise(resolve => {
-        chrome.runtime.sendMessage({
-          type: 'REJECT_CHANGE',
-          payload: { changeId: diff.id }
-        }, resolve);
-      });
-      if (res && res.success) {
-        await renderProfileModalData();
-        await checkProfileSyncNotice();
-      } else {
-        showStatusBanner('profile-save-status', res?.error || 'Failed to dismiss change.', 'error');
+      if (isRowActionInFlight) return;
+      setRowBusy(true);
+      try {
+        const res = await new Promise(resolve => {
+          chrome.runtime.sendMessage({
+            type: 'REJECT_CHANGE',
+            payload: { changeId: diff.id }
+          }, resolve);
+        });
+        if (res && res.success) {
+          await renderProfileModalData();
+          await checkProfileSyncNotice();
+        } else {
+          showStatusBanner('profile-save-status', res?.error || 'Failed to dismiss change.', 'error');
+        }
+      } finally {
+        setRowBusy(false);
       }
     });
 
@@ -1369,37 +1424,61 @@ async function renderPendingDiffs() {
   });
 }
 
+let isApprovingAll = false;
 async function handleApproveAllDiffs() {
-  const res = await new Promise(resolve => {
-    chrome.runtime.sendMessage({
-      type: 'APPROVE_ALL_CHANGES',
-      payload: { edits: pendingDiffEdits }
-    }, resolve);
-  });
-  if (res && res.success) {
-    pendingDiffEdits = {};
-    await renderProfileModalData();
-    await checkProfileSyncNotice();
-    showStatusBanner('profile-save-status', 'All changes approved and synced!', 'success');
-  } else {
-    showStatusBanner('profile-save-status', res?.error || 'Failed to approve changes.', 'error');
+  if (isApprovingAll) return;
+  isApprovingAll = true;
+  const btn = document.getElementById('btn-approve-all');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await new Promise(resolve => {
+      chrome.runtime.sendMessage({
+        type: 'APPROVE_ALL_CHANGES',
+        payload: { edits: pendingDiffEdits }
+      }, resolve);
+    });
+    if (res && res.success) {
+      pendingDiffEdits = {};
+      await renderProfileModalData();
+      await checkProfileSyncNotice();
+      if (res.failedCount > 0) {
+        showStatusBanner('profile-save-status', `Approved ${res.appliedCount} change(s). ${res.failedCount} change(s) remain pending.`, 'warning');
+      } else {
+        showStatusBanner('profile-save-status', 'All changes approved and synced!', 'success');
+      }
+    } else {
+      showStatusBanner('profile-save-status', res?.error || 'Failed to approve changes.', 'error');
+    }
+  } finally {
+    isApprovingAll = false;
+    if (btn) btn.disabled = false;
   }
 }
 
+let isRejectingAll = false;
 async function handleRejectAllDiffs() {
-  const stored = await new Promise(r => chrome.storage.local.get(['pendingProfileUpdate'], r));
-  const diffs = stored?.pendingProfileUpdate?.diffs || [];
-  for (const diff of diffs) {
-    await new Promise(resolve => {
-      chrome.runtime.sendMessage({
-        type: 'REJECT_CHANGE',
-        payload: { changeId: diff.id }
-      }, resolve);
-    });
+  if (isRejectingAll) return;
+  isRejectingAll = true;
+  const btn = document.getElementById('btn-reject-all');
+  if (btn) btn.disabled = true;
+  try {
+    const stored = await new Promise(r => chrome.storage.local.get(['pendingProfileUpdate'], r));
+    const diffs = stored?.pendingProfileUpdate?.diffs || [];
+    for (const diff of diffs) {
+      await new Promise(resolve => {
+        chrome.runtime.sendMessage({
+          type: 'REJECT_CHANGE',
+          payload: { changeId: diff.id }
+        }, resolve);
+      });
+    }
+    pendingDiffEdits = {};
+    await renderProfileModalData();
+    await checkProfileSyncNotice();
+  } finally {
+    isRejectingAll = false;
+    if (btn) btn.disabled = false;
   }
-  pendingDiffEdits = {};
-  await renderProfileModalData();
-  await checkProfileSyncNotice();
 }
 
 async function handleSaveProfile() {
@@ -1734,7 +1813,9 @@ function resetSettingsAccordion() {
 }
 
 let autoSaveTimer = null;
+let isResettingSettings = false;
 function scheduleAutoSave() {
+  if (isResettingSettings) return;
   clearTimeout(autoSaveTimer);
   autoSaveTimer = setTimeout(() => {
     autoSaveSettings();
@@ -1742,6 +1823,7 @@ function scheduleAutoSave() {
 }
 
 async function autoSaveSettings() {
+  if (isResettingSettings) return;
   const engineMode = currentEngineMode || 'free';
   const appTheme = currentTheme || 'nordic';
 
@@ -1886,9 +1968,15 @@ function initSettingsEvents() {
   document.getElementById('clear-cache-btn')?.addEventListener('click', async () => {
     if (!confirm('Are you sure you want to clear all cached WebLLM neural model weights from browser storage?')) return;
     try {
-      await AiEngine.deleteAllModelCache();
+      const select = document.getElementById('webllm-model-select');
+      const configuredModel = select?.value || '';
+      const res = await (configuredModel ? AiEngine.deleteAllModelCache(configuredModel) : AiEngine.deleteAllModelCache());
       checkWebLlmModelStatus();
-      showStatusBanner('settings-save-status', 'All WebLLM model caches cleared.', 'success');
+      if (res && res.success) {
+        showStatusBanner('settings-save-status', 'All WebLLM model caches cleared.', 'success');
+      } else {
+        showStatusBanner('settings-save-status', `Cleared ${res?.cleared?.length || 0} model cache(s).`, 'warning');
+      }
     } catch (err) {
       showStatusBanner('settings-save-status', `Error clearing cache: ${err.message}`, 'error');
     }
@@ -1899,57 +1987,66 @@ function initSettingsEvents() {
     if (!confirm('Reset all Hubloop settings to defaults?\n\nThis will restore default engine, workflow options, goals, persona, and theme, and remove your saved Claude API key.\n\nOutreach history and downloaded model cache will NOT be deleted.')) {
       return;
     }
-    currentEngineMode = 'free';
-    currentTheme = 'nordic';
-    goalsConfig.defaults = getFreshDefaultGoals();
-    goalsConfig.custom = [];
-    activeGoalId = 'networking';
-    isWebllmExplicitlyConfigured = false;
+    isResettingSettings = true;
+    clearTimeout(autoSaveTimer);
+    autoSaveTimer = null;
+    try {
+      currentEngineMode = 'free';
+      currentTheme = 'nordic';
+      goalsConfig.defaults = getFreshDefaultGoals();
+      goalsConfig.custom = [];
+      activeGoalId = 'networking';
+      isWebllmExplicitlyConfigured = false;
 
-    await chrome.storage.local.remove(['webllmModel']);
-    await chrome.storage.local.set({
-      engineMode: 'free',
-      appTheme: 'nordic',
-      autoGenerateOnPopupOpen: true,
-      autoCopyDrafts: false,
-      customPrompt: '',
-      userApiKey: '',
-      goalsConfig,
-      activeGoalId
-    });
+      await chrome.storage.local.remove(['webllmModel']);
+      await chrome.storage.local.set({
+        engineMode: 'free',
+        appTheme: 'nordic',
+        autoGenerateOnPopupOpen: true,
+        autoCopyDrafts: false,
+        customPrompt: '',
+        userApiKey: '',
+        goalsConfig,
+        activeGoalId
+      });
 
-    const modelSelect = document.getElementById('webllm-model-select');
-    if (modelSelect) {
-      modelSelect.value = (typeof AiEngine !== 'undefined' ? AiEngine.DEFAULT_WEBLLM_MODEL : 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC');
+      const modelSelect = document.getElementById('webllm-model-select');
+      if (modelSelect) {
+        modelSelect.value = (typeof AiEngine !== 'undefined' ? AiEngine.DEFAULT_WEBLLM_MODEL : 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC');
+      }
+      checkWebLlmModelStatus();
+
+      // Reset UI controls
+      applyTheme('nordic');
+      updateHeaderStatusBadge('free');
+      updateEngineSettingsVisibility('free');
+      document.querySelectorAll('.engine-card-btn').forEach(b => {
+        b.classList.toggle('active', b.dataset.engine === 'free');
+      });
+      document.querySelectorAll('.theme-btn').forEach(b => {
+        b.classList.toggle('active', b.dataset.theme === 'nordic');
+      });
+      const autoGenToggle = document.getElementById('auto-generate-toggle');
+      if (autoGenToggle) autoGenToggle.checked = true;
+      const autoCopyToggle = document.getElementById('auto-copy-toggle');
+      if (autoCopyToggle) autoCopyToggle.checked = false;
+      const customPromptEl = document.getElementById('custom-prompt');
+      if (customPromptEl) customPromptEl.value = '';
+      const keyInput = document.getElementById('api-key');
+      if (keyInput) keyInput.value = '';
+      document.getElementById('remove-key-btn')?.classList.add('hidden');
+      document.getElementById('key-validation-status')?.classList.add('hidden');
+
+      renderFrontGoals();
+      renderGoalsManager();
+      updateDeepSettingsAvailability();
+      updateDeepButtonVisibility();
+      showStatusBanner('settings-save-status', 'All settings restored to defaults.', 'success');
+    } finally {
+      setTimeout(() => {
+        isResettingSettings = false;
+      }, 500);
     }
-    checkWebLlmModelStatus();
-
-    // Reset UI controls
-    applyTheme('nordic');
-    updateHeaderStatusBadge('free');
-    updateEngineSettingsVisibility('free');
-    document.querySelectorAll('.engine-card-btn').forEach(b => {
-      b.classList.toggle('active', b.dataset.engine === 'free');
-    });
-    document.querySelectorAll('.theme-btn').forEach(b => {
-      b.classList.toggle('active', b.dataset.theme === 'nordic');
-    });
-    const autoGenToggle = document.getElementById('auto-generate-toggle');
-    if (autoGenToggle) autoGenToggle.checked = true;
-    const autoCopyToggle = document.getElementById('auto-copy-toggle');
-    if (autoCopyToggle) autoCopyToggle.checked = false;
-    const customPromptEl = document.getElementById('custom-prompt');
-    if (customPromptEl) customPromptEl.value = '';
-    const keyInput = document.getElementById('api-key');
-    if (keyInput) keyInput.value = '';
-    document.getElementById('remove-key-btn')?.classList.add('hidden');
-    document.getElementById('key-validation-status')?.classList.add('hidden');
-
-    renderFrontGoals();
-    renderGoalsManager();
-    updateDeepSettingsAvailability();
-    updateDeepButtonVisibility();
-    showStatusBanner('settings-save-status', 'All settings restored to defaults.', 'success');
   });
 }
 
@@ -1984,7 +2081,9 @@ async function handleValidateApiKey() {
     el.textContent = 'Key verified. Claude connected!';
     el.className = 'key-validation-status valid';
     await new Promise(r => chrome.storage.local.set({ userApiKey: apiKey }, r));
-    updateHeaderStatusBadge('claude');
+    // Guard: Do NOT switch header status badge to claude if Quick engine is Lite or WebLLM
+    const activeEngine = currentEngineMode || 'free';
+    updateHeaderStatusBadge(activeEngine);
   } else {
     el.textContent = `Invalid: ${result?.reason || 'Key did not work'}`;
     el.className = 'key-validation-status invalid';
@@ -2181,6 +2280,16 @@ function isValidLinkedInProfileUrl(url) {
   }
 }
 
+function isValidImageUrl(url) {
+  if (!url || typeof url !== 'string') return false;
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' || u.protocol === 'http:' || u.protocol === 'data:';
+  } catch (_) {
+    return false;
+  }
+}
+
 function formatRelativeTime(ts) {
   if (!ts) return 'Recently';
   const diffSec = Math.floor((Date.now() - Number(ts)) / 1000);
@@ -2209,39 +2318,90 @@ function buildContactCard(contact, idx) {
   const engineLabel = getEngineLabel(contact.engine);
   const goalLabel = contact.goal || '';
 
-  // Avatar HTML (CSP safe without inline onerror)
-  let avatarHtml = '';
-  if (contact.avatarUrl && typeof contact.avatarUrl === 'string') {
-    avatarHtml = `
-      <div class="history-avatar-wrap">
-        <img src="${esc(contact.avatarUrl)}" class="history-avatar-img" alt="" />
-        <div class="history-avatar-placeholder" style="background-color: ${avatarColor}; display: none;">${esc(initials)}</div>
-      </div>
-    `;
-  } else {
-    avatarHtml = `
-      <div class="history-avatar-wrap">
-        <div class="history-avatar-placeholder" style="background-color: ${avatarColor}; display: flex;">${esc(initials)}</div>
-      </div>
-    `;
-  }
+  // 1. Header
+  const header = document.createElement('div');
+  header.className = 'contact-header';
 
-  // Name HTML (Clickable when valid LinkedIn URL exists)
-  let nameHtml = '';
-  if (validUrl) {
-    nameHtml = `
-      <a href="${esc(validUrl)}" target="_blank" rel="noopener noreferrer" class="contact-name-link" title="Open LinkedIn Profile">
-        <span>${esc(contact.name || 'Unknown')}</span>
-        <svg class="external-link-icon" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
-          <polyline points="15 3 21 3 21 9"></polyline>
-          <line x1="10" y1="14" x2="21" y2="3"></line>
-        </svg>
-      </a>
-    `;
+  // Avatar container (CSP safe, protocol checked)
+  const avatarWrap = document.createElement('div');
+  avatarWrap.className = 'history-avatar-wrap';
+
+  const placeholder = document.createElement('div');
+  placeholder.className = 'history-avatar-placeholder'; // class="history-avatar-placeholder"
+  placeholder.style.backgroundColor = avatarColor;
+  placeholder.textContent = initials;
+
+  if (contact.avatarUrl && isValidImageUrl(contact.avatarUrl)) {
+    placeholder.style.display = 'none';
+    const img = document.createElement('img');
+    img.className = 'history-avatar-img';
+    img.alt = '';
+    img.src = contact.avatarUrl;
+    img.addEventListener('error', () => {
+      img.style.display = 'none';
+      placeholder.style.display = 'flex';
+    });
+    avatarWrap.appendChild(img);
+    avatarWrap.appendChild(placeholder);
   } else {
-    nameHtml = `<span class="contact-name-static">${esc(contact.name || 'Unknown')}</span>`;
+    placeholder.style.display = 'flex';
+    avatarWrap.appendChild(placeholder);
   }
+  header.appendChild(avatarWrap);
+
+  // Info
+  const info = document.createElement('div');
+  info.className = 'contact-info';
+
+  const nameWrap = document.createElement('div');
+  nameWrap.className = 'contact-name-wrap';
+
+  if (validUrl) {
+    const link = document.createElement('a');
+    link.href = validUrl;
+    link.target = '_blank'; // target="_blank"
+    link.rel = 'noopener noreferrer';
+    link.className = 'contact-name-link'; // class="contact-name-link"
+    link.title = 'Open LinkedIn Profile';
+
+    const nameSpan = document.createElement('span');
+    nameSpan.textContent = contact.name || 'Unknown';
+    link.appendChild(nameSpan);
+
+    const svgNs = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(svgNs, 'svg');
+    svg.setAttribute('class', 'external-link-icon'); // class="external-link-icon"
+    svg.setAttribute('width', '11');
+    svg.setAttribute('height', '11');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2.2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+
+    const path = document.createElementNS(svgNs, 'path');
+    path.setAttribute('d', 'M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6');
+    const poly = document.createElementNS(svgNs, 'polyline');
+    poly.setAttribute('points', '15 3 21 3 21 9');
+    const line = document.createElementNS(svgNs, 'line');
+    line.setAttribute('x1', '10');
+    line.setAttribute('y1', '14');
+    line.setAttribute('x2', '21');
+    line.setAttribute('y2', '3');
+    svg.appendChild(path);
+    svg.appendChild(poly);
+    svg.appendChild(line);
+
+    link.appendChild(svg);
+    nameWrap.appendChild(link);
+  } else {
+    const nameStatic = document.createElement('span');
+    nameStatic.className = 'contact-name-static';
+    nameStatic.textContent = contact.name || 'Unknown';
+    nameWrap.appendChild(nameStatic);
+  }
+  info.appendChild(nameWrap);
 
   // Meta subtitle (Headline & Company)
   let metaStr = '';
@@ -2250,61 +2410,126 @@ function buildContactCard(contact, idx) {
   } else {
     metaStr = contact.headline || contact.company || '';
   }
+  if (metaStr) {
+    const metaDiv = document.createElement('div');
+    metaDiv.className = 'contact-meta';
+    metaDiv.textContent = metaStr;
+    info.appendChild(metaDiv);
+  }
+  header.appendChild(info);
 
-  // Badges HTML
-  let badgesHtml = '';
+  const dateDiv = document.createElement('div');
+  dateDiv.className = 'contact-date';
+  dateDiv.textContent = timeStr;
+  header.appendChild(dateDiv);
+
+  card.appendChild(header);
+
+  // Badges row
   if (goalLabel || engineLabel) {
-    badgesHtml = `
-      <div class="history-badges-row">
-        ${goalLabel ? `<span class="history-badge history-badge-goal">${esc(goalLabel)}</span>` : ''}
-        ${engineLabel ? `<span class="history-badge history-badge-engine">${esc(engineLabel)}</span>` : ''}
-      </div>
-    `;
+    const badgesRow = document.createElement('div');
+    badgesRow.className = 'history-badges-row';
+    if (goalLabel) {
+      const gBadge = document.createElement('span');
+      gBadge.className = 'history-badge history-badge-goal';
+      gBadge.textContent = goalLabel;
+      badgesRow.appendChild(gBadge);
+    }
+    if (engineLabel) {
+      const eBadge = document.createElement('span');
+      eBadge.className = 'history-badge history-badge-engine'; // class="history-badge history-badge-engine"
+      eBadge.textContent = engineLabel;
+      badgesRow.appendChild(eBadge);
+    }
+    card.appendChild(badgesRow);
   }
 
-  card.innerHTML = `
-    <div class="contact-header">
-      ${avatarHtml}
-      <div class="contact-info">
-        <div class="contact-name-wrap">${nameHtml}</div>
-        ${metaStr ? `<div class="contact-meta">${esc(metaStr)}</div>` : ''}
-      </div>
-      <div class="contact-date">${esc(timeStr)}</div>
-    </div>
-    ${badgesHtml}
-    <div class="contact-message-preview" id="prev-${idx}">${esc(preview)}</div>
-    <div class="contact-message-full hidden" id="full-${idx}">${esc(contact.message || '')}</div>
-    <div class="contact-actions">
-      <button type="button" class="btn-copy-history" id="copy-c-${idx}" title="Copy to clipboard" aria-label="Copy draft">
-        <svg class="copy-svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-        <svg class="check-svg hidden" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
-        <span class="copy-label">Copy</span>
-      </button>
-      <button type="button" class="btn-expand-history" id="expand-${idx}">View draft ⌄</button>
-    </div>
-  `;
+  // Preview & Full text
+  const prevEl = document.createElement('div');
+  prevEl.className = 'contact-message-preview';
+  prevEl.id = `prev-${idx}`;
+  prevEl.textContent = preview;
+  card.appendChild(prevEl);
 
-  // Expand / collapse draft handler
-  card.querySelector(`#expand-${idx}`)?.addEventListener('click', (e) => {
+  const fullEl = document.createElement('div');
+  fullEl.className = 'contact-message-full hidden';
+  fullEl.id = `full-${idx}`;
+  fullEl.textContent = contact.message || '';
+  card.appendChild(fullEl);
+
+  // Actions
+  const actions = document.createElement('div');
+  actions.className = 'contact-actions';
+
+  const copyBtn = document.createElement('button');
+  copyBtn.type = 'button';
+  copyBtn.className = 'btn-copy-history';
+  copyBtn.id = `copy-c-${idx}`;
+  copyBtn.title = 'Copy to clipboard';
+  copyBtn.setAttribute('aria-label', 'Copy draft');
+
+  const svgNs = 'http://www.w3.org/2000/svg';
+  const copySvg = document.createElementNS(svgNs, 'svg');
+  copySvg.setAttribute('class', 'copy-svg');
+  copySvg.setAttribute('width', '11');
+  copySvg.setAttribute('height', '11');
+  copySvg.setAttribute('viewBox', '0 0 24 24');
+  copySvg.setAttribute('fill', 'none');
+  copySvg.setAttribute('stroke', 'currentColor');
+  copySvg.setAttribute('stroke-width', '2');
+  const rect = document.createElementNS(svgNs, 'rect');
+  rect.setAttribute('x', '9');
+  rect.setAttribute('y', '9');
+  rect.setAttribute('width', '13');
+  rect.setAttribute('height', '13');
+  rect.setAttribute('rx', '2');
+  const pPath = document.createElementNS(svgNs, 'path');
+  pPath.setAttribute('d', 'M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1');
+  copySvg.appendChild(rect);
+  copySvg.appendChild(pPath);
+
+  const checkSvg = document.createElementNS(svgNs, 'svg');
+  checkSvg.setAttribute('class', 'check-svg hidden');
+  checkSvg.setAttribute('width', '11');
+  checkSvg.setAttribute('height', '11');
+  checkSvg.setAttribute('viewBox', '0 0 24 24');
+  checkSvg.setAttribute('fill', 'none');
+  checkSvg.setAttribute('stroke', 'currentColor');
+  checkSvg.setAttribute('stroke-width', '2.5');
+  const polyline = document.createElementNS(svgNs, 'polyline');
+  polyline.setAttribute('points', '20 6 9 17 4 12');
+  checkSvg.appendChild(polyline);
+
+  const copyLabel = document.createElement('span');
+  copyLabel.className = 'copy-label';
+  copyLabel.textContent = 'Copy';
+
+  copyBtn.appendChild(copySvg);
+  copyBtn.appendChild(checkSvg);
+  copyBtn.appendChild(copyLabel);
+
+  const expandBtn = document.createElement('button');
+  expandBtn.type = 'button';
+  expandBtn.className = 'btn-expand-history';
+  expandBtn.id = `expand-${idx}`;
+  expandBtn.textContent = 'View draft ⌄';
+
+  actions.appendChild(copyBtn);
+  actions.appendChild(expandBtn);
+  card.appendChild(actions);
+
+  // Expand / collapse listener
+  expandBtn.addEventListener('click', (e) => {
     e.stopPropagation();
-    const prevEl = card.querySelector(`#prev-${idx}`);
-    const fullEl = card.querySelector(`#full-${idx}`);
-    const isHidden = fullEl?.classList.contains('hidden');
-    prevEl?.classList.toggle('hidden', isHidden);
-    fullEl?.classList.toggle('hidden', !isHidden);
-    const expBtn = card.querySelector(`#expand-${idx}`);
-    if (expBtn) expBtn.textContent = isHidden ? 'Show less ⌃' : 'View draft ⌄';
+    const isHidden = fullEl.classList.contains('hidden');
+    prevEl.classList.toggle('hidden', isHidden);
+    fullEl.classList.toggle('hidden', !isHidden);
+    expandBtn.textContent = isHidden ? 'Show less ⌃' : 'View draft ⌄';
   });
 
-  // Copy handler with 1.2s checkmark feedback
-  card.querySelector(`#copy-c-${idx}`)?.addEventListener('click', async (e) => {
+  // Copy listener with feedback
+  copyBtn.addEventListener('click', async (e) => {
     e.stopPropagation();
-    const btn = card.querySelector(`#copy-c-${idx}`);
-    if (!btn) return;
-    const copySvg = btn.querySelector('.copy-svg');
-    const checkSvg = btn.querySelector('.check-svg');
-    const label = btn.querySelector('.copy-label');
-
     let copied = false;
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -2327,31 +2552,22 @@ function buildContactCard(contact, idx) {
     }
 
     if (copied) {
-      btn.classList.add('copied');
+      copyBtn.classList.add('copied');
       if (copySvg) copySvg.classList.add('hidden');
       if (checkSvg) checkSvg.classList.remove('hidden');
-      if (label) label.textContent = 'Copied!';
+      if (copyLabel) copyLabel.textContent = 'Copied!';
 
-      clearTimeout(btn._timer);
-      btn._timer = setTimeout(() => {
-        btn.classList.remove('copied');
+      clearTimeout(copyBtn._timer);
+      copyBtn._timer = setTimeout(() => {
+        copyBtn.classList.remove('copied');
         if (copySvg) copySvg.classList.remove('hidden');
         if (checkSvg) checkSvg.classList.add('hidden');
-        if (label) label.textContent = 'Copy';
+        if (copyLabel) copyLabel.textContent = 'Copy';
       }, 1200);
     } else {
       showCurrentStatus('Failed to copy contact draft.', 'error');
     }
   });
-
-  const avatarImg = card.querySelector('.history-avatar-img');
-  if (avatarImg) {
-    avatarImg.addEventListener('error', () => {
-      avatarImg.style.display = 'none';
-      const placeholder = avatarImg.nextElementSibling;
-      if (placeholder) placeholder.style.display = 'flex';
-    });
-  }
 
   return card;
 }

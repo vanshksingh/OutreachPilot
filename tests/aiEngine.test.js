@@ -1006,6 +1006,39 @@ VANSH KUMAR SINGH`;
       delete globalThis.webllm;
     });
 
+    it('deleteAllModelCache handles configuredModel and captures partial failure', async () => {
+      globalThis.webllm = {
+        deleteModelAllInfoInCache: async (modelId) => {
+          if (modelId === 'Qwen2.5-3B-Instruct-q4f16_1-MLC') {
+            throw new Error('Disk locked');
+          }
+          return true;
+        }
+      };
+
+      const configured = 'Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC';
+      const result = await AiEngine.deleteAllModelCache(configured);
+      assert.equal(result.success, false);
+      assert.ok(result.cleared.includes(configured));
+      assert.ok(result.failed.includes('Qwen2.5-3B-Instruct-q4f16_1-MLC'));
+      delete globalThis.webllm;
+    });
+
+    it('buildSystemPrompt and buildDeepPrompts strictly enforce <= 200 chars without contradictory 300-380 chars when isConnectionNote is true', () => {
+      const sysPrompt = AiEngine.buildSystemPrompt({ isConnectionNote: true });
+      assert.match(sysPrompt, /200 characters/);
+      assert.doesNotMatch(sysPrompt, /300[\s–-]+380/);
+
+      const deepPrompts = AiEngine.buildDeepPrompts({
+        prospect: { firstName: 'Sarah', currentTitle: 'VP Engineering', currentCompany: 'Acme' },
+        user: { userName: 'Vansh' },
+        isConnectionNote: true,
+        quickDraft: 'Quick draft'
+      });
+      assert.match(deepPrompts.systemPrompt, /200 characters/);
+      assert.doesNotMatch(deepPrompts.systemPrompt, /300[\s–-]+380/);
+    });
+
     it('isFeedPostOrSpam identifies reaction text, sponsored markers, and viral cliches', () => {
       assert.equal(AiEngine.isFeedPostOrSpam('promoted post · 1w'), true);
       assert.equal(AiEngine.isFeedPostOrSpam('agree? comment below if you want the PDF!'), true);

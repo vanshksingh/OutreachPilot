@@ -289,52 +289,117 @@ const ProfileSync = (() => {
     return coMatch && titleMatch;
   }
 
-  function findBestExperienceIndex(list, target, targetIndex = -1) {
-    if (!Array.isArray(list) || !target) return -1;
-    // 1. If targetIndex is valid and matches target company & title
-    if (targetIndex >= 0 && targetIndex < list.length) {
-      const candidate = list[targetIndex];
-      if (candidate && cleanLower(candidate.company) === cleanLower(target.company) &&
-          cleanLower(candidate.title) === cleanLower(target.title)) {
-        return targetIndex;
-      }
+  function isEligibleForLinkedInDeletion(entry) {
+    return typeof entry === 'object' && entry !== null && entry.source === 'linkedin';
+  }
+
+  function resolveExperienceTarget(list, target, targetIndex = -1) {
+    if (!Array.isArray(list) || !target) return { index: -1, ambiguous: false };
+
+    // 0. ID / entryId match if present
+    if (target.id || target.entryId) {
+      const matchId = target.id || target.entryId;
+      const idMatches = [];
+      list.forEach((e, idx) => {
+        if (e && (e.id === matchId || e.entryId === matchId)) {
+          idMatches.push(idx);
+        }
+      });
+      if (idMatches.length === 1) return { index: idMatches[0], ambiguous: false };
+      if (idMatches.length > 1) return { index: -1, ambiguous: true };
     }
 
-    // 2. Exact match: title + company + duration
+    const tComp = cleanLower(target.company);
+    const tTitle = cleanLower(target.title);
+
+    // 1. Exact match: title + company + duration
     const exactMatches = [];
     list.forEach((e, idx) => {
-      if (cleanLower(e.company) === cleanLower(target.company) &&
-          cleanLower(e.title) === cleanLower(target.title) &&
+      if (cleanLower(e.company) === tComp &&
+          cleanLower(e.title) === tTitle &&
           areDurationsEqual(e.duration, target.duration)) {
         exactMatches.push(idx);
       }
     });
-    if (exactMatches.length === 1) return exactMatches[0];
+    if (exactMatches.length === 1) return { index: exactMatches[0], ambiguous: false };
+    if (exactMatches.length > 1) return { index: -1, ambiguous: true };
 
-    // 3. Exact title + company
+    // 2. Roles matching title + company (including normalized title match)
     const titleAndCoMatches = [];
     list.forEach((e, idx) => {
-      if (cleanLower(e.company) === cleanLower(target.company) && cleanLower(e.title) === cleanLower(target.title)) {
+      if (cleanLower(e.company) === tComp &&
+          (cleanLower(e.title) === tTitle || areTitlesMatching(e.title, target.title))) {
         titleAndCoMatches.push(idx);
       }
     });
-    if (titleAndCoMatches.length === 1) return titleAndCoMatches[0];
+
     if (titleAndCoMatches.length > 1) {
-      const durMatches = titleAndCoMatches.filter(idx => areDurationsEqual(list[idx].duration, target.duration));
-      if (durMatches.length === 1) return durMatches[0];
-      return -1; // Ambiguous: multiple matching roles
+      // Multiple roles with same title at same company -> disambiguate strictly by duration
+      if (target.duration) {
+        const durMatches = titleAndCoMatches.filter(idx => areDurationsEqual(list[idx].duration, target.duration));
+        if (durMatches.length === 1) return { index: durMatches[0], ambiguous: false };
+        if (durMatches.length > 1) return { index: -1, ambiguous: true };
+
+        const compMatches = titleAndCoMatches.filter(idx => hasMeaningfulDurationEvidence(list[idx].duration, target.duration));
+        if (compMatches.length === 1) return { index: compMatches[0], ambiguous: false };
+        if (compMatches.length > 1) return { index: -1, ambiguous: true };
+      }
+      return { index: -1, ambiguous: true }; // Ambiguous: multiple matching roles cannot be distinguished
+    }
+
+    if (titleAndCoMatches.length === 1) {
+      const cand = list[titleAndCoMatches[0]];
+      // If both have durations and they explicitly conflict (disjoint years), do not match
+      if (target.duration && cand.duration && !areDurationsEqual(cand.duration, target.duration) && !hasMeaningfulDurationEvidence(cand.duration, target.duration)) {
+        return { index: -1, ambiguous: false };
+      }
+      return { index: titleAndCoMatches[0], ambiguous: false };
+    }
+
+    // 3. Fallback to targetIndex only if unambiguously verified
+    if (targetIndex >= 0 && targetIndex < list.length) {
+      const candidate = list[targetIndex];
+      if (candidate && areCompaniesMatching(candidate.company, target.company) &&
+          (areTitlesMatching(candidate.title, target.title) || cleanLower(candidate.title) === tTitle)) {
+        if (!target.duration || !candidate.duration || areDurationsEqual(candidate.duration, target.duration) || hasMeaningfulDurationEvidence(candidate.duration, target.duration)) {
+          return { index: targetIndex, ambiguous: false };
+        }
+      }
     }
 
     // 4. Normalized title match at same company
     const normMatches = [];
     list.forEach((e, idx) => {
-      if (areCompaniesMatching(e.company, target.company) && (areTitlesMatching(e.title, target.title) || cleanLower(e.title) === cleanLower(target.title))) {
+      if (areCompaniesMatching(e.company, target.company) && (areTitlesMatching(e.title, target.title) || cleanLower(e.title) === tTitle)) {
         normMatches.push(idx);
       }
     });
-    if (normMatches.length === 1) return normMatches[0];
+    if (normMatches.length === 1) {
+      const cand = list[normMatches[0]];
+      if (target.duration && cand.duration && !areDurationsEqual(cand.duration, target.duration) && !hasMeaningfulDurationEvidence(cand.duration, target.duration)) {
+        return { index: -1, ambiguous: false };
+      }
+      return { index: normMatches[0], ambiguous: false };
+    }
+    if (normMatches.length > 1) {
+      if (target.duration) {
+        const durMatches = normMatches.filter(idx => areDurationsEqual(list[idx].duration, target.duration));
+        if (durMatches.length === 1) return { index: durMatches[0], ambiguous: false };
+        if (durMatches.length > 1) return { index: -1, ambiguous: true };
 
-    return -1;
+        const compMatches = normMatches.filter(idx => hasMeaningfulDurationEvidence(list[idx].duration, target.duration));
+        if (compMatches.length === 1) return { index: compMatches[0], ambiguous: false };
+        if (compMatches.length > 1) return { index: -1, ambiguous: true };
+      }
+      return { index: -1, ambiguous: true };
+    }
+
+    return { index: -1, ambiguous: false };
+  }
+
+  function findBestExperienceIndex(list, target, targetIndex = -1) {
+    const res = resolveExperienceTarget(list, target, targetIndex);
+    return res.index;
   }
 
   function buildNonEmptyPatch(existingOrPatch, incoming) {
@@ -430,6 +495,70 @@ const ProfileSync = (() => {
     }
 
     return false;
+  }
+
+  function resolveEducationTarget(list, target, targetIndex = -1) {
+    if (!Array.isArray(list) || !target) return { index: -1, ambiguous: false };
+
+    const nTarget = normalizeEducation(target);
+
+    // 0. ID / entryId match if present
+    if (target.id || target.entryId) {
+      const matchId = target.id || target.entryId;
+      const idMatches = [];
+      list.forEach((e, idx) => {
+        if (e && (e.id === matchId || e.entryId === matchId)) {
+          idMatches.push(idx);
+        }
+      });
+      if (idMatches.length === 1) return { index: idMatches[0], ambiguous: false };
+      if (idMatches.length > 1) return { index: -1, ambiguous: true };
+    }
+
+    // 1. If targetIndex provided, check match
+    if (targetIndex >= 0 && targetIndex < list.length) {
+      const candidate = list[targetIndex];
+      if (candidate && isEducationMatch(candidate, target)) {
+        const nCand = normalizeEducation(candidate);
+        if (!nTarget.year || !nCand.year || nTarget.year === nCand.year) {
+          return { index: targetIndex, ambiguous: false };
+        }
+      }
+    }
+
+    // 2. Check all matching candidates
+    const matches = [];
+    list.forEach((e, idx) => {
+      if (isEducationMatch(e, target)) {
+        matches.push(idx);
+      }
+    });
+
+    if (matches.length === 1) {
+      return { index: matches[0], ambiguous: false };
+    }
+
+    if (matches.length > 1) {
+      // Disambiguate by graduation year or degree
+      if (nTarget.year) {
+        const yearMatches = matches.filter(idx => normalizeEducation(list[idx]).year === nTarget.year);
+        if (yearMatches.length === 1) return { index: yearMatches[0], ambiguous: false };
+        if (yearMatches.length > 1) return { index: -1, ambiguous: true };
+      }
+      if (nTarget.degree) {
+        const degMatches = matches.filter(idx => cleanLower(normalizeEducation(list[idx]).degree) === cleanLower(nTarget.degree));
+        if (degMatches.length === 1) return { index: degMatches[0], ambiguous: false };
+        if (degMatches.length > 1) return { index: -1, ambiguous: true };
+      }
+      return { index: -1, ambiguous: true };
+    }
+
+    return { index: -1, ambiguous: false };
+  }
+
+  function findBestEducationIndex(list, target, targetIndex = -1) {
+    const res = resolveEducationTarget(list, target, targetIndex);
+    return res.index;
   }
 
   /**
@@ -979,8 +1108,8 @@ const ProfileSync = (() => {
           if (!matchedOldIndices.has(j)) {
             const oldExp = oldExps[j];
             if (oldExp && oldExp.company) {
-              // PROVENANCE SAFETY: Resume-sourced entries are strictly protected against auto-deletion proposals
-              if (oldExp.source === 'resume') {
+              // PROVENANCE SAFETY: Only entries explicitly originating from LinkedIn are eligible for DELETE proposals
+              if (!isEligibleForLinkedInDeletion(oldExp)) {
                 continue;
               }
               const delId = `del_${generateEntryId('exp', oldExp)}`;
@@ -1136,7 +1265,14 @@ const ProfileSync = (() => {
       const isSkillsComplete = skillsMeta.isComplete === true && skillsMeta.status === 'extracted';
       if (isSkillsComplete && skillsMeta.confidence >= 0.85 && (approved.skills || []).length > 0) {
         const newSkillSet = new Set(newSkills.map(cleanLower));
-        const removedSkills = (approved.skills || []).filter(s => s && !newSkillSet.has(cleanLower(s)));
+        // PROVENANCE SAFETY: Only skills explicitly originating from LinkedIn are eligible for DELETE proposals
+        const removedSkills = (approved.skills || []).filter(s => {
+          if (typeof s === 'object' && s !== null && s.source === 'linkedin') {
+            const sName = s.name || s.skill || '';
+            return sName && !newSkillSet.has(cleanLower(sName));
+          }
+          return false;
+        });
         if (removedSkills.length > 0) {
           const delSkillsId = `skills_del_${slug(removedSkills.slice(0, 3).join('_'))}`;
           if (!wasDismissed(delSkillsId, 'skills', 'DELETE', removedSkills)) {
@@ -1161,12 +1297,13 @@ const ProfileSync = (() => {
   /**
    * Apply an approved change to both approved profile context AND structured resumeJson
    * Safe against concurrent updates by returning updated clones.
+   * Transactional: Either applies completely to correct records, or changes nothing and returns structured failure.
    *
    * @param {Object} approvedProfile
    * @param {Object} resumeJson
    * @param {Object} change - The diff item
    * @param {any} customNewVal - Optional user-edited value
-   * @returns {{ approvedProfile: Object, resumeJson: Object }}
+   * @returns {{ success: boolean, applied: boolean, changeId: string|null, error?: string, errorCode?: string, approvedProfile: Object, resumeJson: Object }}
    */
   function applyApprovedChange(approvedProfile = {}, resumeJson = null, change, customNewVal = null) {
     const updatedApproved = JSON.parse(JSON.stringify(approvedProfile || {}));
@@ -1180,7 +1317,15 @@ const ProfileSync = (() => {
     };
 
     if (!change || !change.section) {
-      return { approvedProfile: updatedApproved, resumeJson: updatedResume };
+      return {
+        success: false,
+        applied: false,
+        changeId: change?.id || null,
+        error: 'Invalid proposal: missing section',
+        errorCode: 'INVALID_PROPOSAL',
+        approvedProfile: updatedApproved,
+        resumeJson: updatedResume
+      };
     }
 
     const valueToApply = customNewVal !== null ? customNewVal : (change.fullNewVal || change.newVal);
@@ -1191,35 +1336,124 @@ const ProfileSync = (() => {
         updatedApproved.headline = hVal;
         updatedApproved.currentTitle = hVal;
         updatedResume.headline = hVal;
-        break;
+        return {
+          success: true,
+          applied: true,
+          changeId: change.id,
+          approvedProfile: updatedApproved,
+          resumeJson: updatedResume
+        };
       }
       case 'name': {
         const nVal = clean(valueToApply);
         updatedApproved.name = nVal;
         updatedApproved.userName = nVal;
         updatedResume.name = nVal;
-        break;
+        return {
+          success: true,
+          applied: true,
+          changeId: change.id,
+          approvedProfile: updatedApproved,
+          resumeJson: updatedResume
+        };
       }
       case 'about': {
         const aVal = clean(valueToApply);
         updatedApproved.about = aVal;
         updatedApproved.userBio = aVal;
         updatedResume.summary = aVal;
-        break;
+        return {
+          success: true,
+          applied: true,
+          changeId: change.id,
+          approvedProfile: updatedApproved,
+          resumeJson: updatedResume
+        };
       }
       case 'experience': {
         if (!updatedResume.experience) updatedResume.experience = [];
         if (!updatedApproved.experienceEntries) updatedApproved.experienceEntries = [];
 
-        if (change.type === 'ADD' && change.entry) {
+        const actionType = change.type || change.action;
+        const matchTarget = change.targetEntry || change.oldEntry || change.entry;
+
+        if (actionType === 'ADD' && change.entry) {
           let newEntry = typeof change.entry === 'object' ? { ...change.entry } : { title: String(valueToApply), company: '' };
           newEntry.source = 'linkedin'; // Track provenance
           if (customNewVal) {
             newEntry = parseEditedExperience(customNewVal, newEntry);
           }
-          updatedResume.experience.unshift(newEntry);
-          updatedApproved.experienceEntries.unshift(newEntry);
-        } else if (change.type === 'UPDATE' && change.entry) {
+
+          // Check for existing record before inserting
+          const existsInResume = updatedResume.experience.some(e =>
+            cleanLower(e.company) === cleanLower(newEntry.company) &&
+            cleanLower(e.title) === cleanLower(newEntry.title) &&
+            areDurationsEqual(e.duration, newEntry.duration)
+          );
+          const existsInApproved = updatedApproved.experienceEntries.some(e =>
+            cleanLower(e.company) === cleanLower(newEntry.company) &&
+            cleanLower(e.title) === cleanLower(newEntry.title) &&
+            areDurationsEqual(e.duration, newEntry.duration)
+          );
+
+          if (existsInResume && existsInApproved) {
+            return {
+              success: false,
+              applied: false,
+              changeId: change.id,
+              error: 'Entry already exists in experience records',
+              errorCode: 'ALREADY_EXISTS',
+              approvedProfile: updatedApproved,
+              resumeJson: updatedResume
+            };
+          }
+
+          if (!existsInResume) {
+            updatedResume.experience.unshift(newEntry);
+          }
+          if (!existsInApproved) {
+            updatedApproved.experienceEntries.unshift(newEntry);
+          }
+
+          return {
+            success: true,
+            applied: true,
+            changeId: change.id,
+            approvedProfile: updatedApproved,
+            resumeJson: updatedResume
+          };
+        } else if (actionType === 'UPDATE' && change.entry) {
+          const rRes = resolveExperienceTarget(updatedResume.experience, matchTarget, change.targetIndex);
+          const aRes = resolveExperienceTarget(updatedApproved.experienceEntries, matchTarget, change.targetIndex);
+
+          if (rRes.ambiguous || aRes.ambiguous) {
+            return {
+              success: false,
+              applied: false,
+              changeId: change.id,
+              error: 'Target experience entry is ambiguous',
+              errorCode: 'TARGET_AMBIGUOUS',
+              approvedProfile: updatedApproved,
+              resumeJson: updatedResume
+            };
+          }
+
+          const rMissing = updatedResume.experience.length > 0 && rRes.index === -1;
+          const aMissing = updatedApproved.experienceEntries.length > 0 && aRes.index === -1;
+          const bothEmpty = updatedResume.experience.length === 0 && updatedApproved.experienceEntries.length === 0;
+
+          if (rMissing || aMissing || bothEmpty) {
+            return {
+              success: false,
+              applied: false,
+              changeId: change.id,
+              error: 'Target experience entry not found',
+              errorCode: 'TARGET_MISSING',
+              approvedProfile: updatedApproved,
+              resumeJson: updatedResume
+            };
+          }
+
           let updatedEntry = { ...change.entry };
           if (customNewVal) {
             if (change.updateKind === 'duration') {
@@ -1248,33 +1482,75 @@ const ProfileSync = (() => {
             }
           }
 
-          // Update in resumeJson.experience
-          const rIndex = findBestExperienceIndex(updatedResume.experience, change.oldEntry || change.entry, change.targetIndex);
-          if (rIndex >= 0) {
-            updatedResume.experience[rIndex] = { ...updatedResume.experience[rIndex], ...updatedEntry };
-          } else {
-            updatedResume.experience.unshift(updatedEntry);
+          // In-place mutation only; NEVER unshift/insert when not resolved!
+          if (rRes.index >= 0) {
+            updatedResume.experience[rRes.index] = { ...updatedResume.experience[rRes.index], ...updatedEntry };
+          }
+          if (aRes.index >= 0) {
+            updatedApproved.experienceEntries[aRes.index] = { ...updatedApproved.experienceEntries[aRes.index], ...updatedEntry };
           }
 
-          // Dual-representation consistency fix: Update in approvedProfile.experienceEntries
-          const aIndex = findBestExperienceIndex(updatedApproved.experienceEntries, change.oldEntry || change.entry, change.targetIndex);
-          if (aIndex >= 0) {
-            updatedApproved.experienceEntries[aIndex] = { ...updatedApproved.experienceEntries[aIndex], ...updatedEntry };
-          } else {
-            updatedApproved.experienceEntries.unshift(updatedEntry);
-          }
+          return {
+            success: true,
+            applied: true,
+            changeId: change.id,
+            approvedProfile: updatedApproved,
+            resumeJson: updatedResume
+          };
         } else if (change.type === 'DELETE' || change.action === 'DELETE') {
           const matchTarget = change.entry || change.oldEntry || change.oldVal;
-          const rIdx = findBestExperienceIndex(updatedResume.experience, matchTarget, change.targetIndex);
-          if (rIdx >= 0) {
-            updatedResume.experience.splice(rIdx, 1);
+
+          const rRes = resolveExperienceTarget(updatedResume.experience, matchTarget, change.targetIndex);
+          const aRes = resolveExperienceTarget(updatedApproved.experienceEntries, matchTarget, change.targetIndex);
+
+          if (rRes.ambiguous || aRes.ambiguous) {
+            return {
+              success: false,
+              applied: false,
+              changeId: change.id,
+              error: 'Target experience entry is ambiguous',
+              errorCode: 'TARGET_AMBIGUOUS',
+              approvedProfile: updatedApproved,
+              resumeJson: updatedResume
+            };
           }
-          const aIdx = findBestExperienceIndex(updatedApproved.experienceEntries, matchTarget, change.targetIndex);
-          if (aIdx >= 0) {
-            updatedApproved.experienceEntries.splice(aIdx, 1);
+
+          const rMissing = updatedResume.experience.length > 0 && rRes.index === -1;
+          const aMissing = updatedApproved.experienceEntries.length > 0 && aRes.index === -1;
+          const bothEmpty = updatedResume.experience.length === 0 && updatedApproved.experienceEntries.length === 0;
+
+          if (rMissing || aMissing || bothEmpty) {
+            return {
+              success: false,
+              applied: false,
+              changeId: change.id,
+              error: 'Target experience entry not found',
+              errorCode: 'TARGET_MISSING',
+              approvedProfile: updatedApproved,
+              resumeJson: updatedResume
+            };
           }
+
+          if (rRes.index >= 0) updatedResume.experience.splice(rRes.index, 1);
+          if (aRes.index >= 0) updatedApproved.experienceEntries.splice(aRes.index, 1);
+
+          return {
+            success: true,
+            applied: true,
+            changeId: change.id,
+            approvedProfile: updatedApproved,
+            resumeJson: updatedResume
+          };
         }
-        break;
+        return {
+          success: false,
+          applied: false,
+          changeId: change.id,
+          error: 'Invalid experience change operation',
+          errorCode: 'INVALID_PROPOSAL',
+          approvedProfile: updatedApproved,
+          resumeJson: updatedResume
+        };
       }
       case 'education': {
         if (!updatedResume.education) updatedResume.education = [];
@@ -1290,98 +1566,255 @@ const ProfileSync = (() => {
           newEduObj = parseEditedEducation(customNewVal, newEduObj);
         }
 
-        const matchTarget = change.oldEntry || change.entry;
+        const actionType = change.type || change.action;
+        const matchTarget = change.targetEntry || change.oldEntry || change.entry;
 
-        if (change.type === 'ADD' && change.entry) {
+        if (actionType === 'ADD' && change.entry) {
           newEduObj.source = 'linkedin';
-          updatedResume.education.push(newEduObj);
-          const approvedVal = typeof change.entry === 'string' && !customNewVal
-            ? change.entry
-            : newEduObj;
-          updatedApproved.educationEntries.push(approvedVal);
-        } else if (change.type === 'UPDATE' && change.entry) {
-          const patch = buildNonEmptyPatch(newEduObj);
+          const existsInResume = updatedResume.education.some(e => isEducationMatch(e, newEduObj));
+          const existsInApproved = updatedApproved.educationEntries.some(e => isEducationMatch(e, newEduObj));
 
-          // 1. Update in resumeJson.education (structured object) - preserves graduation year
-          const rIdx = updatedResume.education.findIndex(e => isEducationMatch(e, matchTarget));
-          if (rIdx >= 0) {
-            const existing = updatedResume.education[rIdx];
-            updatedResume.education[rIdx] = typeof existing === 'object' && existing !== null
-              ? { ...existing, ...patch }
-              : { ...patch };
-          } else {
-            updatedResume.education.push(newEduObj);
+          if (existsInResume && existsInApproved) {
+            return {
+              success: false,
+              applied: false,
+              changeId: change.id,
+              error: 'Entry already exists in education records',
+              errorCode: 'ALREADY_EXISTS',
+              approvedProfile: updatedApproved,
+              resumeJson: updatedResume
+            };
           }
 
-          // 2. Update in approvedProfile.educationEntries - preserves graduation year
-          const aIdx = updatedApproved.educationEntries.findIndex(e => isEducationMatch(e, matchTarget));
-          if (aIdx >= 0) {
-            const existing = updatedApproved.educationEntries[aIdx];
+          if (!existsInResume) {
+            updatedResume.education.push(newEduObj);
+          }
+          if (!existsInApproved) {
+            const approvedVal = typeof change.entry === 'string' && !customNewVal
+              ? change.entry
+              : newEduObj;
+            updatedApproved.educationEntries.push(approvedVal);
+          }
+          return {
+            success: true,
+            applied: true,
+            changeId: change.id,
+            approvedProfile: updatedApproved,
+            resumeJson: updatedResume
+          };
+        } else if (actionType === 'UPDATE' && change.entry) {
+          const rRes = resolveEducationTarget(updatedResume.education, matchTarget, change.targetIndex);
+          const aRes = resolveEducationTarget(updatedApproved.educationEntries, matchTarget, change.targetIndex);
+
+          if (rRes.ambiguous || aRes.ambiguous) {
+            return {
+              success: false,
+              applied: false,
+              changeId: change.id,
+              error: 'Target education entry is ambiguous',
+              errorCode: 'TARGET_AMBIGUOUS',
+              approvedProfile: updatedApproved,
+              resumeJson: updatedResume
+            };
+          }
+
+          const rMissing = updatedResume.education.length > 0 && rRes.index === -1;
+          const aMissing = updatedApproved.educationEntries.length > 0 && aRes.index === -1;
+          const bothEmpty = updatedResume.education.length === 0 && updatedApproved.educationEntries.length === 0;
+
+          if (rMissing || aMissing || bothEmpty) {
+            return {
+              success: false,
+              applied: false,
+              changeId: change.id,
+              error: 'Target education entry not found',
+              errorCode: 'TARGET_MISSING',
+              approvedProfile: updatedApproved,
+              resumeJson: updatedResume
+            };
+          }
+
+          const patch = buildNonEmptyPatch(newEduObj);
+
+          if (rRes.index >= 0) {
+            const existing = updatedResume.education[rRes.index];
+            updatedResume.education[rRes.index] = typeof existing === 'object' && existing !== null
+              ? { ...existing, ...patch }
+              : { ...patch };
+          }
+
+          if (aRes.index >= 0) {
+            const existing = updatedApproved.educationEntries[aRes.index];
             if (typeof existing === 'string') {
               const existingNorm = normalizeEducation(existing);
               const merged = { ...existingNorm, ...patch };
               const parts = [merged.institution || merged.school, merged.degree].filter(Boolean);
               let str = parts.join(' - ');
               if (merged.year) str += ` (${merged.year})`;
-              updatedApproved.educationEntries[aIdx] = customNewVal || str || existing;
+              updatedApproved.educationEntries[aRes.index] = customNewVal || str || existing;
             } else {
-              updatedApproved.educationEntries[aIdx] = { ...existing, ...patch };
+              updatedApproved.educationEntries[aRes.index] = { ...existing, ...patch };
             }
-          } else {
-            updatedApproved.educationEntries.push(typeof change.entry === 'string' && !customNewVal ? change.entry : newEduObj);
           }
-        } else if (change.type === 'DELETE' && change.entry) {
-          const rIdx = updatedResume.education.findIndex(e => isEducationMatch(e, matchTarget));
-          if (rIdx >= 0) updatedResume.education.splice(rIdx, 1);
-          const aIdx = updatedApproved.educationEntries.findIndex(e => isEducationMatch(e, matchTarget));
-          if (aIdx >= 0) updatedApproved.educationEntries.splice(aIdx, 1);
+
+          return {
+            success: true,
+            applied: true,
+            changeId: change.id,
+            approvedProfile: updatedApproved,
+            resumeJson: updatedResume
+          };
+        } else if ((actionType === 'DELETE') && (change.entry || change.oldEntry || change.oldVal)) {
+          const rRes = resolveEducationTarget(updatedResume.education, matchTarget, change.targetIndex);
+          const aRes = resolveEducationTarget(updatedApproved.educationEntries, matchTarget, change.targetIndex);
+
+          if (rRes.ambiguous || aRes.ambiguous) {
+            return {
+              success: false,
+              applied: false,
+              changeId: change.id,
+              error: 'Target education entry is ambiguous',
+              errorCode: 'TARGET_AMBIGUOUS',
+              approvedProfile: updatedApproved,
+              resumeJson: updatedResume
+            };
+          }
+
+          const rMissing = updatedResume.education.length > 0 && rRes.index === -1;
+          const aMissing = updatedApproved.educationEntries.length > 0 && aRes.index === -1;
+          const bothEmpty = updatedResume.education.length === 0 && updatedApproved.educationEntries.length === 0;
+
+          if (rMissing || aMissing || bothEmpty) {
+            return {
+              success: false,
+              applied: false,
+              changeId: change.id,
+              error: 'Target education entry not found',
+              errorCode: 'TARGET_MISSING',
+              approvedProfile: updatedApproved,
+              resumeJson: updatedResume
+            };
+          }
+
+          if (rRes.index >= 0) updatedResume.education.splice(rRes.index, 1);
+          if (aRes.index >= 0) updatedApproved.educationEntries.splice(aRes.index, 1);
+
+          return {
+            success: true,
+            applied: true,
+            changeId: change.id,
+            approvedProfile: updatedApproved,
+            resumeJson: updatedResume
+          };
         }
-        break;
+        return {
+          success: false,
+          applied: false,
+          changeId: change.id,
+          error: 'Invalid education change operation',
+          errorCode: 'INVALID_PROPOSAL',
+          approvedProfile: updatedApproved,
+          resumeJson: updatedResume
+        };
       }
       case 'skills': {
         if (!updatedResume.skills) updatedResume.skills = [];
         if (!updatedApproved.skills) updatedApproved.skills = [];
 
         if (change.type === 'DELETE') {
-          const toRemove = new Set((change.skills || (typeof valueToApply === 'string' ? valueToApply.split(/[,•|]+/) : [])).map(cleanLower));
-          updatedResume.skills = updatedResume.skills.filter(s => !toRemove.has(cleanLower(s)));
-          updatedApproved.skills = updatedApproved.skills.filter(s => !toRemove.has(cleanLower(s)));
+          const rawToRemove = change.skills || (typeof valueToApply === 'string' ? valueToApply.split(/[,•|]+/) : []);
+          if (!rawToRemove || rawToRemove.length === 0) {
+            return {
+              success: false,
+              applied: false,
+              changeId: change.id,
+              error: 'No skills specified for deletion',
+              errorCode: 'INVALID_PROPOSAL',
+              approvedProfile: updatedApproved,
+              resumeJson: updatedResume
+            };
+          }
+          const toRemove = new Set(rawToRemove.map(cleanLower));
+          updatedResume.skills = updatedResume.skills.filter(s => !toRemove.has(cleanLower(typeof s === 'object' && s ? (s.name || s.skill || '') : s)));
+          updatedApproved.skills = updatedApproved.skills.filter(s => !toRemove.has(cleanLower(typeof s === 'object' && s ? (s.name || s.skill || '') : s)));
+
+          return {
+            success: true,
+            applied: true,
+            changeId: change.id,
+            approvedProfile: updatedApproved,
+            resumeJson: updatedResume
+          };
         } else {
           const skillsToAdd = Array.isArray(change.skills) && !customNewVal
             ? change.skills
             : (typeof valueToApply === 'string' ? valueToApply.split(/[,•|]+/).map(clean).filter(s => s && !/\(\+\d+\s+more\)/i.test(s)) : []);
 
           for (const s of skillsToAdd) {
-            if (!updatedResume.skills.some(existing => cleanLower(existing) === cleanLower(s))) {
+            if (!updatedResume.skills.some(existing => cleanLower(typeof existing === 'object' && existing ? (existing.name || existing.skill || '') : existing) === cleanLower(s))) {
               updatedResume.skills.push(s);
             }
-            if (!updatedApproved.skills.some(existing => cleanLower(existing) === cleanLower(s))) {
+            if (!updatedApproved.skills.some(existing => cleanLower(typeof existing === 'object' && existing ? (existing.name || existing.skill || '') : existing) === cleanLower(s))) {
               updatedApproved.skills.push(s);
             }
           }
+          return {
+            success: true,
+            applied: true,
+            changeId: change.id,
+            approvedProfile: updatedApproved,
+            resumeJson: updatedResume
+          };
         }
-        break;
       }
     }
 
-    return { approvedProfile: updatedApproved, resumeJson: updatedResume };
+    return {
+      success: false,
+      applied: false,
+      changeId: change?.id || null,
+      error: 'Unhandled or invalid change proposal',
+      errorCode: 'INVALID_PROPOSAL',
+      approvedProfile: updatedApproved,
+      resumeJson: updatedResume
+    };
   }
 
   /**
-   * Apply all pending changes
+   * Apply all pending changes sequentially and report detailed applied vs failed counts.
    */
   function applyAllApprovedChanges(approvedProfile, resumeJson, changes, edits = {}) {
     let currentApproved = approvedProfile;
     let currentResume = resumeJson;
+    const appliedChangeIds = [];
+    const failedChanges = [];
 
     for (const change of (changes || [])) {
       const customVal = edits[change.id] || null;
       const res = applyApprovedChange(currentApproved, currentResume, change, customVal);
-      currentApproved = res.approvedProfile;
-      currentResume = res.resumeJson;
+      if (res.success && res.applied) {
+        currentApproved = res.approvedProfile;
+        currentResume = res.resumeJson;
+        appliedChangeIds.push(change.id);
+      } else {
+        failedChanges.push({
+          change,
+          diff: change,
+          result: res,
+          error: res.error,
+          errorCode: res.errorCode
+        });
+      }
     }
 
-    return { approvedProfile: currentApproved, resumeJson: currentResume };
+    return {
+      success: failedChanges.length === 0,
+      appliedCount: appliedChangeIds.length,
+      appliedChangeIds,
+      failedChanges,
+      approvedProfile: currentApproved,
+      resumeJson: currentResume
+    };
   }
 
   /**
@@ -1451,12 +1884,16 @@ const ProfileSync = (() => {
     areDurationsEqual,
     parseDateRange,
     buildNonEmptyPatch,
+    isEligibleForLinkedInDeletion,
+    resolveExperienceTarget,
     findBestExperienceIndex,
     isExperienceMatch,
     areDurationsCompatible,
     hasMeaningfulDurationEvidence,
     normalizeEducation,
     isEducationMatch,
+    resolveEducationTarget,
+    findBestEducationIndex,
     isFeedPostOrSpam,
     filterEligibleDiffs,
     generateGenerationCacheKey,

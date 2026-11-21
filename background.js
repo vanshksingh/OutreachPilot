@@ -279,14 +279,26 @@ async function handleApproveChange(payload = {}, sendResponse) {
         skills: res.resumeJson?.skills || []
       };
 
-      const { approvedProfile, resumeJson } = ProfileSync.applyApprovedChange(
+      const applyRes = ProfileSync.applyApprovedChange(
         currentApproved,
         res.resumeJson,
         change,
         customNewVal
       );
 
-      // Remove approved change from diffs
+      if (!applyRes || !applyRes.success || !applyRes.applied) {
+        sendResponse({
+          success: false,
+          error: applyRes?.error || 'Failed to apply change: target not resolved or ambiguous',
+          errorCode: applyRes?.errorCode || 'APPLY_FAILED'
+        });
+        return;
+      }
+
+      const approvedProfile = applyRes.approvedProfile;
+      const resumeJson = applyRes.resumeJson;
+
+      // Remove approved change from diffs only upon confirmed success
       const remainingDiffs = update.diffs.filter(d => d.id !== changeId);
       const storageUpdates = {
         approvedProfile,
@@ -403,27 +415,46 @@ async function handleApproveAllChanges(payload = {}, sendResponse) {
         skills: res.resumeJson?.skills || []
       };
 
-      const { approvedProfile, resumeJson } = ProfileSync.applyAllApprovedChanges(
+      const applyAllRes = ProfileSync.applyAllApprovedChanges(
         currentApproved,
         res.resumeJson,
         eligibleDiffs,
         edits
       );
 
+      const approvedProfile = applyAllRes.approvedProfile;
+      const resumeJson = applyAllRes.resumeJson;
+      const appliedSet = new Set(applyAllRes.appliedChangeIds || []);
+
+      // Keep failed proposals pending; only remove successfully applied proposals
+      const remainingDiffs = update.diffs.filter(d => !appliedSet.has(d.id));
+
       const storageUpdates = {
         approvedProfile,
         resumeJson,
         userName: approvedProfile.userName || approvedProfile.name || res.userName || '',
-        userBio: approvedProfile.userBio || approvedProfile.about || res.userBio || '',
-        savedProfileHash: update.newHash,
-        pendingProfileUpdate: null
+        userBio: approvedProfile.userBio || approvedProfile.about || res.userBio || ''
       };
 
-      chrome.action.setBadgeText({ text: '' });
+      if (remainingDiffs.length > 0) {
+        storageUpdates.pendingProfileUpdate = {
+          ...update,
+          diffs: remainingDiffs
+        };
+        chrome.action.setBadgeText({ text: String(remainingDiffs.length) });
+      } else {
+        storageUpdates.pendingProfileUpdate = null;
+        storageUpdates.savedProfileHash = update.newHash;
+        chrome.action.setBadgeText({ text: '' });
+      }
 
       await new Promise(r => chrome.storage.local.set(storageUpdates, r));
       sendResponse({
         success: true,
+        appliedCount: applyAllRes.appliedCount || 0,
+        failedCount: (applyAllRes.failedChanges || []).length,
+        failedChanges: applyAllRes.failedChanges || [],
+        remainingCount: remainingDiffs.length,
         approvedProfile,
         resumeJson
       });
@@ -493,9 +524,13 @@ async function handleSaveProfileBackground(payload = {}, sendResponse) {
         updates.savedProfileHash = await ProfileSync.calculateProfessionalFingerprint(approvedProfile);
       }
 
-      // Reconcile pending changes against the newly approved profile
+      // Reconcile pending changes against the newly approved profile only if observed profile is fresh (< 24 hours old)
       const observed = stored.observedProfile || stored.selfProfileData || null;
-      if (observed && (observed.name || observed.headline)) {
+      const observedTime = observed ? (observed.timestamp || observed.observedAt || 0) : 0;
+      const MAX_OBSERVED_AGE_MS = 24 * 60 * 60 * 1000;
+      const isFresh = observedTime > 0 && (Date.now() - observedTime < MAX_OBSERVED_AGE_MS);
+
+      if (observed && isFresh && (observed.name || observed.headline)) {
         const rawDiffs = ProfileSync.computeProfileDiff(approvedProfile, observed, {
           sectionMeta: observed.sectionMeta || {},
           dismissedChanges: stored.dismissedChanges || {}
@@ -583,9 +618,13 @@ async function handleSaveResumeBackground(payload = {}, sendResponse) {
         updates.savedProfileHash = await ProfileSync.calculateProfessionalFingerprint(approvedProfile);
       }
 
-      // Reconcile pending changes against the newly approved profile
+      // Reconcile pending changes against the newly approved profile only if observed profile is fresh (< 24 hours old)
       const observed = stored.observedProfile || stored.selfProfileData || null;
-      if (observed && (observed.name || observed.headline)) {
+      const observedTime = observed ? (observed.timestamp || observed.observedAt || 0) : 0;
+      const MAX_OBSERVED_AGE_MS = 24 * 60 * 60 * 1000;
+      const isFresh = observedTime > 0 && (Date.now() - observedTime < MAX_OBSERVED_AGE_MS);
+
+      if (observed && isFresh && (observed.name || observed.headline)) {
         const rawDiffs = ProfileSync.computeProfileDiff(approvedProfile, observed, {
           sectionMeta: observed.sectionMeta || {},
           dismissedChanges: stored.dismissedChanges || {}
