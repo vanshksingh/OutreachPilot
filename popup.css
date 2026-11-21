@@ -184,31 +184,32 @@
   --shadow: 0 4px 12px rgba(36, 21, 62, 0.08);
 }
 
-/* ── Ember Theme (Deep Warm Obsidian with Fiery Ember Accent) ─────────────── */
-[data-theme="ember"] {
-  --bg: #0C0A09;
-  --surface: #181615;
-  --surface-2: #23211F;
-  --surface-hover: #2E2B28;
-  --border: rgba(255, 255, 255, 0.09);
-  --border-focus: #F97316;
-  --text: #FAFAF9;
-  --text-2: #A8A29E;
-  --text-3: #78716C;
-  --primary: #F97316;
-  --primary-subtle: #FDBA74;
-  --primary-bg: rgba(249, 115, 22, 0.16);
-  --primary-text: #FB923C;
-  --success: #34D399;
-  --success-bg: rgba(52, 211, 153, 0.16);
-  --warning: #FBBF24;
-  --warning-bg: rgba(251, 191, 36, 0.16);
-  --error: #F87171;
-  --error-bg: rgba(248, 113, 113, 0.16);
-  --high-value-bg: rgba(249, 115, 22, 0.22);
-  --high-value-text: #FED7AA;
-  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.5);
-  --shadow: 0 4px 16px rgba(0, 0, 0, 0.7);
+/* ── Bubblegum Theme (Pastel Pop & Sweet Candy Pink - in place of Ember) ── */
+[data-theme="ember"],
+[data-theme="bubblegum"] {
+  --bg: #FDF2F8;
+  --surface: #FFFFFF;
+  --surface-2: #FCE7F3;
+  --surface-hover: #FBCFE8;
+  --border: #F9A8D4;
+  --border-focus: #EC4899;
+  --text: #2A0826;
+  --text-2: #701A75;
+  --text-3: #9D174D;
+  --primary: #EC4899;
+  --primary-subtle: #F472B6;
+  --primary-bg: #FCE7F3;
+  --primary-text: #BE185D;
+  --success: #10B981;
+  --success-bg: #ECFDF5;
+  --warning: #F59E0B;
+  --warning-bg: #FEF3C7;
+  --error: #EF4444;
+  --error-bg: #FEE2E2;
+  --high-value-bg: #FDF2F8;
+  --high-value-text: #BE185D;
+  --shadow-sm: 0 1px 3px rgba(236, 72, 153, 0.08);
+  --shadow: 0 4px 14px rgba(236, 72, 153, 0.12);
 }
 
 /* ── Midnight Theme (Deep Navy/Black with Cool Cyan/Blue Accent) ───────────── */
@@ -301,8 +302,19 @@
 [data-theme="ember"] .resume-tab-btn,
 [data-theme="ember"] .empty-hint,
 [data-theme="ember"] .goal-desc-hint,
-[data-theme="ember"] .theme-group-header {
-  color: #A8A29E;
+[data-theme="ember"] .theme-group-header,
+[data-theme="bubblegum"] .group-title,
+[data-theme="bubblegum"] .field-label,
+[data-theme="bubblegum"] .engine-desc,
+[data-theme="bubblegum"] .char-count,
+[data-theme="bubblegum"] .profile-company,
+[data-theme="bubblegum"] .diff-card-desc,
+[data-theme="bubblegum"] .license-key-desc,
+[data-theme="bubblegum"] .resume-tab-btn,
+[data-theme="bubblegum"] .empty-hint,
+[data-theme="bubblegum"] .goal-desc-hint,
+[data-theme="bubblegum"] .theme-group-header {
+  color: #701A75;
 }
 
 [data-theme="midnight"] .settings-field-hint,
@@ -310,8 +322,9 @@
   color: #CBD5E1;
 }
 
-[data-theme="ember"] .settings-field-hint {
-  color: #D6D3D1;
+[data-theme="ember"] .settings-field-hint,
+[data-theme="bubblegum"] .settings-field-hint {
+  color: #9D174D;
 }
 
 [data-theme="midnight"] .diff-item-val,
@@ -320,12 +333,6 @@
 [data-theme="midnight"] .field-textarea,
 [data-theme="midnight"] .message-textarea,
 [data-theme="midnight"] .resume-tab-btn.active,
-[data-theme="ember"] .diff-item-val,
-[data-theme="ember"] .goal-btn:not(.active),
-[data-theme="ember"] .field-input,
-[data-theme="ember"] .field-textarea,
-[data-theme="ember"] .message-textarea,
-[data-theme="ember"] .resume-tab-btn.active,
 [data-theme="graphite"] .diff-item-val,
 [data-theme="graphite"] .goal-btn:not(.active),
 [data-theme="graphite"] .field-input,
@@ -335,15 +342,31 @@
   color: #F8FAFC;
 }
 
+[data-theme="ember"] .diff-item-val,
+[data-theme="ember"] .goal-btn:not(.active),
+[data-theme="ember"] .field-input,
+[data-theme="ember"] .field-textarea,
+[data-theme="ember"] .message-textarea,
+[data-theme="ember"] .resume-tab-btn.active,
+[data-theme="bubblegum"] .diff-item-val,
+[data-theme="bubblegum"] .goal-btn:not(.active),
+[data-theme="bubblegum"] .field-input,
+[data-theme="bubblegum"] .field-textarea,
+[data-theme="bubblegum"] .message-textarea,
+[data-theme="bubblegum"] .resume-tab-btn.active {
+  color: #2A0826;
+}
+
 [data-theme="midnight"] .privacy-card,
 [data-theme="graphite"] .privacy-card {
   background: rgba(31, 41, 55, 0.6);
   border-color: rgba(255, 255, 255, 0.12);
 }
 
-[data-theme="ember"] .privacy-card {
-  background: rgba(24, 22, 21, 0.65);
-  border-color: rgba(255, 255, 255, 0.10);
+[data-theme="ember"] .privacy-card,
+[data-theme="bubblegum"] .privacy-card {
+  background: rgba(252, 231, 243, 0.7);
+  border-color: rgba(244, 114, 182, 0.4);
 }
 
 html,
