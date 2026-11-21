@@ -1508,6 +1508,34 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
       assert.match(valFn, /const activeEngine = currentEngineMode \|\| 'free';/);
       assert.match(valFn, /updateHeaderStatusBadge\(activeEngine\);/);
     });
+
+    it('enforces compact Generated Outreach header layout on a single row with informational char count and WebLLM button', () => {
+      const fs = require('fs');
+      const path = require('path');
+      const html = fs.readFileSync(path.join(__dirname, '../popup.html'), 'utf8');
+      const css = fs.readFileSync(path.join(__dirname, '../popup.css'), 'utf8');
+      const js = fs.readFileSync(path.join(__dirname, '../popup.js'), 'utf8');
+
+      // 1. HTML structure check
+      assert.match(html, /<div class="message-toolbar">[\s\S]*?<div class="message-title-group">[\s\S]*?<span class="message-title-label">Generated Outreach<\/span>[\s\S]*?<span class="char-count" id="char-count">0 chars<\/span>/);
+      assert.match(html, /<div class="message-toolbar-actions">[\s\S]*?<button[^>]*id="enrich-btn"[\s\S]*?<span id="enrich-btn-label">WebLLM<\/span>[\s\S]*?<button[^>]*id="copy-btn"/);
+
+      // WebLLM microchip icon check in enrich-btn
+      assert.match(html, /<button[^>]*id="enrich-btn"[^>]*>[\s\S]*?<svg class="deep-btn-icon"[\s\S]*?<rect x="4" y="4" width="16" height="16" rx="2">/);
+
+      // 2. CSS single horizontal line check
+      assert.match(css, /\.message-toolbar[^{]*\{[^}]*flex-wrap:\s*nowrap;/);
+      assert.match(css, /\.message-title-group[^{]*\{[^}]*white-space:\s*nowrap;/);
+      assert.match(css, /\.message-toolbar-actions[^{]*\{[^}]*white-space:\s*nowrap;/);
+
+      // 3. JS character count purely informational (no /200 or warning colors)
+      const updateCharFn = js.slice(js.indexOf('function updateCharCount()'), js.indexOf('let copyBtnTimer'));
+      assert.doesNotMatch(updateCharFn, /\/200/);
+      assert.match(updateCharFn, /countEl\.textContent\s*=\s*`\$\{len\}\s*chars`;/);
+
+      // 4. JS Deep Mode label logic
+      assert.match(js, /enrichLabel\.textContent = config\.provider === 'claude' \? 'Claude' : 'WebLLM';/);
+    });
   });
 
 });

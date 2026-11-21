@@ -1079,6 +1079,13 @@ body.has-message .app {
   white-space: nowrap;
 }
 
+.deep-btn-icon,
+.copy-svg,
+.check-svg {
+  flex-shrink: 0;
+  display: block;
+}
+
 .deep-mode-btn,
 .btn-deep-mode {
   display: inline-flex;

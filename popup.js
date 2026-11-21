@@ -656,12 +656,8 @@ async function handleQuickGenerate() {
           textarea.scrollTop = textarea.scrollHeight;
         }
         if (charCount) {
-          charCount.textContent = isConnectionNote ? `${accumulated.length}/200 chars` : `${accumulated.length} chars`;
-          if (isConnectionNote && accumulated.length > 200) {
-            charCount.style.color = 'var(--status-error-text, #ef4444)';
-          } else {
-            charCount.style.color = '';
-          }
+          charCount.textContent = `${accumulated.length} chars`;
+          charCount.style.color = '';
         }
       }
     });
@@ -802,7 +798,7 @@ function updateDeepButtonVisibility() {
     if (enrichSpinner) enrichSpinner.classList.add('hidden');
     if (enrichIcon) enrichIcon.classList.remove('hidden');
     if (enrichLabel) {
-      enrichLabel.textContent = config.label;
+      enrichLabel.textContent = config.provider === 'claude' ? 'Claude' : 'WebLLM';
     }
     enrichBtn.title = `Upgrade draft with ${config.provider === 'claude' ? 'Claude' : 'WebLLM'}`;
   }
@@ -877,12 +873,8 @@ async function handleDeepUpgrade() {
         }
         const charCount = document.getElementById('char-count');
         if (charCount) {
-          charCount.textContent = isConnectionNote ? `${accumulated.length}/200 chars` : `${accumulated.length} chars`;
-          if (isConnectionNote && accumulated.length > 200) {
-            charCount.style.color = 'var(--status-error-text, #ef4444)';
-          } else {
-            charCount.style.color = '';
-          }
+          charCount.textContent = `${accumulated.length} chars`;
+          charCount.style.color = '';
         }
       }
     });
@@ -2665,25 +2657,9 @@ function updateCharCount() {
   const len = msgEl ? msgEl.value.length : 0;
   if (!countEl) return;
 
-  const isConnectionNote = Boolean(
-    currentProfile && 
-    (currentProfile.hasConnectButton || currentProfile.connectionStatus === 'not_connected' || currentProfile.connectionStatus === '2nd' || currentProfile.connectionStatus === '3rd')
-  );
-
-  if (isConnectionNote) {
-    countEl.textContent = `${len}/200 chars`;
-    if (len > 200) {
-      countEl.style.color = 'var(--status-error-text, #ef4444)';
-      countEl.title = 'LinkedIn connection requests have a strict 200-character limit';
-    } else {
-      countEl.style.color = '';
-      countEl.title = 'Connection request character limit (200)';
-    }
-  } else {
-    countEl.textContent = `${len} chars`;
-    countEl.style.color = '';
-    countEl.title = '';
-  }
+  countEl.textContent = `${len} chars`;
+  countEl.style.color = '';
+  countEl.title = '';
 }
 
 let copyBtnTimer = null;
