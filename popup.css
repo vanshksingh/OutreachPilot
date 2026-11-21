@@ -2709,8 +2709,8 @@ body.has-message .app {
   background-repeat: no-repeat;
   opacity: 1;
   pointer-events: none;
-  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0.75) 50%, rgba(0, 0, 0, 0) 100%);
-  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0.75) 50%, rgba(0, 0, 0, 0) 100%);
+  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 85%, rgba(0, 0, 0, 0) 100%);
+  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 85%, rgba(0, 0, 0, 0) 100%);
   z-index: 0;
 }
 
@@ -2718,6 +2718,97 @@ body.has-message .app {
 .contact-card.has-banner .history-badges-row {
   position: relative;
   z-index: 1;
+}
+
+/* ── Context-Dependent Text Contrast on Banner ────────────────────────────── */
+.contact-card.has-banner .contact-name-link,
+.contact-card.has-banner .contact-name-static {
+  font-weight: 700;
+  color: var(--text);
+  text-shadow: 0 1px 2px var(--surface), 0 0 5px var(--surface);
+}
+
+.contact-card.has-banner .contact-name-link:hover {
+  color: var(--primary);
+  text-shadow: 0 1px 2px var(--surface), 0 0 5px var(--surface);
+}
+
+.contact-card.has-banner .contact-meta {
+  color: var(--text-2);
+  font-weight: 500;
+  text-shadow: 0 1px 2px var(--surface), 0 0 4px var(--surface);
+}
+
+.contact-card.has-banner .btn-copy-history {
+  background: var(--surface);
+  border-color: var(--border-focus);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
+}
+
+/* Context: Dark Banner Detected */
+.contact-card.has-banner.banner-dark .contact-name-link,
+.contact-card.has-banner.banner-dark .contact-name-static {
+  color: #FFFFFF !important;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95), 0 0 6px rgba(0, 0, 0, 0.85);
+}
+
+.contact-card.has-banner.banner-dark .contact-name-link:hover {
+  color: #7DD3FC !important;
+}
+
+.contact-card.has-banner.banner-dark .contact-meta {
+  color: rgba(255, 255, 255, 0.92) !important;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95), 0 0 5px rgba(0, 0, 0, 0.85);
+}
+
+.contact-card.has-banner.banner-dark .btn-copy-history {
+  background: rgba(17, 24, 39, 0.85) !important;
+  color: #FFFFFF !important;
+  border-color: rgba(255, 255, 255, 0.35) !important;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+/* Context: Light Banner Detected */
+.contact-card.has-banner.banner-light .contact-name-link,
+.contact-card.has-banner.banner-light .contact-name-static {
+  color: #0F172A !important;
+  text-shadow: 0 1px 2px rgba(255, 255, 255, 0.95), 0 0 5px rgba(255, 255, 255, 0.9);
+}
+
+.contact-card.has-banner.banner-light .contact-name-link:hover {
+  color: #0284C7 !important;
+}
+
+.contact-card.has-banner.banner-light .contact-meta {
+  color: #334155 !important;
+  text-shadow: 0 1px 2px rgba(255, 255, 255, 0.95), 0 0 4px rgba(255, 255, 255, 0.9);
+}
+
+.contact-card.has-banner.banner-light .btn-copy-history {
+  background: rgba(255, 255, 255, 0.92) !important;
+  color: #0F172A !important;
+  border-color: rgba(0, 0, 0, 0.18) !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
+/* Context: Dark Theme Fallback */
+[data-theme="slate"] .contact-card.has-banner:not(.banner-light) .contact-name-link,
+[data-theme="slate"] .contact-card.has-banner:not(.banner-light) .contact-name-static,
+[data-theme="midnight"] .contact-card.has-banner:not(.banner-light) .contact-name-link,
+[data-theme="midnight"] .contact-card.has-banner:not(.banner-light) .contact-name-static,
+[data-theme="graphite"] .contact-card.has-banner:not(.banner-light) .contact-name-link,
+[data-theme="graphite"] .contact-card.has-banner:not(.banner-light) .contact-name-static,
+[data-theme="ember"] .contact-card.has-banner:not(.banner-light) .contact-name-link,
+[data-theme="ember"] .contact-card.has-banner:not(.banner-light) .contact-name-static {
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95), 0 0 6px rgba(0, 0, 0, 0.85);
+}
+
+[data-theme="slate"] .contact-card.has-banner:not(.banner-light) .contact-meta,
+[data-theme="midnight"] .contact-card.has-banner:not(.banner-light) .contact-meta,
+[data-theme="graphite"] .contact-card.has-banner:not(.banner-light) .contact-meta,
+[data-theme="ember"] .contact-card.has-banner:not(.banner-light) .contact-meta {
+  color: var(--text-2);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95), 0 0 5px rgba(0, 0, 0, 0.85);
 }
 
 .contact-header {
@@ -2799,7 +2890,7 @@ body.has-message .app {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-weight: 600;
+  font-weight: 700;
   font-size: 11.5px;
   color: var(--text);
   text-decoration: none;
@@ -2820,7 +2911,7 @@ body.has-message .app {
 }
 
 .contact-name-static {
-  font-weight: 600;
+  font-weight: 700;
   font-size: 11.5px;
   color: var(--text);
   white-space: nowrap;

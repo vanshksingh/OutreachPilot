@@ -1582,8 +1582,15 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
       // 3. CSS defines banner backdrop styling and text contrast preservation
       assert.match(css, /\.contact-banner-backdrop\s*\{[^}]*position:\s*absolute/);
       assert.match(css, /\.contact-banner-backdrop\s*\{[^}]*opacity:\s*1/);
+      assert.match(css, /\.contact-banner-backdrop\s*\{[^}]*mask-image:[^}]*85%/);
       assert.match(css, /\.contact-card\.has-banner \.contact-header/);
       assert.match(css, /\.contact-card\.has-banner \.history-badges-row/);
+      assert.match(css, /\.contact-card\.has-banner \.contact-name-link/);
+      assert.match(css, /\.contact-card\.has-banner\.banner-dark/);
+      assert.match(css, /\.contact-card\.has-banner\.banner-light/);
+      assert.match(css, /\.contact-name-link\s*\{[^}]*font-weight:\s*700/);
+      assert.match(css, /\.contact-name-static\s*\{[^}]*font-weight:\s*700/);
+      assert.match(js, /detectImageBrightness/);
 
       // 4. Profile sync excludes bannerUrl from fingerprinting
       assert.match(sync, /'bannerUrl'/, 'profileSync.js excludedKeys must include bannerUrl');
