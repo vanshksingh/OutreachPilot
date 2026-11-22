@@ -154,6 +154,25 @@ const AiEngine = (() => {
     return hasAddLinkRequest(text);
   }
 
+  function stripLinkDirectives(text = '') {
+    if (!text || typeof text !== 'string') return '';
+    let cleaned = text;
+
+    // Strip full URLs if present
+    cleaned = cleaned.replace(/https?:\/\/[^\s),]+/gi, '');
+
+    // Strip directive phrases like "add link", "please add resume", "include link", "remove link", "no link", "with resume"
+    cleaned = cleaned.replace(/\b(?:please\s+)?(?:add|include|attach|share|with|send|provide|mention|drop|put|remove|omit|exclude|delete|skip|hide)\s+(?:my\s+|the\s+|a\s+)?(?:resume|resumes|cv|site|website|portfolio|links?|urls?)(?:\s+link)?\b/gi, '');
+    cleaned = cleaned.replace(/\b(?:resume|portfolio|website|site|links?|urls?)\s+(?:links?|urls?|removed?|excluded?|omitted?|off|out)\b/gi, '');
+    cleaned = cleaned.replace(/\b(?:no\s+(?:links?|resume|site|website|portfolio|cv|url))\b/gi, '');
+    cleaned = cleaned.replace(/\b(?:and|also|with|plus)\s*$/gi, '');
+    cleaned = cleaned.replace(/^\s*(?:and|also|with|plus)\s*/gi, '');
+
+    // Clean trailing punctuation and spaces
+    cleaned = cleaned.replace(/^[:\s,-]+|[:\s,-]+$/g, '').trim();
+    return cleaned;
+  }
+
   function resolveOutreachLink({ user = {}, extraContext = '', customPrompt = '', messageType = '', resumeLink = '' } = {}) {
     const userWantsRemoval = hasRemoveLinkRequest(extraContext) || hasRemoveLinkRequest(customPrompt);
     const userWantsAddition = hasAddLinkRequest(extraContext) || hasAddLinkRequest(customPrompt);
@@ -196,6 +215,7 @@ const AiEngine = (() => {
     const linkMeta = resolveOutreachLink({ user, extraContext, customPrompt, messageType, resumeLink });
     const wantsResume = linkMeta.wantsLink;
     const isValidResumeUrl = linkMeta.isValidUrl;
+    const cleanExtra = stripLinkDirectives(extraContext);
     const uResume = linkMeta.effectiveUrl;
 
     let roleStr = '';
@@ -232,8 +252,8 @@ const AiEngine = (() => {
     }
 
     const co = pCompany || 'your company';
-    const jobId = extractJobId(extraContext || customPrompt);
-    const isOnlyJobId = /^(?:(?:please\s+)?(?:add|include|mention|put|use|focus\s+on)\s+)?(?:job\s*(?:id|req)?[:\s#]*|req[:\s#]*|#)\s*[A-Za-z0-9_-]+$/i.test((extraContext || '').trim());
+    const jobId = extractJobId(cleanExtra || customPrompt);
+    const isOnlyJobId = /^(?:(?:please\s+)?(?:add|include|mention|put|use|focus\s+on)\s+)?(?:job\s*(?:id|req)?[:\s#]*|req[:\s#]*|#)\s*[A-Za-z0-9_-]+$/i.test(cleanExtra.trim());
 
     let goalSpec = '';
     let resumeInstruction = '';
@@ -327,7 +347,7 @@ const AiEngine = (() => {
       linkMeta.userWantsRemoval
         ? '- DO NOT include any links, URLs, website, portfolio, or resume link. The user has explicitly requested to omit all links.'
         : '',
-      extraContext ? `- MANDATORY USER INSTRUCTION: Incorporate the following user instruction into the message: "${extraContext}". If a specific Job ID (e.g. ${jobId || 'ID'}) or focus is provided, you MUST explicitly reference it in the message body.` : '',
+      cleanExtra ? `- MANDATORY USER INSTRUCTION: Incorporate the following user instruction into the message: "${cleanExtra}". If a specific Job ID (e.g. ${jobId || 'ID'}) or focus is provided, you MUST explicitly reference it in the message body.` : '',
       customPrompt ? `- CUSTOM PERSONA & DIRECTIVES: Incorporate this guidance naturally into the message flow: "${customPrompt}" (weave it naturally; do NOT output this instruction verbatim, and NEVER start with "I am [Name]" or "I am focusing on [instruction]").` : '',
       isConn ? 'Return ONLY the ready-to-send very short connection note.' : 'Return ONLY the ready-to-send direct message.'
     ].filter(Boolean).join('\n');
@@ -352,7 +372,8 @@ const AiEngine = (() => {
     const uResumeLink = linkMeta.effectiveUrl;
     const wantsResume = linkMeta.wantsLink;
 
-    const jobId = extractJobId(extraContext || customPrompt);
+    const cleanExtra = stripLinkDirectives(extraContext);
+    const jobId = extractJobId(cleanExtra || customPrompt);
 
     let goalLabel = messageType || 'Networking';
     let goalInstruction = isConn
@@ -386,10 +407,10 @@ const AiEngine = (() => {
     }
 
     let extraLine = '';
-    if (extraContext && !extraContext.startsWith('Role:') && !extraContext.startsWith('Organization:')) {
-      extraLine = /job|role|opening|position|req|id|#\d+/i.test(extraContext)
-        ? `User Target Role / Job ID (MUST be mentioned): ${extraContext}`
-        : `User Context / Instruction (MUST be incorporated): ${extraContext}`;
+    if (cleanExtra && !cleanExtra.startsWith('Role:') && !cleanExtra.startsWith('Organization:')) {
+      extraLine = /job|role|opening|position|req|id|#\d+/i.test(cleanExtra)
+        ? `User Target Role / Job ID (MUST be mentioned): ${cleanExtra}`
+        : `User Context / Instruction (MUST be incorporated): ${cleanExtra}`;
     }
 
     const taskInstruction = isConn
@@ -888,6 +909,9 @@ const AiEngine = (() => {
     // Strip any remaining unreplaced bracket placeholders like [Something]
     cleaned = cleaned.replace(/\[[A-Za-z\s_-]+\]/g, '');
 
+    // Normalize markdown links [label](https://...) or [https://...](https://...) to plain URL
+    cleaned = cleaned.replace(/\[[^\]]*\]\((https?:\/\/[^\s)]+)\)/gi, '$1');
+
     // Strip leading code fences & preambles (e.g., "Here is a message:", "Sure! Here is...", "Subject: ...")
     cleaned = cleaned.replace(/^```(?:markdown|text)?\s*/i, '');
     cleaned = cleaned.replace(/^(?:Here (?:is|are)[^:\n]*:?\s*)+/i, '');
@@ -1008,6 +1032,12 @@ const AiEngine = (() => {
     cleaned = cleaned.replace(/(?:^|\n|[.!?]\s+)Sentence\s+\d+:\s*[^.!?\n]*[.!?]?/gim, '. ');
     cleaned = cleaned.replace(/(?:^|\n|[.!?]\s+)Start\s+directly\s+with\s*[^.!?\n]*[.!?]?/gim, '. ');
 
+    // Strip leaked "Add link: https://..." or "Link: https://..." artifacts and convert cleanly
+    cleaned = cleaned.replace(/(?:^|\n|[.!?]\s+)(?:Add\s+(?:link|resume|site|portfolio|url)|Include\s+(?:link|resume|site|portfolio)|Link|Resume|Portfolio|Site|Url):\s*(https?:\/\/\S+)/gi, (match, url) => {
+      const isConn = resolveIsConnectionNote(context.isConnectionNote, context.prospect);
+      return isConn ? `\n\nBackground: ${url}` : `\n\nFeel free to review my background here: ${url}`;
+    });
+
     // Strip ungrammatical 'work as your team' artifacts
     cleaned = cleaned.replace(/(?:^|\n|[.!?]\s+)I noticed your work as your team[.!?,]?\s*/gim, '. ');
 
@@ -1077,7 +1107,7 @@ const AiEngine = (() => {
         cleaned = cleaned.replace(/https?:\/\/\S+/gi, '');
         cleaned = cleaned.replace(/\bwww\.[a-z0-9_-]+\.[a-z0-9_.~!$&'()*+,;=:@%/-]+/gi, '');
         cleaned = cleaned.replace(/(?:^|\n|[.!?]\s+)Background:\s*(?=[.!?,]|\n|$)/gim, '. ');
-      } else if (linkMeta.wantsLink && linkMeta.isValidUrl && !cleaned.includes(linkMeta.effectiveUrl)) {
+      } else if (linkMeta.wantsLink && linkMeta.isValidUrl && !cleaned.toLowerCase().includes(linkMeta.effectiveUrl.toLowerCase())) {
         const resumeValToUse = linkMeta.effectiveUrl;
         const partsWithResume = parseMessageComponents(cleaned, senderVal);
         const resumeLine = isConn
@@ -1099,6 +1129,19 @@ const AiEngine = (() => {
           cleaned = `${cleaned}\n\n${resumeLine}`;
         }
       }
+
+      // Deduplicate any repeated URLs in the output so no link appears more than once
+      const seenUrls = new Set();
+      cleaned = cleaned.replace(/https?:\/\/[^\s<>"'()[\]{}]+/gi, (urlMatch) => {
+        const trimmed = urlMatch.replace(/[,.;:]+$/, '');
+        const norm = trimmed.toLowerCase();
+        if (seenUrls.has(norm)) {
+          return ''; // Strip duplicate occurrence
+        }
+        seenUrls.add(norm);
+        return urlMatch;
+      });
+      cleaned = cleaned.replace(/(?:^|\n|[.!?]\s+)(?:Background|Feel free to review my background here):\s*(?=[.!?,\n]|$)/gim, '\n');
 
       // Explicit Job ID guarantee in sanitized response if model omitted it
       const targetJobId = extractJobId(context.extraContext || context.customPrompt);
@@ -1324,9 +1367,10 @@ const AiEngine = (() => {
 
     // Extra Context / Job ID Line
     let ctxLine = '';
-    const jobId = extractJobId(extraContext || customPrompt);
-    const cleanCtx = (extraContext && !extraContext.startsWith('Role:') && !extraContext.startsWith('Organization:'))
-      ? extraContext.replace(/^(?:please\s+)?(?:add|include|mention|put|use|focus\s+on)\s+/i, '').trim()
+    const cleanExtra = stripLinkDirectives(extraContext);
+    const jobId = extractJobId(cleanExtra || customPrompt);
+    const cleanCtx = (cleanExtra && !cleanExtra.startsWith('Role:') && !cleanExtra.startsWith('Organization:'))
+      ? cleanExtra.replace(/^(?:please\s+)?(?:add|include|mention|put|use|focus\s+on)\s+/i, '').trim()
       : '';
     if (cleanCtx) {
       const isOnlyJobId = /^(?:job\s*(?:id|req)?[:\s#]*|req[:\s#]*|#)\s*[A-Za-z0-9_-]+$/i.test(cleanCtx);
@@ -2665,6 +2709,7 @@ const AiEngine = (() => {
     const isJobOrReferral = mType.includes('job') || mType.includes('referral');
     const wantsResume = linkMeta.wantsLink;
     const isValidResumeUrl = linkMeta.isValidUrl;
+    const cleanExtra = stripLinkDirectives(extraContext);
 
     // Extract all relevant context hooks (not just topHooks[0])
     const allHooks = buildHooks(p, 5);
@@ -2750,7 +2795,7 @@ const AiEngine = (() => {
       (wantsResume && isValidResumeUrl) ? `- MANDATORY RESUME REQUIREMENT: Explicitly include sender portfolio/resume link (${uResume}) in the message body.` : '',
       '',
       `OUTREACH GOAL: ${messageType || 'Networking'}`,
-      extraContext ? `SPECIFIC FOCUS / JOB ID: ${extraContext}` : '',
+      cleanExtra ? `SPECIFIC FOCUS / JOB ID: ${cleanExtra}` : '',
       customPrompt ? `CUSTOM PERSONA INSTRUCTIONS: ${customPrompt}` : ''
     ];
 

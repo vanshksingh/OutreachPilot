@@ -3095,6 +3095,93 @@ VANSH KUMAR SINGH`;
       assert.match(freeCustomSite, /https:\/\/vansh\.me\/portfolio/);
     });
 
+    it('never duplicates links on "add link" and normalizes markdown links/Add link prefixes', () => {
+      const p = { firstName: 'Brendan', name: 'Brendan Eich', currentCompany: 'Brave', currentTitle: 'CEO' };
+      const u = {
+        userName: 'Vansh Kumar Singh',
+        resumeLink: 'https://drive.google.com/file/d/1IriGt_ABJsc2pkRc8Mnnc9eCmYz9-bZQ/view?usp=share_link'
+      };
+
+      // 1. Prompts should strip the "add link" directive from content/topic instructions
+      const sysPrompt = AiEngine.buildSystemPrompt({
+        prospect: p,
+        user: u,
+        messageType: 'Job Opp',
+        extraContext: 'add link',
+        isConnectionNote: false
+      });
+      assert.doesNotMatch(sysPrompt, /Incorporate the following user instruction into the message: "add link"/i);
+      assert.match(sysPrompt, /Feel free to review my background here:/);
+
+      const userPrompt = AiEngine.buildUserPrompt({
+        prospect: p,
+        user: u,
+        messageType: 'Job Opp',
+        extraContext: 'add link',
+        isConnectionNote: false
+      });
+      assert.doesNotMatch(userPrompt, /User Target Role \/ Job ID.*add link/i);
+      assert.doesNotMatch(userPrompt, /User Context \/ Instruction.*add link/i);
+
+      // 2. Free mode should include link exactly once and not say "Specifically regarding link"
+      const freeMsg = AiEngine.generateLocalFree({
+        prospect: p,
+        user: u,
+        messageType: 'Job Opp',
+        extraContext: 'add link',
+        isConnectionNote: false
+      });
+      assert.doesNotMatch(freeMsg, /Specifically regarding link/i);
+      const freeLinkCount = (freeMsg.match(/https?:\/\/[^\s]+/g) || []).length;
+      assert.strictEqual(freeLinkCount, 1, 'Link must only appear once in Free output');
+
+      // 3. Raw output with markdown duplicate [url](url) and "Add link:" prefix
+      const rawModelOutput = `Hi Brendan,
+
+I came across your profile and wanted to reach out about potential openings at your company. My work focuses on cutting-edge technology, specifically AI/ML applications for enhancing user experience in tech products.
+
+Add link: [https://drive.google.com/file/d/1IriGt_ABJsc2pkRc8Mnnc9eCmYz9-bZQ/view?usp=share_link](https://drive.google.com/file/d/1IriGt_ABJsc2pkRc8Mnnc9eCmYz9-bZQ/view?usp=share_link)
+
+Would love to have a brief conversation regarding these opportunities.
+
+Regards,
+Vansh Kumar Singh`;
+
+      const sanitized = AiEngine.sanitizeOutreach(rawModelOutput, {
+        prospect: p,
+        user: u,
+        messageType: 'Job Opp',
+        extraContext: 'add link',
+        isConnectionNote: false
+      });
+
+      assert.doesNotMatch(sanitized, /Add link:/i, 'Must remove raw "Add link:" prefix');
+      assert.doesNotMatch(sanitized, /\[https?:\/\//, 'Must remove markdown link bracket duplication');
+      assert.match(sanitized, /Feel free to review my background here: https:\/\/drive\.google\.com/);
+      const sanitizedLinkCount = (sanitized.match(/https?:\/\/[^\s]+/g) || []).length;
+      assert.strictEqual(sanitizedLinkCount, 1, 'Sanitized outreach must contain link exactly once');
+
+      // 4. Raw output that duplicates URL in body and background
+      const rawWithDoubleUrl = `Hi Brendan,
+
+I noticed your work at Brave. Please check https://drive.google.com/file/d/1IriGt_ABJsc2pkRc8Mnnc9eCmYz9-bZQ/view?usp=share_link.
+
+Background: https://drive.google.com/file/d/1IriGt_ABJsc2pkRc8Mnnc9eCmYz9-bZQ/view?usp=share_link
+
+Regards,
+Vansh Kumar Singh`;
+
+      const sanitizedDedupe = AiEngine.sanitizeOutreach(rawWithDoubleUrl, {
+        prospect: p,
+        user: u,
+        messageType: 'Job Opp',
+        extraContext: 'add link',
+        isConnectionNote: false
+      });
+      const dedupeLinkCount = (sanitizedDedupe.match(/https?:\/\/[^\s]+/g) || []).length;
+      assert.strictEqual(dedupeLinkCount, 1, 'Deduplicator must ensure URL appears strictly once');
+    });
+
   });
 
 });
