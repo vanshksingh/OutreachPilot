@@ -696,17 +696,19 @@ body.has-message .app {
 /* ── Equal Width Front Goal Buttons (Supports Default + Custom Goals) ─────── */
 .goal-row {
   display: flex;
-  gap: 5px;
-  margin-bottom: 9px;
-  width: 100%;
   flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+  width: 100%;
 }
 
 .goal-btn {
-  flex: 1 1 calc(25% - 5px);
-  min-width: 68px;
-  max-width: 100%;
-  padding: 6px 3px;
+  flex: 0 1 calc(25% - 6px);
+  min-width: 76px;
+  max-width: 116px;
+  padding: 6px 6px;
   font-size: 11px;
   font-weight: 500;
   text-align: center;
@@ -901,7 +903,8 @@ body.has-message .app {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 20px 14px;
+  padding: 24px 14px;
+  min-height: 155px;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -1006,6 +1009,7 @@ body.has-message .app {
   flex-direction: column;
   margin-bottom: 8px;
   width: 100%;
+  min-height: 232px;
   flex-shrink: 0;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -1177,8 +1181,8 @@ body.has-message .app {
   line-height: 1.6;
   letter-spacing: -0.01em;
   padding: 10px 12px;
-  min-height: 165px;
-  height: 180px;
+  min-height: 180px;
+  height: 195px;
   resize: vertical;
   outline: none;
   box-shadow: none;

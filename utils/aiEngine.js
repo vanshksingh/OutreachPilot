@@ -122,9 +122,56 @@ const AiEngine = (() => {
     return false;
   }
 
-  function hasResumeRequest(text = '') {
+  function hasRemoveLinkRequest(text = '') {
     if (!text || typeof text !== 'string') return false;
-    return /\b(?:add|include|attach|share|with|send|provide|link|mention|drop|put)?\s*(?:my|the|a)?\s*(?:resume|portfolio|cv)\b/i.test(text);
+    return /\b(?:remove|no|without|don['’]?t\s+include|do\s+not\s+include|omit|exclude|skip|delete|hide|leave\s+out)\b.*?\b(?:links?|urls?|resume|resumes|cv|site|website|portfolio|github)\b/i.test(text)
+      || /\b(?:links?|urls?|resume|resumes|cv|site|website|portfolio|github)\b.*?\b(?:removed?|excluded?|omitted?|off|out)\b/i.test(text)
+      || /\b(?:no\s+links?|no\s+resume|no\s+cv|no\s+site|no\s+website|no\s+portfolio|no\s+url)\b/i.test(text)
+      || /\b(?:remove\s+link|remove\s+resume|remove\s+site|remove\s+url|remove\s+portfolio)\b/i.test(text);
+  }
+
+  function hasAddLinkRequest(text = '') {
+    if (!text || typeof text !== 'string') return false;
+    if (hasRemoveLinkRequest(text)) return false;
+    return /\b(?:add|include|attach|share|with|send|provide|link|mention|drop|put)\b.*?\b(?:links?|urls?|resume|resumes|cv|site|website|portfolio|github)\b/i.test(text)
+      || /\b(?:with\s+resume|with\s+link|with\s+portfolio|with\s+site)\b/i.test(text)
+      || /\b(?:resume\s+link|portfolio\s+link|website\s+link|site\s+link)\b/i.test(text);
+  }
+
+  function extractCustomUrl(text = '') {
+    if (!text || typeof text !== 'string') return '';
+    const match = text.match(/https?:\/\/[^\s),]+/i);
+    return match ? match[0] : '';
+  }
+
+  function extractJobId(text = '') {
+    if (!text || typeof text !== 'string') return '';
+    const m = text.match(/(?:job\s*(?:id|req|opening|code)?[:\s#]*|req[:\s#]*|#)\s*([A-Za-z0-9_-]+)/i);
+    return m ? m[1] : '';
+  }
+
+  function hasResumeRequest(text = '') {
+    return hasAddLinkRequest(text);
+  }
+
+  function resolveOutreachLink({ user = {}, extraContext = '', customPrompt = '', messageType = '', resumeLink = '' } = {}) {
+    const userWantsRemoval = hasRemoveLinkRequest(extraContext) || hasRemoveLinkRequest(customPrompt);
+    const userWantsAddition = hasAddLinkRequest(extraContext) || hasAddLinkRequest(customPrompt);
+    const mType = (messageType || '').toLowerCase();
+    const isJobOrRef = mType.includes('job') || mType.includes('referral');
+
+    const wantsLink = !userWantsRemoval && (userWantsAddition || isJobOrRef);
+    const customUrl = extractCustomUrl(extraContext) || extractCustomUrl(customPrompt);
+    const effectiveUrl = (customUrl || resumeLink || user?.resumeLink || '').trim();
+    const isValidUrl = Boolean(effectiveUrl && /^https?:\/\/[^\s.]+\.\S+/i.test(effectiveUrl));
+
+    return {
+      userWantsRemoval,
+      userWantsAddition,
+      wantsLink,
+      effectiveUrl: isValidUrl ? effectiveUrl : '',
+      isValidUrl
+    };
   }
 
   /**
@@ -140,13 +187,16 @@ const AiEngine = (() => {
     const pTitle = (p.currentTitle && !isDateString(p.currentTitle)) ? p.currentTitle.trim() : (p.headline || '');
     const pCompany = (p.currentCompany && !isDateString(p.currentCompany)) ? p.currentCompany.trim() : '';
     const uName = formatSenderName((user.userName || '').trim()) || '';
-    const uResume = (resumeLink || user.resumeLink || '').trim();
 
     const mType = (messageType || '').toLowerCase();
     const isJob = mType.includes('job');
     const isRef = mType.includes('referral');
     const isCollab = mType.includes('collab');
-    const wantsResume = isJob || isRef || hasResumeRequest(customPrompt) || hasResumeRequest(extraContext);
+
+    const linkMeta = resolveOutreachLink({ user, extraContext, customPrompt, messageType, resumeLink });
+    const wantsResume = linkMeta.wantsLink;
+    const isValidResumeUrl = linkMeta.isValidUrl;
+    const uResume = linkMeta.effectiveUrl;
 
     let roleStr = '';
     if (pTitle && pCompany) {
@@ -182,13 +232,23 @@ const AiEngine = (() => {
     }
 
     const co = pCompany || 'your company';
-    const isValidResumeUrl = Boolean(uResume && /^https?:\/\/[^\s.]+\.\S+/i.test(uResume));
+    const jobId = extractJobId(extraContext || customPrompt);
+    const isOnlyJobId = /^(?:(?:please\s+)?(?:add|include|mention|put|use|focus\s+on)\s+)?(?:job\s*(?:id|req)?[:\s#]*|req[:\s#]*|#)\s*[A-Za-z0-9_-]+$/i.test((extraContext || '').trim());
+
     let goalSpec = '';
     let resumeInstruction = '';
     if (isJob) {
-      goalSpec = `Sentence 2: Start directly with "I am interested in exploring relevant opportunities at ${co} and would love to have a brief conversation regarding potential openings."`;
+      if (jobId && isOnlyJobId) {
+        goalSpec = `Sentence 2: Start directly with "I am interested in exploring the opening (Job ID: ${jobId}) at ${co} and would love to have a brief conversation regarding potential openings."`;
+      } else {
+        goalSpec = `Sentence 2: Start directly with "I am interested in exploring relevant opportunities at ${co} and would love to have a brief conversation regarding potential openings."`;
+      }
     } else if (isRef) {
-      goalSpec = `Sentence 2: Start directly with "I would be grateful for your advice on team opportunities at ${co} or to be considered for a referral."`;
+      if (jobId && isOnlyJobId) {
+        goalSpec = `Sentence 2: Start directly with "I would be grateful for your advice on team opportunities (Job ID: ${jobId}) at ${co} or to be considered for a referral."`;
+      } else {
+        goalSpec = `Sentence 2: Start directly with "I would be grateful for your advice on team opportunities at ${co} or to be considered for a referral."`;
+      }
     } else if (isCollab) {
       goalSpec = `Sentence 2: Start directly with "I see great synergy in what we are each building and would love to connect to exchange thoughts."`;
     } else if (mType.includes('network')) {
@@ -264,6 +324,10 @@ const AiEngine = (() => {
       isConn
         ? '- Strict LinkedIn connection request character limit: VERY SHORT NOTE. Output MUST be under 700 characters total including greeting and sign-off.'
         : '- Strict LinkedIn direct message limit: Output MUST NOT exceed 700 characters total including greeting and sign-off.',
+      linkMeta.userWantsRemoval
+        ? '- DO NOT include any links, URLs, website, portfolio, or resume link. The user has explicitly requested to omit all links.'
+        : '',
+      extraContext ? `- MANDATORY USER INSTRUCTION: Incorporate the following user instruction into the message: "${extraContext}". If a specific Job ID (e.g. ${jobId || 'ID'}) or focus is provided, you MUST explicitly reference it in the message body.` : '',
       customPrompt ? `- CUSTOM PERSONA & DIRECTIVES: Incorporate this guidance naturally into the message flow: "${customPrompt}" (weave it naturally; do NOT output this instruction verbatim, and NEVER start with "I am [Name]" or "I am focusing on [instruction]").` : '',
       isConn ? 'Return ONLY the ready-to-send very short connection note.' : 'Return ONLY the ready-to-send direct message.'
     ].filter(Boolean).join('\n');
@@ -280,11 +344,15 @@ const AiEngine = (() => {
     const uName = formatSenderName((user.userName || '').trim()) || '';
     const rawBio = user.userBio || (user.resumeJson ? user.resumeJson.summary : '') || '';
     const uBio = isFeedPostOrSpam(rawBio) ? '' : rawBio.slice(0, 140);
-    const uResumeLink = user.resumeLink ? user.resumeLink : '';
 
     const mType = (messageType || '').toLowerCase();
     const isJobOrReferral = mType.includes('job') || mType.includes('referral');
-    const wantsResume = isJobOrReferral || hasResumeRequest(extraContext) || hasResumeRequest(customPrompt);
+
+    const linkMeta = resolveOutreachLink({ user, extraContext, customPrompt, messageType, resumeLink: user.resumeLink });
+    const uResumeLink = linkMeta.effectiveUrl;
+    const wantsResume = linkMeta.wantsLink;
+
+    const jobId = extractJobId(extraContext || customPrompt);
 
     let goalLabel = messageType || 'Networking';
     let goalInstruction = isConn
@@ -292,10 +360,14 @@ const AiEngine = (() => {
       : 'Reach out to follow their team and work, exchanging perspectives.';
     if (mType.includes('job')) {
       goalLabel = 'Job Opportunity';
-      goalInstruction = `Express interest in potential openings at ${pCompany || 'the company'} and ask for a brief conversation.`;
+      goalInstruction = jobId
+        ? `Express interest in the opening (Job ID: ${jobId}) at ${pCompany || 'the company'} and ask for a brief conversation.`
+        : `Express interest in potential openings at ${pCompany || 'the company'} and ask for a brief conversation.`;
     } else if (mType.includes('referral')) {
       goalLabel = 'Referral';
-      goalInstruction = `Inquire about advice on team opportunities at ${pCompany || 'the company'} or a referral consideration.`;
+      goalInstruction = jobId
+        ? `Inquire about advice on team opportunities (Job ID: ${jobId}) at ${pCompany || 'the company'} or a referral consideration.`
+        : `Inquire about advice on team opportunities at ${pCompany || 'the company'} or a referral consideration.`;
     } else if (mType.includes('collab')) {
       goalLabel = 'Collab';
       goalInstruction = `Highlight synergy in what you are each building and propose connecting to exchange thoughts.`;
@@ -316,13 +388,13 @@ const AiEngine = (() => {
     let extraLine = '';
     if (extraContext && !extraContext.startsWith('Role:') && !extraContext.startsWith('Organization:')) {
       extraLine = /job|role|opening|position|req|id|#\d+/i.test(extraContext)
-        ? `Target Role: ${extraContext}`
-        : `Context: ${extraContext}`;
+        ? `User Target Role / Job ID (MUST be mentioned): ${extraContext}`
+        : `User Context / Instruction (MUST be incorporated): ${extraContext}`;
     }
 
     const taskInstruction = isConn
-      ? `Write a VERY SHORT LinkedIn connection request note to ${pFirstName} now (VERY SHORT NOTE, maximum 700 characters total). Start with the greeting to ${pFirstName}, then sentence 1 about ${pFirstName}'s work, then sentence 2 to connect, followed by sign-off. Return ONLY the final ready-to-send note directly to ${pFirstName}. Do NOT mention instructions or goals.`
-      : `Write the LinkedIn direct message (DM) to ${pFirstName} now (keep it concise and natural, maximum 700 characters total). Start with the greeting to ${pFirstName}, then sentence 1 about ${pFirstName}'s work, then relevant background or synergy, followed by the ask and sign-off. Return ONLY the final ready-to-send message. Do NOT mention instructions or goals.`;
+      ? `Write a VERY SHORT LinkedIn connection request note to ${pFirstName} now (VERY SHORT NOTE, maximum 700 characters total). Start with the greeting to ${pFirstName}, then sentence 1 about ${pFirstName}'s work, then sentence 2 to connect${jobId ? ` (mentioning Job ID: ${jobId})` : ''}, followed by sign-off. Return ONLY the final ready-to-send note directly to ${pFirstName}. Do NOT mention instructions or goals.`
+      : `Write the LinkedIn direct message (DM) to ${pFirstName} now (keep it concise and natural, maximum 700 characters total). Start with the greeting to ${pFirstName}, then sentence 1 about ${pFirstName}'s work, then relevant background or synergy${jobId ? ` (mentioning Job ID: ${jobId})` : ''}, followed by the ask and sign-off. Return ONLY the final ready-to-send message. Do NOT mention instructions or goals.`;
 
     return [
       `Recipient: ${pName} (${pRoleCompany})`,
@@ -330,7 +402,7 @@ const AiEngine = (() => {
       postLine,
       `Sender: ${uName}`,
       uBio ? `Sender Focus (shared interest only, NEVER start with "I am [Name]"): ${uBio}` : '',
-      (wantsResume && uResumeLink) ? `Resume Link: ${uResumeLink}` : '',
+      linkMeta.userWantsRemoval ? 'Link Directive: Do NOT include any links, URLs, portfolio, or resume.' : ((wantsResume && uResumeLink) ? `Resume Link: ${uResumeLink}` : ''),
       extraLine,
       `Goal: ${goalLabel} (${goalInstruction})`,
       customPrompt ? `Custom Persona / Directives: ${customPrompt}` : '',
@@ -990,15 +1062,27 @@ const AiEngine = (() => {
         cleaned = `${parts.greeting}\n\n${newBody}\n\n${parts.signoff || ('Regards,\n' + senderVal)}`;
       }
 
-      // Check if resume was requested in chat box / context or goal and ensure it is included
-      const wantsResume = isJob || isRef || hasResumeRequest(context.extraContext) || hasResumeRequest(context.customPrompt);
-      const isValidResumeUrl = Boolean(resumeVal && /^https?:\/\/[^\s.]+\.\S+/i.test(resumeVal));
+      // Check if resume or site link was requested or removed in chat box / context or goal
+      const linkMeta = resolveOutreachLink({
+        user,
+        extraContext: context.extraContext,
+        customPrompt: context.customPrompt,
+        messageType: context.messageType,
+        resumeLink: resumeVal
+      });
 
-      if (wantsResume && isValidResumeUrl && !cleaned.includes(resumeVal)) {
+      if (linkMeta.userWantsRemoval) {
+        // Explicit link removal requested: aggressively strip all URLs, background lines, and site links
+        cleaned = cleaned.replace(/(?:^|\n|[.!?]\s+)(?:Feel free to review my background here:\s*|Background:\s*)?https?:\/\/\S+/gi, '');
+        cleaned = cleaned.replace(/https?:\/\/\S+/gi, '');
+        cleaned = cleaned.replace(/\bwww\.[a-z0-9_-]+\.[a-z0-9_.~!$&'()*+,;=:@%/-]+/gi, '');
+        cleaned = cleaned.replace(/(?:^|\n|[.!?]\s+)Background:\s*(?=[.!?,]|\n|$)/gim, '. ');
+      } else if (linkMeta.wantsLink && linkMeta.isValidUrl && !cleaned.includes(linkMeta.effectiveUrl)) {
+        const resumeValToUse = linkMeta.effectiveUrl;
         const partsWithResume = parseMessageComponents(cleaned, senderVal);
         const resumeLine = isConn
-          ? `Background: ${resumeVal}`
-          : `Feel free to review my background here: ${resumeVal}`;
+          ? `Background: ${resumeValToUse}`
+          : `Feel free to review my background here: ${resumeValToUse}`;
 
         if (partsWithResume.body) {
           const bodyWithResume = `${partsWithResume.body}\n\n${resumeLine}`;
@@ -1013,6 +1097,23 @@ const AiEngine = (() => {
           }
         } else {
           cleaned = `${cleaned}\n\n${resumeLine}`;
+        }
+      }
+
+      // Explicit Job ID guarantee in sanitized response if model omitted it
+      const targetJobId = extractJobId(context.extraContext || context.customPrompt);
+      const isOnlyJobId = /^(?:(?:please\s+)?(?:add|include|mention|put|use|focus\s+on)\s+)?(?:job\s*(?:id|req)?[:\s#]*|req[:\s#]*|#)\s*[A-Za-z0-9_-]+$/i.test(((context.extraContext || context.customPrompt) || '').trim());
+      if (targetJobId && isOnlyJobId && !cleaned.toLowerCase().includes(targetJobId.toLowerCase())) {
+        if (/\b(?:opportunities|openings|roles)\s+at\s+([A-Za-z0-9\s_-]+)/i.test(cleaned)) {
+          cleaned = cleaned.replace(/\b(?:opportunities|openings|roles)\s+at\s+([A-Za-z0-9\s_-]+)/i, `the opening (Job ID: ${targetJobId}) at $1`);
+        } else if (/\b(?:relevant\s+opportunities|potential\s+openings|potential\s+roles)\b/i.test(cleaned)) {
+          cleaned = cleaned.replace(/\b(?:relevant\s+opportunities|potential\s+openings|potential\s+roles)\b/i, `the opening (Job ID: ${targetJobId})`);
+        } else {
+          const pComps = parseMessageComponents(cleaned, senderVal);
+          if (pComps.body) {
+            const updatedBody = `${pComps.body} (Job ID: ${targetJobId})`;
+            cleaned = `${pComps.greeting ? pComps.greeting + '\n\n' : ''}${updatedBody}\n\n${pComps.signoff || ('Regards,\n' + senderVal)}`;
+          }
         }
       }
 
@@ -1223,11 +1324,18 @@ const AiEngine = (() => {
 
     // Extra Context / Job ID Line
     let ctxLine = '';
-    if (extraContext && !extraContext.startsWith('Role:') && !extraContext.startsWith('Organization:')) {
-      if (/job|role|opening|position|req|id|#\d+/i.test(extraContext)) {
-        ctxLine = `Regarding the ${extraContext} with your team,`;
+    const jobId = extractJobId(extraContext || customPrompt);
+    const cleanCtx = (extraContext && !extraContext.startsWith('Role:') && !extraContext.startsWith('Organization:'))
+      ? extraContext.replace(/^(?:please\s+)?(?:add|include|mention|put|use|focus\s+on)\s+/i, '').trim()
+      : '';
+    if (cleanCtx) {
+      const isOnlyJobId = /^(?:job\s*(?:id|req)?[:\s#]*|req[:\s#]*|#)\s*[A-Za-z0-9_-]+$/i.test(cleanCtx);
+      if (isOnlyJobId && jobId) {
+        ctxLine = `Regarding the opening (Job ID: ${jobId}) with your team,`;
+      } else if (/job|role|opening|position|req|id|#\d+/i.test(cleanCtx)) {
+        ctxLine = `Regarding the ${cleanCtx} with your team,`;
       } else {
-        ctxLine = `Specifically regarding ${extraContext},`;
+        ctxLine = `Specifically regarding ${cleanCtx},`;
       }
     }
 
@@ -1281,10 +1389,9 @@ const AiEngine = (() => {
       }
     }
 
-    const wantsResume = (isJobOrReferral || hasResumeRequest(extraContext) || hasResumeRequest(customPrompt));
-    const isValidResumeUrl = Boolean(user?.resumeLink && /^https?:\/\/[^\s.]+\.\S+/i.test(user.resumeLink));
-    const resumeNote = (wantsResume && isValidResumeUrl)
-      ? (isConn ? `\n\nBackground: ${user.resumeLink}` : `\n\nFeel free to review my background here: ${user.resumeLink}`)
+    const linkMeta = resolveOutreachLink({ user, extraContext, customPrompt, messageType, resumeLink: user?.resumeLink });
+    const resumeNote = (linkMeta.wantsLink && linkMeta.isValidUrl)
+      ? (isConn ? `\n\nBackground: ${linkMeta.effectiveUrl}` : `\n\nFeel free to review my background here: ${linkMeta.effectiveUrl}`)
       : '';
 
     const bodyParts = [greet, hookLine];
@@ -2552,11 +2659,12 @@ const AiEngine = (() => {
     const uName = formatSenderName((user.userName || '').trim()) || '';
     const rawBio = user.userBio || (user.resumeJson ? user.resumeJson.summary : '') || '';
     const uBio = isFeedPostOrSpam(rawBio) ? '' : rawBio.slice(0, 160);
-    const uResume = (user.resumeLink || '').trim();
+    const linkMeta = resolveOutreachLink({ user, extraContext, customPrompt, messageType, resumeLink: user.resumeLink });
+    const uResume = linkMeta.effectiveUrl;
     const mType = (messageType || '').toLowerCase();
     const isJobOrReferral = mType.includes('job') || mType.includes('referral');
-    const wantsResume = (isJobOrReferral || hasResumeRequest(extraContext) || hasResumeRequest(customPrompt));
-    const isValidResumeUrl = Boolean(uResume && /^https?:\/\/[^\s.]+\.\S+/i.test(uResume));
+    const wantsResume = linkMeta.wantsLink;
+    const isValidResumeUrl = linkMeta.isValidUrl;
 
     // Extract all relevant context hooks (not just topHooks[0])
     const allHooks = buildHooks(p, 5);

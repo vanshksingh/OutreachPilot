@@ -247,6 +247,8 @@ function renderFrontGoals() {
     btn.textContent = goal.label;
     container.appendChild(btn);
   });
+
+  syncPopupHeight(false);
 }
 
 function getActiveGoalData() {

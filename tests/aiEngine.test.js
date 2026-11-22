@@ -2974,6 +2974,127 @@ VANSH KUMAR SINGH`;
       assert.match(freeWithPersona, /Alex Taylor/);
     });
 
+    it('correctly removes links, resume, or site when requested (even in Job Opp)', () => {
+      const p = { firstName: 'Sarah', name: 'Sarah Chen', currentCompany: 'Databricks', currentTitle: 'Director of AI' };
+      const u = { userName: 'Jordan Lee', resumeLink: 'https://jordanlee.dev/resume.pdf' };
+
+      // 1. Job Opp with "remove link" in extraContext
+      const sysJobRemoveLink = AiEngine.buildSystemPrompt({
+        prospect: p,
+        user: u,
+        messageType: 'Job Opp',
+        extraContext: 'remove link',
+        isConnectionNote: false
+      });
+      assert.doesNotMatch(sysJobRemoveLink, /https:\/\/jordanlee\.dev\/resume\.pdf/);
+      assert.doesNotMatch(sysJobRemoveLink, /Feel free to review my background here/);
+      assert.match(sysJobRemoveLink, /DO NOT include any links, URLs, website, portfolio, or resume link/);
+
+      const userJobRemoveLink = AiEngine.buildUserPrompt({
+        prospect: p,
+        user: u,
+        messageType: 'Job Opp',
+        extraContext: 'remove link',
+        isConnectionNote: false
+      });
+      assert.doesNotMatch(userJobRemoveLink, /Resume Link: https:\/\/jordanlee\.dev/);
+      assert.match(userJobRemoveLink, /Link Directive: Do NOT include any links/);
+
+      const freeJobRemoveLink = AiEngine.generateLocalFree({
+        prospect: p,
+        user: u,
+        messageType: 'Job Opp',
+        extraContext: 'remove link',
+        isConnectionNote: false
+      });
+      assert.doesNotMatch(freeJobRemoveLink, /https:\/\/jordanlee\.dev\/resume\.pdf/);
+      assert.doesNotMatch(freeJobRemoveLink, /Background:/);
+
+      // sanitizeOutreach strips URLs if raw model output had one
+      const rawWithLink = `Hi Sarah,\n\nI noticed your work at Databricks. Feel free to review my background here: https://jordanlee.dev/resume.pdf\n\nRegards,\nJordan Lee`;
+      const sanitizedStripped = AiEngine.sanitizeOutreach(rawWithLink, {
+        prospect: p,
+        user: u,
+        messageType: 'Job Opp',
+        extraContext: 'remove link',
+        isConnectionNote: false
+      });
+      assert.doesNotMatch(sanitizedStripped, /https:\/\/jordanlee\.dev\/resume\.pdf/);
+      assert.doesNotMatch(sanitizedStripped, /Feel free to review my background/);
+      assert.doesNotMatch(sanitizedStripped, /Background:/);
+    });
+
+    it('correctly incorporates Job ID and custom instructions when provided', () => {
+      const p = { firstName: 'Sarah', name: 'Sarah Chen', currentCompany: 'Databricks', currentTitle: 'Director of AI' };
+      const u = { userName: 'Jordan Lee', resumeLink: 'https://jordanlee.dev/resume.pdf' };
+
+      // 1. buildSystemPrompt integrates Job ID into Sentence 2 and Critical Rules
+      const sysPrompt = AiEngine.buildSystemPrompt({
+        prospect: p,
+        user: u,
+        messageType: 'Job Opp',
+        extraContext: 'add job id 12345',
+        isConnectionNote: false
+      });
+      assert.match(sysPrompt, /Sentence 2: Start directly with "I am interested in exploring the opening \(Job ID: 12345\) at Databricks/);
+      assert.match(sysPrompt, /MANDATORY USER INSTRUCTION: Incorporate the following user instruction into the message: "add job id 12345"/);
+
+      // 2. buildUserPrompt integrates Job ID
+      const userPrompt = AiEngine.buildUserPrompt({
+        prospect: p,
+        user: u,
+        messageType: 'Job Opp',
+        extraContext: 'add job id 12345',
+        isConnectionNote: false
+      });
+      assert.match(userPrompt, /Goal: Job Opportunity \(Express interest in the opening \(Job ID: 12345\) at Databricks/);
+
+      // 3. Free generator integrates Job ID
+      const freeMsg = AiEngine.generateLocalFree({
+        prospect: p,
+        user: u,
+        messageType: 'Job Opp',
+        extraContext: 'add job id 12345',
+        isConnectionNote: false
+      });
+      assert.match(freeMsg, /Job ID: 12345/);
+
+      // 4. sanitizeOutreach guarantees Job ID is present even if raw model output forgot it
+      const rawWithoutJobId = `Hi Sarah,\n\nI noticed your work at Databricks and am interested in exploring opportunities at Databricks.\n\nRegards,\nJordan Lee`;
+      const sanitizedWithJobId = AiEngine.sanitizeOutreach(rawWithoutJobId, {
+        prospect: p,
+        user: u,
+        messageType: 'Job Opp',
+        extraContext: 'add job id 12345',
+        isConnectionNote: false
+      });
+      assert.match(sanitizedWithJobId, /12345/);
+    });
+
+    it('correctly handles adding custom site URL or portfolio', () => {
+      const p = { firstName: 'Sarah', name: 'Sarah Chen', currentCompany: 'Databricks', currentTitle: 'Director of AI' };
+      const u = { userName: 'Jordan Lee', resumeLink: 'https://jordanlee.dev/resume.pdf' };
+
+      // User provides explicit portfolio link in chat box
+      const sysCustomSite = AiEngine.buildSystemPrompt({
+        prospect: p,
+        user: u,
+        messageType: 'Networking',
+        extraContext: 'add site https://vansh.me/portfolio',
+        isConnectionNote: false
+      });
+      assert.match(sysCustomSite, /https:\/\/vansh\.me\/portfolio/);
+
+      const freeCustomSite = AiEngine.generateLocalFree({
+        prospect: p,
+        user: u,
+        messageType: 'Networking',
+        extraContext: 'add site https://vansh.me/portfolio',
+        isConnectionNote: false
+      });
+      assert.match(freeCustomSite, /https:\/\/vansh\.me\/portfolio/);
+    });
+
   });
 
 });
