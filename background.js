@@ -196,6 +196,12 @@ async function handleOwnProfileDetected(profile) {
       'approvedProfile', 'savedProfileHash', 'dismissedChanges', 'pendingProfileUpdate'
     ], r));
 
+    // Guard: strictly ignore profiles that do not match user's own profile
+    if (!ProfileSync.isOwnProfileMatch(profile, res.userLinkedinUrl)) {
+      console.warn('[Hubloop Background] Rejected ownProfileDetected for non-matching profile:', profile.profileUrl);
+      return;
+    }
+
     const updates = {
       observedProfile: profile,
       selfProfileData: profile

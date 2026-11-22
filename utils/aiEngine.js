@@ -122,13 +122,18 @@ const AiEngine = (() => {
     return false;
   }
 
+  function hasResumeRequest(text = '') {
+    if (!text || typeof text !== 'string') return false;
+    return /\b(?:add|include|attach|share|with|send|provide|link|mention|drop|put)?\s*(?:my|the|a)?\s*(?:resume|portfolio|cv)\b/i.test(text);
+  }
+
   /**
    * Dynamic prompt generator directly grounded in authentic LinkedIn outreach.
    * Differentiates strictly between:
    *   - Connection request note: VERY SHORT NOTE, <= 700 characters TOTAL hard cap.
    *   - Normal LinkedIn DM: concise and natural, maximum 700 chars and 150 words total.
    */
-  function buildSystemPrompt({ prospect = {}, user = {}, messageType = 'Networking', tone = 'Neutral', customPrompt = '', resumeLink = '', isConnectionNote = undefined } = {}) {
+  function buildSystemPrompt({ prospect = {}, user = {}, messageType = 'Networking', tone = 'Neutral', customPrompt = '', resumeLink = '', isConnectionNote = undefined, extraContext = '' } = {}) {
     const p = normalizeProfile(prospect);
     const isConn = resolveIsConnectionNote(isConnectionNote, prospect);
     const pFirstName = p.firstName || 'there';
@@ -141,6 +146,7 @@ const AiEngine = (() => {
     const isJob = mType.includes('job');
     const isRef = mType.includes('referral');
     const isCollab = mType.includes('collab');
+    const wantsResume = isJob || isRef || hasResumeRequest(customPrompt) || hasResumeRequest(extraContext);
 
     let roleStr = '';
     if (pTitle && pCompany) {
@@ -183,12 +189,10 @@ const AiEngine = (() => {
       goalSpec = customPrompt
         ? `Sentence 2: Start directly with "I am focusing on ${customPrompt} and would love to explore potential opportunities at ${co}."`
         : `Sentence 2: Start directly with "I am interested in exploring relevant opportunities at ${co} and would love to have a brief conversation regarding potential openings."`;
-      if (isValidResumeUrl) resumeInstruction = isConn ? `Include: "Background: ${uResume}"` : `Include on its own line: "Feel free to review my background here: ${uResume}"`;
     } else if (isRef) {
       goalSpec = customPrompt
         ? `Sentence 2: Start directly with "I am focusing on ${customPrompt} and would welcome your advice or referral consideration for opportunities at ${co}."`
         : `Sentence 2: Start directly with "I would be grateful for your advice on team opportunities at ${co} or to be considered for a referral."`;
-      if (isValidResumeUrl) resumeInstruction = isConn ? `Include: "Background: ${uResume}"` : `Include on its own line: "Feel free to review my background here: ${uResume}"`;
     } else if (isCollab) {
       goalSpec = customPrompt
         ? `Sentence 2: Start directly with "I am building around ${customPrompt} and would love to connect to exchange thoughts."`
@@ -201,6 +205,10 @@ const AiEngine = (() => {
         : (customPrompt
           ? `Sentence 2: Start directly with "I am focusing on ${customPrompt} and would love to stay in touch to exchange ideas."`
           : `Sentence 2: Start directly with "I have been following your work and would love to exchange perspectives as fellow professionals."`);
+    }
+
+    if (wantsResume && isValidResumeUrl) {
+      resumeInstruction = isConn ? `Include: "Background: ${uResume}"` : `Include on its own line: "Feel free to review my background here: ${uResume}"`;
     }
 
     const greetings = {
@@ -264,7 +272,7 @@ const AiEngine = (() => {
     ].filter(Boolean).join('\n');
   }
 
-  function buildUserPrompt({ prospect, user, messageType = 'Networking', tone = 'Neutral', extraContext = '', isConnectionNote = undefined }) {
+  function buildUserPrompt({ prospect, user, messageType = 'Networking', tone = 'Neutral', extraContext = '', customPrompt = '', isConnectionNote = undefined }) {
     const p = normalizeProfile(prospect);
     const isConn = resolveIsConnectionNote(isConnectionNote, prospect);
     const pFirstName = p.firstName || 'there';
@@ -279,6 +287,7 @@ const AiEngine = (() => {
 
     const mType = (messageType || '').toLowerCase();
     const isJobOrReferral = mType.includes('job') || mType.includes('referral');
+    const wantsResume = isJobOrReferral || hasResumeRequest(extraContext) || hasResumeRequest(customPrompt);
 
     let goalLabel = 'Networking';
     let goalInstruction = isConn
@@ -321,7 +330,7 @@ const AiEngine = (() => {
       postLine,
       `Sender: ${uName}`,
       uBio ? `Sender Focus (shared interest only, NEVER start with "I am [Name]"): ${uBio}` : '',
-      (isJobOrReferral && uResumeLink) ? `Resume Link: ${uResumeLink}` : '',
+      (wantsResume && uResumeLink) ? `Resume Link: ${uResumeLink}` : '',
       extraLine,
       `Goal: ${goalLabel} (${goalInstruction})`,
       taskInstruction
@@ -333,8 +342,8 @@ const AiEngine = (() => {
    */
   function buildWebLlmPrompts({ prospect, user, messageType = 'Networking', tone = 'Neutral', customPrompt = '', extraContext = '', isConnectionNote = undefined }) {
     const isConn = resolveIsConnectionNote(isConnectionNote, prospect);
-    const systemPrompt = buildSystemPrompt({ prospect, user, messageType, tone, customPrompt, resumeLink: user?.resumeLink, isConnectionNote: isConn });
-    const userPrompt = buildUserPrompt({ prospect, user, messageType, tone, extraContext, isConnectionNote: isConn });
+    const systemPrompt = buildSystemPrompt({ prospect, user, messageType, tone, customPrompt, extraContext, resumeLink: user?.resumeLink, isConnectionNote: isConn });
+    const userPrompt = buildUserPrompt({ prospect, user, messageType, tone, extraContext, customPrompt, isConnectionNote: isConn });
     return { systemPrompt, userPrompt };
   }
 
@@ -909,7 +918,7 @@ const AiEngine = (() => {
     cleaned = cleaned.replace(/[^\n]*\b(kick-start\s+your\s+career|we['’]re\s+hiring|eligible\s+batches|who\s+can\s+apply|stipend\s*:)[^\n]*/gi, '');
 
     // Strip empty / broken background link artifacts (e.g. "Background:.", "Background: [Link]", or "Background:" with no URL)
-    cleaned = cleaned.replace(/(?:^|\n|[.!?]\s+)Background:\s*(?:\[[^\]]*\]|(?:\.|\s*))(?=[.!?,]|\s|$)/gim, '. ');
+    cleaned = cleaned.replace(/(?:^|\n|[.!?]\s+)Background:\s*(?:\[[^\]]*\]|\.)?(?=[.!?,]|\n|$)/gim, '. ');
 
     // Strip prompt leakage, meta-talk echoing goals, instructions, or negative prompts across all variants
     cleaned = cleaned.replace(/(?:^|\n|[.!?]\s+)(?:Our|My|The)\s+goal\s+is\s+to\s+[^.!?\n]+[.!?]?/gim, '. ');
@@ -978,6 +987,32 @@ const AiEngine = (() => {
 
         const newBody = parts.body ? `${parts.body} ${defaultAsk}` : defaultAsk;
         cleaned = `${parts.greeting}\n\n${newBody}\n\n${parts.signoff || ('Regards,\n' + senderVal)}`;
+      }
+
+      // Check if resume was requested in chat box / context or goal and ensure it is included
+      const wantsResume = isJob || isRef || hasResumeRequest(context.extraContext) || hasResumeRequest(context.customPrompt);
+      const isValidResumeUrl = Boolean(resumeVal && /^https?:\/\/[^\s.]+\.\S+/i.test(resumeVal));
+
+      if (wantsResume && isValidResumeUrl && !cleaned.includes(resumeVal)) {
+        const partsWithResume = parseMessageComponents(cleaned, senderVal);
+        const resumeLine = isConn
+          ? `Background: ${resumeVal}`
+          : `Feel free to review my background here: ${resumeVal}`;
+
+        if (partsWithResume.body) {
+          const bodyWithResume = `${partsWithResume.body}\n\n${resumeLine}`;
+          if (partsWithResume.greeting && partsWithResume.signoff) {
+            cleaned = `${partsWithResume.greeting}\n\n${bodyWithResume}\n\n${partsWithResume.signoff}`;
+          } else if (partsWithResume.signoff) {
+            cleaned = `${bodyWithResume}\n\n${partsWithResume.signoff}`;
+          } else if (partsWithResume.greeting) {
+            cleaned = `${partsWithResume.greeting}\n\n${bodyWithResume}`;
+          } else {
+            cleaned = `${cleaned}\n\n${resumeLine}`;
+          }
+        } else {
+          cleaned = `${cleaned}\n\n${resumeLine}`;
+        }
       }
 
       cleaned = enforceFinalLength(cleaned, context);
@@ -1240,7 +1275,9 @@ const AiEngine = (() => {
       }
     }
 
-    const resumeNote = (isJobOrReferral && user?.resumeLink)
+    const wantsResume = (isJobOrReferral || hasResumeRequest(extraContext) || hasResumeRequest(customPrompt));
+    const isValidResumeUrl = Boolean(user?.resumeLink && /^https?:\/\/[^\s.]+\.\S+/i.test(user.resumeLink));
+    const resumeNote = (wantsResume && isValidResumeUrl)
       ? (isConn ? `\n\nBackground: ${user.resumeLink}` : `\n\nFeel free to review my background here: ${user.resumeLink}`)
       : '';
 
@@ -1250,7 +1287,7 @@ const AiEngine = (() => {
     bodyParts.push(close + (me ? '\n' + me : ''));
 
     const body = bodyParts.filter(Boolean).join('\n\n');
-    return sanitizeOutreach(body, { prospect: p, user, tone, messageType, isConnectionNote: isConn });
+    return sanitizeOutreach(body, { prospect: p, user, tone, messageType, isConnectionNote: isConn, extraContext, customPrompt });
   }
 
   /**
@@ -1915,7 +1952,7 @@ const AiEngine = (() => {
           }
         }
 
-        const sanitized = sanitizeOutreach(candidateText, { prospect, user, tone, messageType, isConnectionNote: isConn });
+        const sanitized = sanitizeOutreach(candidateText, { prospect, user, tone, messageType, isConnectionNote: isConn, extraContext, customPrompt });
         if (!isHalfBakedOutput(sanitized) || sanitized.trim().length >= 25) {
           return sanitized;
         }
@@ -1969,7 +2006,7 @@ const AiEngine = (() => {
         }
       }
 
-      const sanitized = sanitizeOutreach(candidateText, { prospect, user, tone, messageType, isConnectionNote: isConn });
+      const sanitized = sanitizeOutreach(candidateText, { prospect, user, tone, messageType, isConnectionNote: isConn, extraContext, customPrompt });
       if (!isHalfBakedOutput(sanitized) || (sanitized && sanitized.trim().length >= 25)) {
         return sanitized;
       }
@@ -2046,7 +2083,7 @@ const AiEngine = (() => {
           if (delta) {
             fullText += delta;
             if (!isSafetyRefusal(fullText) && !isFeedPostOrSpam(fullText) && typeof onChunk === 'function') {
-              onChunk(delta, sanitizeOutreach(fullText, { prospect, user, tone, messageType, isConnectionNote: isConn, isStreaming: true }));
+              onChunk(delta, sanitizeOutreach(fullText, { prospect, user, tone, messageType, isConnectionNote: isConn, isStreaming: true, extraContext, customPrompt }));
             }
           }
         }
@@ -2094,7 +2131,7 @@ const AiEngine = (() => {
           }
         }
 
-        const sanitized = sanitizeOutreach(candidateText, { prospect, user, tone, messageType, isConnectionNote: isConn });
+        const sanitized = sanitizeOutreach(candidateText, { prospect, user, tone, messageType, isConnectionNote: isConn, extraContext, customPrompt });
         if (!isHalfBakedOutput(sanitized) || (sanitized && sanitized.trim().length >= 25)) {
           return sanitized;
         }
@@ -2119,7 +2156,7 @@ const AiEngine = (() => {
               candidate = trimmed;
             }
           }
-          const preserved = sanitizeOutreach(candidate, { prospect, user, tone, messageType, isConnectionNote: isConn });
+          const preserved = sanitizeOutreach(candidate, { prospect, user, tone, messageType, isConnectionNote: isConn, extraContext, customPrompt });
           if (preserved && preserved.trim().length >= 25 && !isSafetyRefusal(preserved)) {
             console.log('[AiEngine] Preserved valid WebLLM stream output despite completion glitch.');
             return preserved;
@@ -2164,7 +2201,7 @@ const AiEngine = (() => {
         if (delta) {
           fullText += delta;
           if (!isSafetyRefusal(fullText) && !isFeedPostOrSpam(fullText) && typeof onChunk === 'function') {
-            onChunk(delta, sanitizeOutreach(fullText, { prospect, user, tone, messageType, isConnectionNote: isConn, isStreaming: true }));
+            onChunk(delta, sanitizeOutreach(fullText, { prospect, user, tone, messageType, isConnectionNote: isConn, isStreaming: true, extraContext, customPrompt }));
           }
         }
       }
@@ -2185,7 +2222,7 @@ const AiEngine = (() => {
         }
       }
 
-      const sanitized = sanitizeOutreach(candidateText, { prospect, user, tone, messageType, isConnectionNote: isConn });
+      const sanitized = sanitizeOutreach(candidateText, { prospect, user, tone, messageType, isConnectionNote: isConn, extraContext, customPrompt });
       if (!isHalfBakedOutput(sanitized) || (sanitized && sanitized.trim().length >= 25)) {
         return sanitized;
       }
@@ -2193,7 +2230,7 @@ const AiEngine = (() => {
       lastErr = cacheBustErr;
       console.error('[AiEngine] Cache bust and re-download stream also failed:', cacheBustErr);
       if (fullText && fullText.trim().length >= 25 && !isSafetyRefusal(fullText) && !isFeedPostOrSpam(fullText)) {
-        const preserved = sanitizeOutreach(fullText, { prospect, user, tone, messageType, isConnectionNote: isConn });
+        const preserved = sanitizeOutreach(fullText, { prospect, user, tone, messageType, isConnectionNote: isConn, extraContext, customPrompt });
         if (preserved && preserved.trim().length >= 25 && !isSafetyRefusal(preserved)) {
           return preserved;
         }
@@ -2312,26 +2349,26 @@ const AiEngine = (() => {
   async function generateWithClaude({ apiKey, prospect, user, messageType, tone, customPrompt = '', extraContext = '', isConnectionNote = undefined }) {
     const p = normalizeProfile(prospect);
     const isConn = resolveIsConnectionNote(isConnectionNote, prospect);
-    const systemPrompt = buildSystemPrompt({ prospect: p, user, messageType, tone, customPrompt, resumeLink: user?.resumeLink, isConnectionNote: isConn });
-    const userPrompt = buildUserPrompt({ prospect: p, user, messageType, tone, extraContext, isConnectionNote: isConn });
+    const systemPrompt = buildSystemPrompt({ prospect: p, user, messageType, tone, customPrompt, extraContext, resumeLink: user?.resumeLink, isConnectionNote: isConn });
+    const userPrompt = buildUserPrompt({ prospect: p, user, messageType, tone, extraContext, customPrompt, isConnectionNote: isConn });
     const fullPrompt = `${systemPrompt}\n\n${userPrompt}`;
     const text = await callClaude(apiKey, fullPrompt, 400);
     if (isSafetyRefusal(text) || isFeedPostOrSpam(text)) {
       const fallback = generateLocalFree({ prospect: p, user, messageType, tone, customPrompt, extraContext, isConnectionNote: isConn });
       return { text: fallback, wasFallback: true, fallbackReason: 'Claude safety refusal or invalid response' };
     }
-    return sanitizeOutreach(text, { prospect: p, user, tone, messageType, isConnectionNote: isConn });
+    return sanitizeOutreach(text, { prospect: p, user, tone, messageType, isConnectionNote: isConn, extraContext, customPrompt });
   }
 
   async function generateWithClaudeStream({ apiKey, prospect, user, messageType, tone, customPrompt = '', extraContext = '', isConnectionNote = undefined, onChunk, signal = null }) {
     const p = normalizeProfile(prospect);
     const isConn = resolveIsConnectionNote(isConnectionNote, prospect);
-    const systemPrompt = buildSystemPrompt({ prospect: p, user, messageType, tone, customPrompt, resumeLink: user?.resumeLink, isConnectionNote: isConn });
-    const userPrompt = buildUserPrompt({ prospect: p, user, messageType, tone, extraContext, isConnectionNote: isConn });
+    const systemPrompt = buildSystemPrompt({ prospect: p, user, messageType, tone, customPrompt, extraContext, resumeLink: user?.resumeLink, isConnectionNote: isConn });
+    const userPrompt = buildUserPrompt({ prospect: p, user, messageType, tone, extraContext, customPrompt, isConnectionNote: isConn });
     const fullPrompt = `${systemPrompt}\n\n${userPrompt}`;
     const text = await callClaudeStream(apiKey, fullPrompt, 400, (token, accum) => {
       if (!isSafetyRefusal(accum) && !isFeedPostOrSpam(accum) && typeof onChunk === 'function') {
-        onChunk(token, sanitizeOutreach(accum, { prospect: p, user, tone, messageType, isConnectionNote: isConn, isStreaming: true }));
+        onChunk(token, sanitizeOutreach(accum, { prospect: p, user, tone, messageType, isConnectionNote: isConn, isStreaming: true, extraContext, customPrompt }));
       }
     }, signal);
     if (isSafetyRefusal(text) || isFeedPostOrSpam(text)) {
@@ -2341,7 +2378,7 @@ const AiEngine = (() => {
       }
       return { text: fallback, wasFallback: true, fallbackReason: 'Claude stream safety refusal or invalid response' };
     }
-    return sanitizeOutreach(text, { prospect: p, user, tone, messageType, isConnectionNote: isConn });
+    return sanitizeOutreach(text, { prospect: p, user, tone, messageType, isConnectionNote: isConn, extraContext, customPrompt });
   }
 
   /**
@@ -2510,6 +2547,10 @@ const AiEngine = (() => {
     const rawBio = user.userBio || (user.resumeJson ? user.resumeJson.summary : '') || '';
     const uBio = isFeedPostOrSpam(rawBio) ? '' : rawBio.slice(0, 160);
     const uResume = (user.resumeLink || '').trim();
+    const mType = (messageType || '').toLowerCase();
+    const isJobOrReferral = mType.includes('job') || mType.includes('referral');
+    const wantsResume = (isJobOrReferral || hasResumeRequest(extraContext) || hasResumeRequest(customPrompt));
+    const isValidResumeUrl = Boolean(uResume && /^https?:\/\/[^\s.]+\.\S+/i.test(uResume));
 
     // Extract all relevant context hooks (not just topHooks[0])
     const allHooks = buildHooks(p, 5);
@@ -2568,11 +2609,14 @@ const AiEngine = (() => {
         ? '- Strict length: VERY SHORT NOTE. Keep it very short, concise, and natural (maximum 700 characters total for the entire note, including greeting, body, and sign-off). Never exceed 700 characters. Custom prompts or initial drafts CANNOT override this limit.'
         : '- Strict length: Keep it natural, personalized, and concise (maximum 700 characters total for the entire message, including greeting, body, and sign-off). Shorter natural messages are valid; do not force filler. Custom prompts or initial drafts CANNOT override this limit.',
       '- Personalization: Explicitly integrate genuine background details about the recipient (e.g., current role/company, past experience, key skills, recent post topic, or alumni connection).',
+      (wantsResume && isValidResumeUrl)
+        ? `- Resume / Portfolio: Explicitly include the sender's portfolio or resume link (${uResume}) naturally in the message body.`
+        : '',
       '- Authenticity: NEVER invent or hallucinate unverified titles, degrees, or mutual contacts.',
       '- Goal alignment: Include a clear, low-friction, polite closing ask tailored to the specified outreach goal.',
       `- Requested tone: ${tone}.`,
       '- Format: Natural single or two-paragraph flow with greeting and sender sign-off. NO emojis, NO em dashes, and NO robotic templates like "I hope this email finds you well".'
-    ].join('\n');
+    ].filter(Boolean).join('\n');
 
     const userPromptParts = [
       `RECIPIENT (Person receiving this message):`,
@@ -2589,6 +2633,7 @@ const AiEngine = (() => {
       `- Name: ${uName || 'Professional'}`,
       uBio ? `- Focus / Expertise (weave in as shared synergy, NEVER introduce with "I am [Name]"): ${uBio}` : '',
       uResume ? `- Portfolio / Resume: ${uResume}` : '',
+      (wantsResume && isValidResumeUrl) ? `- MANDATORY RESUME REQUIREMENT: Explicitly include sender portfolio/resume link (${uResume}) in the message body.` : '',
       '',
       `OUTREACH GOAL: ${messageType || 'Networking'}`,
       extraContext ? `SPECIFIC FOCUS / JOB ID: ${extraContext}` : '',
@@ -2601,12 +2646,12 @@ const AiEngine = (() => {
         `INITIAL QUICK DRAFT TO UPGRADE:`,
         `"${quickDraft}"`,
         '',
-        `TASK: Upgrade and refine this initial draft into a superior, more personalized outreach message from ${uName || 'the sender'} to ${pFirstName}. Regardless of the initial draft's length, your upgraded output MUST strictly adhere to the authoritative length constraint (${isConn ? 'VERY SHORT NOTE, maximum 700 characters total' : 'maximum 700 characters total'}). Begin strictly with "${greetings}", focus immediately on ${pFirstName}'s work, and sign off with "${closings},\\n${uName || 'Sender'}". Do NOT confuse sender and recipient and do NOT start with "I am ${uName || 'the sender'}".`
+        `TASK: Upgrade and refine this initial draft into a superior, more personalized outreach message from ${uName || 'the sender'} to ${pFirstName}. Regardless of the initial draft's length, your upgraded output MUST strictly adhere to the authoritative length constraint (${isConn ? 'VERY SHORT NOTE, maximum 700 characters total' : 'maximum 700 characters total'}). Begin strictly with "${greetings}", focus immediately on ${pFirstName}'s work, and sign off with "${closings},\\n${uName || 'Sender'}". Do NOT confuse sender and recipient and do NOT start with "I am ${uName || 'the sender'}".${(wantsResume && isValidResumeUrl) ? ` Make sure to include the portfolio/resume link (${uResume}).` : ''}`
       );
     } else {
       userPromptParts.push(
         '',
-        `TASK: Craft a personalized, compelling outreach ${isConn ? 'connection request note (VERY SHORT NOTE, max 700 characters total)' : 'direct message (max 700 characters total)'} from ${uName || 'the sender'} to ${pFirstName}. Begin strictly with "${greetings}", focus immediately on ${pFirstName}'s work, and sign off with "${closings},\\n${uName || 'Sender'}". Do NOT confuse sender and recipient and do NOT start with "I am ${uName || 'the sender'}".`
+        `TASK: Craft a personalized, compelling outreach ${isConn ? 'connection request note (VERY SHORT NOTE, max 700 characters total)' : 'direct message (max 700 characters total)'} from ${uName || 'the sender'} to ${pFirstName}. Begin strictly with "${greetings}", focus immediately on ${pFirstName}'s work, and sign off with "${closings},\\n${uName || 'Sender'}". Do NOT confuse sender and recipient and do NOT start with "I am ${uName || 'the sender'}".${(wantsResume && isValidResumeUrl) ? ` Make sure to include the portfolio/resume link (${uResume}).` : ''}`
       );
     }
 
@@ -2669,7 +2714,7 @@ const AiEngine = (() => {
       if (typeof onChunk === 'function') {
         text = await callClaudeStream(cleanKey, fullPrompt, 400, (token, accum) => {
           if (!signal?.aborted && !isSafetyRefusal(accum) && !isFeedPostOrSpam(accum) && typeof onChunk === 'function') {
-            const sanitizedChunk = sanitizeOutreach(accum, { prospect: p, user, tone, messageType, isConnectionNote: isConn, isStreaming: true });
+            const sanitizedChunk = sanitizeOutreach(accum, { prospect: p, user, tone, messageType, isConnectionNote: isConn, isStreaming: true, extraContext, customPrompt });
             onChunk(token, sanitizedChunk);
           }
         }, signal);
@@ -2685,7 +2730,7 @@ const AiEngine = (() => {
         throw new Error('Claude returned an invalid, safety-refused, or incomplete response.');
       }
 
-      let sanitized = sanitizeOutreach(text, { prospect: p, user, tone, messageType, isConnectionNote: isConn });
+      let sanitized = sanitizeOutreach(text, { prospect: p, user, tone, messageType, isConnectionNote: isConn, extraContext, customPrompt });
       return {
         text: sanitized,
         engineUsed: 'claude',
@@ -2755,7 +2800,7 @@ const AiEngine = (() => {
           if (fr) finishReason = fr;
           accumulated += delta;
           if (!signal?.aborted && !isSafetyRefusal(accumulated) && !isFeedPostOrSpam(accumulated) && typeof onChunk === 'function') {
-            const sanitizedChunk = sanitizeOutreach(accumulated, { prospect: p, user, tone, messageType, isConnectionNote: isConn, isStreaming: true });
+            const sanitizedChunk = sanitizeOutreach(accumulated, { prospect: p, user, tone, messageType, isConnectionNote: isConn, isStreaming: true, extraContext, customPrompt });
             onChunk(delta, sanitizedChunk);
           }
         }
@@ -2793,7 +2838,7 @@ const AiEngine = (() => {
         }
       }
 
-      let sanitized = sanitizeOutreach(candidateText, { prospect: p, user, tone, messageType, isConnectionNote: isConn });
+      let sanitized = sanitizeOutreach(candidateText, { prospect: p, user, tone, messageType, isConnectionNote: isConn, extraContext, customPrompt });
 
       if (!sanitized || isSafetyRefusal(sanitized) || isFeedPostOrSpam(sanitized) || (isHalfBakedOutput(sanitized) && sanitized.trim().length < 25)) {
         throw new Error('WebLLM returned an empty or truncated response.');
@@ -2825,6 +2870,7 @@ const AiEngine = (() => {
     resetWebLlmEngine,
     bustAndReloadModelCache,
     sanitizeOutreach,
+    hasResumeRequest,
     normalizeSignOff,
     normalizeProfile,
     formatSenderName,

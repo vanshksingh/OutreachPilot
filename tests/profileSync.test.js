@@ -1165,6 +1165,61 @@ describe('ProfileSync & Fingerprinting Test Suite', () => {
       assert.equal(res.approvedProfile.experienceEntries[0].title, 'Senior Backend Dev');
       assert.equal(res.resumeJson.experience[0].title, 'Senior Backend Dev');
     });
+
+    it('extracts vanity handles and strictly validates own profile match vs stranger profiles', () => {
+      // 1. extractLinkedInHandle
+      assert.equal(ProfileSync.extractLinkedInHandle('https://www.linkedin.com/in/vansh-kumar/'), 'vansh-kumar');
+      assert.equal(ProfileSync.extractLinkedInHandle('https://linkedin.com/in/vansh-kumar'), 'vansh-kumar');
+      assert.equal(ProfileSync.extractLinkedInHandle('http://linkedin.com/in/vansh-kumar?miniProfileUrn=urn'), 'vansh-kumar');
+      assert.equal(ProfileSync.extractLinkedInHandle('https://linkedin.com/in/jane-doe-123/recent-activity/'), 'jane-doe-123');
+      assert.equal(ProfileSync.extractLinkedInHandle(''), '');
+      assert.equal(ProfileSync.extractLinkedInHandle(null), '');
+      assert.equal(ProfileSync.extractLinkedInHandle('https://google.com'), '');
+
+      // 2. isOwnProfileMatch: matching handles
+      const myProfile = {
+        name: 'Vansh Kumar',
+        profileUrl: 'https://www.linkedin.com/in/vanshkumar/'
+      };
+      const savedUrl = 'https://www.linkedin.com/in/vanshkumar';
+      assert.equal(ProfileSync.isOwnProfileMatch(myProfile, savedUrl), true, 'Matching handles must pass');
+
+      // 3. isOwnProfileMatch: conflicting stranger profile
+      const strangerProfile = {
+        name: 'Alice Stranger',
+        profileUrl: 'https://www.linkedin.com/in/alicesmith/'
+      };
+      assert.equal(ProfileSync.isOwnProfileMatch(strangerProfile, savedUrl), false, 'Conflicting handles must be rejected');
+
+      // 4. isOwnProfileMatch: saved URL empty, but DOM indicates own profile
+      const ownProfileDom = {
+        name: 'Vansh Kumar',
+        profileUrl: 'https://www.linkedin.com/in/vanshkumar/',
+        isOwnProfile: true
+      };
+      assert.equal(ProfileSync.isOwnProfileMatch(ownProfileDom, ''), true, 'isOwnProfile DOM indicator must pass when savedUrl empty');
+
+      // 5. isOwnProfileMatch: saved URL empty, connectionStatus is self
+      const ownProfileSelf = {
+        name: 'Vansh Kumar',
+        profileUrl: 'https://www.linkedin.com/in/vanshkumar/',
+        connectionStatus: 'self'
+      };
+      assert.equal(ProfileSync.isOwnProfileMatch(ownProfileSelf, ''), true, 'connectionStatus=self must pass when savedUrl empty');
+
+      // 6. isOwnProfileMatch: saved URL empty, but prospect has stranger connection status
+      const strangerProspect = {
+        name: 'Bob Prospect',
+        profileUrl: 'https://www.linkedin.com/in/bobprospect/',
+        isOwnProfile: false,
+        connectionStatus: '1st'
+      };
+      assert.equal(ProfileSync.isOwnProfileMatch(strangerProspect, ''), false, 'Stranger prospect must be rejected when savedUrl empty');
+
+      // 7. isOwnProfileMatch: null / invalid profile
+      assert.equal(ProfileSync.isOwnProfileMatch(null, savedUrl), false);
+      assert.equal(ProfileSync.isOwnProfileMatch(undefined, savedUrl), false);
+    });
   });
 
 });

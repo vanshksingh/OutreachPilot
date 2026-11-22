@@ -1861,6 +1861,31 @@ const ProfileSync = (() => {
     return await sha256(canonical);
   }
 
+  function extractLinkedInHandle(url) {
+    if (!url || typeof url !== 'string') return '';
+    const match = url.toLowerCase().match(/linkedin\.com\/in\/([a-zA-Z0-9%_-]+)/);
+    return match ? decodeURIComponent(match[1]).replace(/\/+$/, '') : '';
+  }
+
+  function isOwnProfileMatch(scrapedProfile, savedLinkedinUrl) {
+    if (!scrapedProfile) return false;
+    const savedHandle = extractLinkedInHandle(savedLinkedinUrl);
+    const scrapedHandle = extractLinkedInHandle(scrapedProfile.profileUrl);
+
+    // If a saved handle exists, the scraped profile handle MUST match it
+    if (savedHandle && scrapedHandle && savedHandle !== scrapedHandle) {
+      return false;
+    }
+
+    // If saved handle matches scraped handle, it is verified
+    if (savedHandle && scrapedHandle && savedHandle === scrapedHandle) {
+      return true;
+    }
+
+    // Otherwise, require positive confirmation from DOM owner controls
+    return Boolean(scrapedProfile.isOwnProfile || scrapedProfile.connectionStatus === 'self');
+  }
+
   return {
     sha256,
     clean,
@@ -1897,6 +1922,8 @@ const ProfileSync = (() => {
     isFeedPostOrSpam,
     filterEligibleDiffs,
     generateGenerationCacheKey,
+    extractLinkedInHandle,
+    isOwnProfileMatch,
     PROMPT_TEMPLATE_VERSION
   };
 })();

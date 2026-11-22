@@ -72,10 +72,13 @@
 
       <!-- Outreach Goal Chips -->
       <div class="goal-row" id="type-chips">
-        <button class="goal-btn active" data-id="networking" data-value="Networking" title="Networking connection">Networking</button>
+        <button class="goal-btn active" data-id="networking" data-value="Networking"
+          title="Networking connection">Networking</button>
         <button class="goal-btn" data-id="job_opp" data-value="Job Opp" title="Job Opportunity">Job Opp</button>
-        <button class="goal-btn" data-id="referral" data-value="Referral" title="Referral request with resume link">Referral</button>
-        <button class="goal-btn" data-id="collab" data-value="Collab" title="Project or business collaboration">Collab</button>
+        <button class="goal-btn" data-id="referral" data-value="Referral"
+          title="Referral request with resume link">Referral</button>
+        <button class="goal-btn" data-id="collab" data-value="Collab"
+          title="Project or business collaboration">Collab</button>
       </div>
 
       <!-- Hubloop Animated Loader -->
@@ -89,7 +92,8 @@
         </div>
         <div class="loader-fact-pill">Did you know?</div>
         <div class="loader-fact-wrap">
-          <div class="loader-cue-text" id="loader-cue">Personalized messages get 3x higher reply rates on LinkedIn.</div>
+          <div class="loader-cue-text" id="loader-cue">Personalized messages get 3x higher reply rates on LinkedIn.
+          </div>
         </div>
       </div>
 
@@ -105,7 +109,8 @@
           </div>
           <div class="message-toolbar-actions">
             <button type="button" id="enrich-btn" class="deep-mode-btn hidden" title="Upgrade draft with WebLLM">
-              <svg class="deep-btn-icon" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <svg class="deep-btn-icon" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                 <rect x="4" y="4" width="16" height="16" rx="2"></rect>
                 <rect x="9" y="9" width="6" height="6"></rect>
                 <line x1="9" y1="1" x2="9" y2="4"></line>
@@ -117,7 +122,8 @@
                 <line x1="1" y1="9" x2="4" y2="9"></line>
                 <line x1="1" y1="14" x2="4" y2="14"></line>
               </svg>
-              <span id="enrich-spinner" class="spinner hidden" style="width: 10px; height: 10px; border-width: 1.5px;"></span>
+              <span id="enrich-spinner" class="spinner hidden"
+                style="width: 10px; height: 10px; border-width: 1.5px;"></span>
               <span id="enrich-btn-label">WebLLM</span>
             </button>
             <button type="button" id="copy-btn" class="copy-btn" title="Copy to clipboard">
@@ -260,7 +266,15 @@
 
           <!-- Resume Link -->
           <div class="field-group full">
-            <label class="field-label" for="resume-link">Your Resume or Portfolio Link</label>
+            <div class="field-label-row">
+              <label class="field-label" for="resume-link">Your Resume or Portfolio Link</label>
+              <a id="open-resume-link" href="#" target="_blank" class="field-link-tag hidden">
+                <span>Open Resume</span>
+                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14L21 3" />
+                </svg>
+              </a>
+            </div>
             <input id="resume-link" type="url" class="field-input"
               placeholder="https://drive.google.com/... or https://yourportfolio.com" autocomplete="off" />
           </div>
@@ -354,7 +368,8 @@
             <div class="engine-cards-horizontal" id="engine-btn-group">
               <button type="button" class="engine-card-btn active" data-engine="free">
                 <div class="engine-card-icon-wrap">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+                    stroke-linecap="round" stroke-linejoin="round">
                     <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
                   </svg>
                 </div>
@@ -366,7 +381,8 @@
 
               <button type="button" class="engine-card-btn" data-engine="web_llm">
                 <div class="engine-card-icon-wrap">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+                    stroke-linecap="round" stroke-linejoin="round">
                     <rect x="4" y="4" width="16" height="16" rx="2"></rect>
                     <rect x="9" y="9" width="6" height="6"></rect>
                     <line x1="9" y1="1" x2="9" y2="4"></line>
@@ -387,7 +403,8 @@
 
               <button type="button" class="engine-card-btn" data-engine="claude">
                 <div class="engine-card-icon-wrap">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+                    stroke-linecap="round" stroke-linejoin="round">
                     <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"></path>
                   </svg>
                 </div>
@@ -406,7 +423,8 @@
                 <div class="settings-accordion-title">Provider configuration</div>
                 <div class="settings-accordion-subtitle">Models, API keys and cache</div>
               </div>
-              <svg class="settings-accordion-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <svg class="settings-accordion-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none"
+                stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                 <polyline points="6 9 12 15 18 9"></polyline>
               </svg>
             </div>
@@ -423,11 +441,14 @@
                   <div class="select-wrapper">
                     <select id="webllm-model-select" class="field-select">
                       <option value="Qwen2.5-0.5B-Instruct-q4f16_1-MLC">Qwen 2.5 0.5B (~350 MB · Lightweight)</option>
-                      <option value="Qwen2.5-1.5B-Instruct-q4f16_1-MLC" selected>Qwen 2.5 1.5B (~980 MB · Recommended)</option>
-                      <option value="Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC">Qwen 2.5 Coder 1.5B (~980 MB · Tech/SWE)</option>
+                      <option value="Qwen2.5-1.5B-Instruct-q4f16_1-MLC" selected>Qwen 2.5 1.5B (~980 MB · Recommended)
+                      </option>
+                      <option value="Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC">Qwen 2.5 Coder 1.5B (~980 MB · Tech/SWE)
+                      </option>
                       <option value="Qwen2.5-3B-Instruct-q4f16_1-MLC">Qwen 2.5 3B (~1.8 GB · High Quality)</option>
                     </select>
-                    <svg class="select-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                    <svg class="select-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none"
+                      stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                       <polyline points="6 9 12 15 18 9"></polyline>
                     </svg>
                   </div>
@@ -438,11 +459,14 @@
                     Cached in browser. Ready for instant offline inference.
                   </div>
                   <div class="webllm-progress-bar-wrap hidden" id="webllm-progress-bar-wrap" style="margin: 4px 0;">
-                    <div id="webllm-progress-bar" style="height: 100%; width: 0%; background: var(--primary); transition: width 0.2s ease;"></div>
+                    <div id="webllm-progress-bar"
+                      style="height: 100%; width: 0%; background: var(--primary); transition: width 0.2s ease;"></div>
                   </div>
                   <div class="webllm-actions-row">
-                    <button type="button" class="btn btn-sm btn-primary" id="webllm-download-btn" style="flex: 1;">Re-Load / Verify Model</button>
-                    <button type="button" class="btn btn-sm btn-ghost" id="webllm-clear-btn" style="color: var(--text); font-size: 10.5px;">Clear Model Cache</button>
+                    <button type="button" class="btn btn-sm btn-primary" id="webllm-download-btn"
+                      style="flex: 1;">Re-Load / Verify Model</button>
+                    <button type="button" class="btn btn-sm btn-ghost" id="webllm-clear-btn"
+                      style="color: var(--text); font-size: 10.5px;">Clear Model Cache</button>
                   </div>
                 </div>
               </div>
@@ -454,14 +478,20 @@
                   Used for Claude Quick generation and Deep Upgrade. Stored securely on your device.
                 </div>
                 <div class="license-key-input-wrap">
-                  <input id="api-key" type="password" class="license-key-input" placeholder="sk-ant-api03-..." autocomplete="off" spellcheck="false" />
-                  <button type="button" class="btn-ghost icon-only-btn" id="toggle-key-visibility" title="Show / Hide API key" aria-label="Toggle API Key Visibility">
-                    <svg class="eye-svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <input id="api-key" type="password" class="license-key-input" placeholder="sk-ant-api03-..."
+                    autocomplete="off" spellcheck="false" />
+                  <button type="button" class="btn-ghost icon-only-btn" id="toggle-key-visibility"
+                    title="Show / Hide API key" aria-label="Toggle API Key Visibility">
+                    <svg class="eye-svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                      stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                       <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
                       <circle cx="12" cy="12" r="3"></circle>
                     </svg>
-                    <svg class="eye-off-svg hidden" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                      <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path>
+                    <svg class="eye-off-svg hidden" width="13" height="13" viewBox="0 0 24 24" fill="none"
+                      stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path
+                        d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24">
+                      </path>
                       <line x1="1" y1="1" x2="23" y2="23"></line>
                     </svg>
                   </button>
@@ -469,7 +499,8 @@
                 </div>
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 4px;">
                   <div class="key-validation-status hidden" id="key-validation-status"></div>
-                  <button type="button" class="btn-link-danger hidden" id="remove-key-btn" style="font-size: 10px; margin-left: auto;">Remove Key</button>
+                  <button type="button" class="btn-link-danger hidden" id="remove-key-btn"
+                    style="font-size: 10px; margin-left: auto;">Remove Key</button>
                 </div>
               </div>
             </div>
@@ -487,20 +518,25 @@
                 <div class="settings-accordion-title">Outreach Goals</div>
                 <div class="settings-accordion-subtitle" id="goals-settings-subtitle">4 default enabled · 0 custom</div>
               </div>
-              <svg class="settings-accordion-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <svg class="settings-accordion-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none"
+                stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                 <polyline points="6 9 12 15 18 9"></polyline>
               </svg>
             </div>
             <div class="settings-accordion-body">
               <div class="group-header-row" style="margin-bottom: 6px;">
-                <span style="font-size: 11px; font-weight: 500; color: var(--text-2);">Enable/disable default &amp; custom goals</span>
+                <span style="font-size: 11px; font-weight: 500; color: var(--text-2);">Enable/disable default &amp;
+                  custom goals</span>
                 <span class="quota-badge" id="custom-goals-count">0 / 4 Custom</span>
               </div>
-              <div class="goals-engine-notice hidden" id="goals-engine-notice" style="font-size: 10px; color: var(--warning, #f59e0b); margin-bottom: 6px; padding: 4px 8px; background: rgba(245, 158, 11, 0.1); border-radius: 4px;">
-                Custom goals require WebLLM or Claude. When Lite Engine is active, custom goals are preserved but default goals are used.
+              <div class="goals-engine-notice hidden" id="goals-engine-notice"
+                style="font-size: 10px; color: var(--warning, #f59e0b); margin-bottom: 6px; padding: 4px 8px; background: rgba(245, 158, 11, 0.1); border-radius: 4px;">
+                Custom goals require WebLLM or Claude. When Lite Engine is active, custom goals are preserved but
+                default goals are used.
               </div>
               <div class="goals-manager-list" id="goals-manager-list"></div>
-              <button type="button" class="btn btn-sm btn-subtle btn-full" id="add-custom-goal-btn" style="margin-top: 8px;">
+              <button type="button" class="btn btn-sm btn-subtle btn-full" id="add-custom-goal-btn"
+                style="margin-top: 8px;">
                 + Add Custom Goal (Max 10 chars)
               </button>
             </div>
@@ -513,7 +549,8 @@
                 <div class="settings-accordion-title">Global Persona</div>
                 <div class="settings-accordion-subtitle" id="persona-settings-subtitle">Directive for neural AI</div>
               </div>
-              <svg class="settings-accordion-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <svg class="settings-accordion-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none"
+                stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                 <polyline points="6 9 12 15 18 9"></polyline>
               </svg>
             </div>
@@ -522,7 +559,8 @@
                 Persistent background rule applied across messages. Available on Browser WebLLM and Anthropic Claude.
               </div>
               <div class="field-group full" id="persona-input-wrap" style="margin-bottom: 6px;">
-                <textarea id="custom-prompt" class="field-textarea" rows="3" placeholder="e.g. Keep under 75 words; mention I am based in London" spellcheck="false"></textarea>
+                <textarea id="custom-prompt" class="field-textarea" rows="3"
+                  placeholder="e.g. Keep under 75 words; mention I am based in London" spellcheck="false"></textarea>
               </div>
             </div>
           </div>
@@ -531,7 +569,8 @@
           <div class="settings-group">
             <div class="group-title">Appearance</div>
             <div class="theme-options-grid" id="theme-btn-group">
-              <button type="button" class="theme-btn active" data-theme="nordic" title="Nordic Pastel" aria-label="Nordic Pastel">
+              <button type="button" class="theme-btn active" data-theme="nordic" title="Nordic Pastel"
+                aria-label="Nordic Pastel">
                 <span class="theme-swatch-circle" style="background: #F0F6FA; border: 2px solid #38BDF8;"></span>
                 <span class="theme-label">Nordic</span>
               </button>
@@ -565,14 +604,16 @@
                 <div class="settings-accordion-title">Storage &amp; Privacy</div>
                 <div class="settings-accordion-subtitle">Cache, history and settings reset</div>
               </div>
-              <svg class="settings-accordion-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <svg class="settings-accordion-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none"
+                stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                 <polyline points="6 9 12 15 18 9"></polyline>
               </svg>
             </div>
             <div class="settings-accordion-body">
               <div class="privacy-card" id="privacy-settings-card">
                 <div class="settings-field-hint" style="margin-bottom: 10px;">
-                  Profile history and settings are stored in your browser. WebLLM runs locally. When you use Claude, relevant profile context is sent to Anthropic to generate your draft.
+                  Profile history and settings are stored in your browser. WebLLM runs locally. When you use Claude,
+                  relevant profile context is sent to Anthropic to generate your draft.
                 </div>
                 <div class="privacy-actions-list">
                   <div class="privacy-action-row">
@@ -592,9 +633,11 @@
                   <div class="privacy-action-row destructive">
                     <div class="privacy-action-info">
                       <div class="privacy-action-title" style="color: var(--danger, #ef4444);">Reset All Settings</div>
-                      <div class="privacy-action-desc">Restore defaults and remove Claude API key. Does not clear history or model cache.</div>
+                      <div class="privacy-action-desc">Restore defaults and remove Claude API key. Does not clear
+                        history or model cache.</div>
                     </div>
-                    <button type="button" class="btn btn-sm btn-danger" id="reset-profile-btn">Reset All Settings</button>
+                    <button type="button" class="btn btn-sm btn-danger" id="reset-profile-btn">Reset All
+                      Settings</button>
                   </div>
                 </div>
               </div>

@@ -713,7 +713,7 @@ async function handleQuickGenerate() {
     });
 
     stopLoaderAnimation();
-    let sanitizedResult = AiEngine.sanitizeOutreach(result.text || result, { prospect: currentProfile, user: settings, tone, messageType, isConnectionNote });
+    let sanitizedResult = AiEngine.sanitizeOutreach(result.text || result, { prospect: currentProfile, user: settings, tone, messageType, isConnectionNote, extraContext, customPrompt });
     if (isConnectionNote) {
       sanitizedResult = AiEngine.trimForConnectionNote(sanitizedResult, 700);
     }
@@ -1239,6 +1239,19 @@ function initProfileEvents() {
     }
   });
 
+  document.getElementById('resume-link')?.addEventListener('input', (e) => {
+    const val = e.target.value.trim();
+    const linkEl = document.getElementById('open-resume-link');
+    if (linkEl) {
+      if (val.startsWith('http://') || val.startsWith('https://')) {
+        linkEl.href = val;
+        linkEl.classList.remove('hidden');
+      } else {
+        linkEl.classList.add('hidden');
+      }
+    }
+  });
+
   document.getElementById('save-profile-btn')?.addEventListener('click', handleSaveProfile);
   document.getElementById('approve-all-diffs-btn')?.addEventListener('click', handleApproveAllDiffs);
   document.getElementById('reject-all-diffs-btn')?.addEventListener('click', handleRejectAllDiffs);
@@ -1304,6 +1317,19 @@ async function handleSyncSelfProfile() {
       return;
     }
 
+    const stored = await new Promise(r => chrome.storage.local.get(['userLinkedinUrl'], r));
+    const savedUrl = (stored.userLinkedinUrl || document.getElementById('user-linkedin-url')?.value || '').trim();
+
+    // Verification: ensure the scraped profile is genuinely the user's own profile
+    const isOwnMatch = typeof ProfileSync !== 'undefined' && ProfileSync.isOwnProfileMatch
+      ? ProfileSync.isOwnProfileMatch(res, savedUrl)
+      : Boolean(res.isOwnProfile || res.connectionStatus === 'self');
+
+    if (!isOwnMatch) {
+      showStatusBanner('self-sync-status', 'Cannot sync: This is not your profile. Please open your own LinkedIn profile to sync.', 'error');
+      return;
+    }
+
     res.isOwnProfile = true;
     res.connectionStatus = 'self';
 
@@ -1312,9 +1338,13 @@ async function handleSyncSelfProfile() {
     if (scrapedUrl) {
       const urlInput = document.getElementById('user-linkedin-url');
       if (urlInput && !urlInput.value) urlInput.value = scrapedUrl;
-      const stored = await new Promise(r => chrome.storage.local.get(['userLinkedinUrl'], r));
       if (!stored.userLinkedinUrl) {
         await new Promise(r => chrome.storage.local.set({ userLinkedinUrl: scrapedUrl }, r));
+      }
+      const linkEl = document.getElementById('open-user-linkedin-link');
+      if (linkEl) {
+        linkEl.href = scrapedUrl;
+        linkEl.classList.remove('hidden');
       }
     }
 
@@ -1417,7 +1447,18 @@ async function renderProfileModalData() {
     }
   }
   if (resumeInput) {
-    resumeInput.value = safeString(s.resumeLink || '');
+    const effectiveResume = safeString(s.resumeLink || '');
+    resumeInput.value = effectiveResume;
+    const resumeLinkEl = document.getElementById('open-resume-link');
+    if (resumeLinkEl) {
+      if (effectiveResume.startsWith('http://') || effectiveResume.startsWith('https://')) {
+        resumeLinkEl.href = effectiveResume;
+        resumeLinkEl.classList.remove('hidden');
+      } else {
+        resumeLinkEl.classList.add('hidden');
+        resumeLinkEl.href = '#';
+      }
+    }
   }
 
   // Restore uploaded resume file state
@@ -1725,6 +1766,24 @@ async function handleSaveProfile() {
   if (bgResponse) {
     if (bgResponse.success) {
       showStatusBanner('profile-save-status', 'Profile & resume saved successfully.', 'success');
+      const openResumeLinkEl = document.getElementById('open-resume-link');
+      if (openResumeLinkEl) {
+        if (resumeLink.startsWith('http://') || resumeLink.startsWith('https://')) {
+          openResumeLinkEl.href = resumeLink;
+          openResumeLinkEl.classList.remove('hidden');
+        } else {
+          openResumeLinkEl.classList.add('hidden');
+        }
+      }
+      const openUserLinkedinLinkEl = document.getElementById('open-user-linkedin-link');
+      if (openUserLinkedinLinkEl) {
+        if (userLinkedinUrl.startsWith('http://') || userLinkedinUrl.startsWith('https://')) {
+          openUserLinkedinLinkEl.href = userLinkedinUrl;
+          openUserLinkedinLinkEl.classList.remove('hidden');
+        } else {
+          openUserLinkedinLinkEl.classList.add('hidden');
+        }
+      }
     } else {
       showStatusBanner('profile-save-status', bgResponse.error || 'Failed to save profile.', 'error');
     }
@@ -3162,6 +3221,15 @@ async function loadStoredState() {
   const resumeLinkEl = document.getElementById('resume-link');
   if (s.resumeLink && resumeLinkEl) {
     resumeLinkEl.value = s.resumeLink;
+    const openResumeLinkEl = document.getElementById('open-resume-link');
+    if (openResumeLinkEl) {
+      if (s.resumeLink.startsWith('http://') || s.resumeLink.startsWith('https://')) {
+        openResumeLinkEl.href = s.resumeLink;
+        openResumeLinkEl.classList.remove('hidden');
+      } else {
+        openResumeLinkEl.classList.add('hidden');
+      }
+    }
   }
 
   const storedGoals = await new Promise(r => chrome.storage.local.get(['goalsConfig', 'activeGoalId'], r));

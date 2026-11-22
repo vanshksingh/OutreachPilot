@@ -2795,6 +2795,109 @@ VANSH KUMAR SINGH`;
       }
     });
 
+    it('accurately identifies resume/portfolio requests and includes resume link across all modes and goals', () => {
+      // 1. hasResumeRequest phrase matching
+      assert.equal(AiEngine.hasResumeRequest('add resume'), true);
+      assert.equal(AiEngine.hasResumeRequest('please include my resume link'), true);
+      assert.equal(AiEngine.hasResumeRequest('share my portfolio with them'), true);
+      assert.equal(AiEngine.hasResumeRequest('send cv'), true);
+      assert.equal(AiEngine.hasResumeRequest('attach resume'), true);
+      assert.equal(AiEngine.hasResumeRequest('with resume'), true);
+      assert.equal(AiEngine.hasResumeRequest('drop my resume link'), true);
+      assert.equal(AiEngine.hasResumeRequest('Just saying hello and networking'), false);
+      assert.equal(AiEngine.hasResumeRequest(''), false);
+      assert.equal(AiEngine.hasResumeRequest(null), false);
+
+      const p = { firstName: 'Alex', name: 'Alex Rivera', currentCompany: 'Acme Corp', currentTitle: 'Head of Engineering' };
+      const uWithResume = { userName: 'Jordan Lee', resumeLink: 'https://jordanlee.dev/resume.pdf' };
+      const uWithoutResume = { userName: 'Jordan Lee', resumeLink: '' };
+
+      // 2. Free Local Heuristic with chat box "add resume" on Networking goal
+      const freeWithChatResume = AiEngine.generateLocalFree({
+        prospect: p,
+        user: uWithResume,
+        messageType: 'Networking',
+        extraContext: 'add resume',
+        isConnectionNote: false
+      });
+      assert.match(freeWithChatResume, /https:\/\/jordanlee\.dev\/resume\.pdf/);
+      assert.match(freeWithChatResume, /Feel free to review my background here:/);
+
+      // Connection note variant
+      const freeConnWithChatResume = AiEngine.generateLocalFree({
+        prospect: p,
+        user: uWithResume,
+        messageType: 'Networking',
+        extraContext: 'add resume',
+        isConnectionNote: true
+      });
+      assert.match(freeConnWithChatResume, /https:\/\/jordanlee\.dev\/resume\.pdf/);
+      assert.match(freeConnWithChatResume, /Background:\s*https:\/\/jordanlee\.dev\/resume\.pdf/);
+
+      // Without resume link in user settings, do not append
+      const freeNoResume = AiEngine.generateLocalFree({
+        prospect: p,
+        user: uWithoutResume,
+        messageType: 'Networking',
+        extraContext: 'add resume',
+        isConnectionNote: false
+      });
+      assert.doesNotMatch(freeNoResume, /Background:/);
+      assert.doesNotMatch(freeNoResume, /Feel free to review my background here:/);
+
+      // 3. Prompt builders: buildSystemPrompt & buildUserPrompt
+      const sysPrompt = AiEngine.buildSystemPrompt({
+        prospect: p,
+        user: uWithResume,
+        messageType: 'Networking',
+        extraContext: 'include resume',
+        isConnectionNote: false
+      });
+      assert.match(sysPrompt, /https:\/\/jordanlee\.dev\/resume\.pdf/);
+      assert.match(sysPrompt, /Feel free to review my background here: https:\/\/jordanlee\.dev\/resume\.pdf/);
+
+      const userPrompt = AiEngine.buildUserPrompt({
+        prospect: p,
+        user: uWithResume,
+        messageType: 'Networking',
+        extraContext: 'include resume',
+        isConnectionNote: false
+      });
+      assert.match(userPrompt, /Resume Link: https:\/\/jordanlee\.dev\/resume\.pdf/);
+
+      // 4. Deep prompt builder: buildDeepPrompts
+      const deepPrompts = AiEngine.buildDeepPrompts({
+        prospect: p,
+        user: uWithResume,
+        messageType: 'Networking',
+        extraContext: 'add resume',
+        isConnectionNote: false
+      });
+      assert.match(deepPrompts.systemPrompt, /Resume \/ Portfolio: Explicitly include the sender's portfolio or resume link \(https:\/\/jordanlee\.dev\/resume\.pdf\)/);
+      assert.match(deepPrompts.userPrompt, /MANDATORY RESUME REQUIREMENT: Explicitly include sender portfolio\/resume link/);
+
+      // 5. sanitizeOutreach deterministic fallback insertion if model omitted resume
+      const rawModelOutput = `Hi Alex,\n\nI noticed your work at Acme Corp and would love to connect to discuss engineering leadership.\n\nRegards,\nJordan Lee`;
+      const sanitized = AiEngine.sanitizeOutreach(rawModelOutput, {
+        prospect: p,
+        user: uWithResume,
+        messageType: 'Networking',
+        extraContext: 'add resume',
+        isConnectionNote: false
+      });
+      assert.match(sanitized, /Feel free to review my background here: https:\/\/jordanlee\.dev\/resume\.pdf/);
+
+      // Sanitization with connection note
+      const sanitizedConn = AiEngine.sanitizeOutreach(rawModelOutput, {
+        prospect: p,
+        user: uWithResume,
+        messageType: 'Networking',
+        extraContext: 'add resume',
+        isConnectionNote: true
+      });
+      assert.match(sanitizedConn, /Background: https:\/\/jordanlee\.dev\/resume\.pdf/);
+    });
+
   });
 
 });
