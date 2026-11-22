@@ -1470,6 +1470,102 @@ VANSH KUMAR SINGH`;
         await AiEngine.deleteModelCache();
       }
     });
+
+    it('concurrent resetWebLlmEngine calls share the same unload task and do not race', async () => {
+      const restoreNav = mockNavigator({ gpu: {} });
+      const originalWebllm = globalThis.webllm;
+      let unloadCount = 0;
+
+      globalThis.webllm = {
+        hasModelInCache: async () => true,
+        deleteModelAllInfoInCache: async () => true,
+        CreateMLCEngine: async () => ({
+          unload: async () => {
+            await new Promise(r => setTimeout(r, 30));
+            unloadCount++;
+          },
+          chat: { completions: { create: async () => ({ choices: [{ message: { content: 'test' } }] }) } }
+        })
+      };
+
+      try {
+        await AiEngine.getOrInitWebLlmEngine('test-concurrent-reset');
+        assert.equal(unloadCount, 0);
+
+        // Fire multiple concurrent resets
+        const p1 = AiEngine.resetWebLlmEngine();
+        const p2 = AiEngine.resetWebLlmEngine();
+        const p3 = AiEngine.resetWebLlmEngine();
+
+        await Promise.all([p1, p2, p3]);
+        assert.equal(unloadCount, 1, 'Only exactly 1 unload() invocation should occur');
+      } finally {
+        restoreNav();
+        globalThis.webllm = originalWebllm;
+        await AiEngine.deleteModelCache();
+      }
+    });
+
+    it('getOrInitWebLlmEngine initiated during active resetWebLlmEngine awaits completion of unload', async () => {
+      const restoreNav = mockNavigator({ gpu: {} });
+      const originalWebllm = globalThis.webllm;
+      const sequence = [];
+
+      globalThis.webllm = {
+        hasModelInCache: async () => true,
+        deleteModelAllInfoInCache: async () => true,
+        CreateMLCEngine: async (modelId) => {
+          sequence.push(`create:${modelId}`);
+          return {
+            unload: async () => {
+              await new Promise(r => setTimeout(r, 25));
+              sequence.push(`unloaded:${modelId}`);
+            },
+            chat: { completions: { create: async () => ({ choices: [{ message: { content: 'test' } }] }) } }
+          };
+        }
+      };
+
+      try {
+        await AiEngine.resetWebLlmEngine();
+        await AiEngine.getOrInitWebLlmEngine('initial-model');
+        assert.deepEqual(sequence, ['create:initial-model']);
+
+        // Start reset (in flight) without awaiting immediately
+        const resetPromise = AiEngine.resetWebLlmEngine();
+        // Immediately request initialization of replacement model
+        const initPromise = AiEngine.getOrInitWebLlmEngine('replacement-model');
+
+        await Promise.all([resetPromise, initPromise]);
+        assert.deepEqual(
+          sequence,
+          ['create:initial-model', 'unloaded:initial-model', 'create:replacement-model'],
+          'Creation of replacement must happen strictly after unload finishes'
+        );
+      } finally {
+        restoreNav();
+        globalThis.webllm = originalWebllm;
+        await AiEngine.deleteModelCache();
+      }
+    });
+
+    it('isHalfBakedOutput accurately distinguishes valid concise outreach from truncated text', () => {
+      // Valid concise outreach
+      assert.strictEqual(AiEngine.isHalfBakedOutput('Hi Subrat, saw your work at Google and wanted to connect.'), false);
+      assert.strictEqual(AiEngine.isHalfBakedOutput("Hi Subrat, I'd love to connect here on LinkedIn."), false);
+      assert.strictEqual(AiEngine.isHalfBakedOutput('Hi Subrat,\n\nI noticed your work at Google.\n\nBest,\nVansh'), false);
+      assert.strictEqual(AiEngine.isHalfBakedOutput('Hello Maya,\n\nExcited to follow your team.\n\nWarm regards,\nJordan'), false);
+
+      // Genuinely truncated or half-baked output
+      assert.strictEqual(AiEngine.isHalfBakedOutput(''), true, 'Empty string is half baked');
+      assert.strictEqual(AiEngine.isHalfBakedOutput(null), true, 'Null is half baked');
+      assert.strictEqual(AiEngine.isHalfBakedOutput('Hi Subrat,'), true, 'Only greeting is half baked');
+      assert.strictEqual(AiEngine.isHalfBakedOutput('Hi Subrat, and'), true, 'Dangling "and" is half baked');
+      assert.strictEqual(AiEngine.isHalfBakedOutput('Hi Subrat, I noticed your work and'), true, 'Cut off sentence ending in "and" is half baked');
+      assert.strictEqual(AiEngine.isHalfBakedOutput('Hi Subrat, I noticed your work -'), true, 'Dangling hyphen is half baked');
+      assert.strictEqual(AiEngine.isHalfBakedOutput('Hi Subrat, I noticed your work:'), true, 'Dangling colon is half baked');
+      assert.strictEqual(AiEngine.isHalfBakedOutput('Hi Subrat,\n\nBest,\nVansh'), true, 'Greeting and sign-off without body is half baked');
+    });
   });
 
 });
