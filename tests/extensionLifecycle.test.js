@@ -1649,5 +1649,68 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
       // 4. Extended fact duration (4200ms)
       assert.match(js, /\},\s*4200\);/);
     });
+
+    it('guarantees popup.js implements Deep timeout abort cancellation, lock retention, and explicit model preservation', () => {
+      const fs = require('fs');
+      const path = require('path');
+      const js = fs.readFileSync(path.join(__dirname, '../popup.js'), 'utf8');
+
+      // 1. AbortController instantiated and signal passed to generateDeepUpgrade
+      assert.match(js, /const abortController = new AbortController\(\);/, 'popup.js must instantiate AbortController');
+      assert.match(js, /signal:\s*abortController\.signal/, 'popup.js must pass signal to generateDeepUpgrade');
+
+      // 2. Timeout aborts controller and rejects
+      assert.match(js, /abortController\.abort\(\)/, 'popup.js timeout must abort controller');
+      assert.match(js, /clearTimeout\(timeoutId\)/, 'popup.js must clear timeout resources');
+
+      // 3. onChunk and onProgress drop late chunks after timeout or abort
+      assert.match(js, /if\s*\(opId !== currentDeepOperationId \|\| abortController\.signal\.aborted\)\s*return;/, 'popup.js must drop late chunks');
+
+      // 4. Retains generation lock until underlying deepGenerationPromise genuinely settles
+      assert.match(js, /deepGenerationPromise\.finally\(\(\) => \{/, 'popup.js must retain lock until underlying promise settles');
+
+      // 5. Explicit WebLLM configuration logic prevents DOM select default leakage
+      assert.match(js, /const isModelExplicit = Boolean\(isWebllmExplicitlyConfigured \|\| settings\.webllmModel/, 'popup.js must check explicit configuration');
+    });
+
+    it('guarantees updateDeepButtonVisibility disables enrichBtn when isUpgradingDeep is true during settling', () => {
+      const elements = {
+        'enrich-btn': { classList: { add: () => {}, remove: () => {} }, disabled: false, querySelector: () => ({ classList: { add: () => {}, remove: () => {} } }) },
+        'enrich-btn-label': { textContent: '' },
+        'enrich-spinner': { classList: { add: () => {}, remove: () => {} } },
+        'api-key': { value: '' }
+      };
+
+      const origDoc = globalThis.document;
+      const origWin = globalThis.window;
+      const origNav = globalThis.navigator;
+
+      globalThis.window = {};
+      globalThis.navigator = { gpu: {} };
+      globalThis.document = {
+        getElementById: (id) => elements[id] || null,
+        querySelectorAll: () => [],
+        addEventListener: () => {}
+      };
+
+      try {
+        const popup = require('../popup.js');
+        popup.setDraftState('quick_draft');
+        popup.setIsUpgradingDeep(true);
+        popup.updateDeepButtonVisibility();
+
+        assert.equal(elements['enrich-btn'].disabled, true, 'enrich-btn must be disabled while isUpgradingDeep is true');
+        assert.equal(elements['enrich-btn-label'].textContent, 'Upgrading...');
+
+        popup.setIsUpgradingDeep(false);
+        popup.updateDeepButtonVisibility();
+        assert.equal(elements['enrich-btn'].disabled, false, 'enrich-btn must be re-enabled once settling finishes');
+        assert.equal(elements['enrich-btn-label'].textContent, 'WebLLM');
+      } finally {
+        globalThis.document = origDoc;
+        globalThis.window = origWin;
+        globalThis.navigator = origNav;
+      }
+    });
   });
 });

@@ -926,11 +926,114 @@ const AiEngine = (() => {
   const DEEP_WEBLLM_MODEL = 'Qwen2.5-0.5B-Instruct-q4f16_1-MLC';
   let activeWebLlmEngine = null;
   let activeWebLlmModelId = null;
-  let _engineInitPromise = null;
+  let _currentLifecycleEpoch = 0;
+  let _activeInferences = 0;
+  let _inferenceDrainWaiters = [];
+  let _isDeviceLost = false;
+  let _inFlightInit = null;
   let _engineUnloadPromise = null;
 
   function isWebGPUSupported() {
     return Boolean(typeof navigator !== 'undefined' && navigator.gpu);
+  }
+
+  function acquireInferenceLock(engine) {
+    if (_isDeviceLost) return () => {};
+    _activeInferences++;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      _activeInferences = Math.max(0, _activeInferences - 1);
+      if (_activeInferences === 0) {
+        const waiters = _inferenceDrainWaiters.slice();
+        _inferenceDrainWaiters = [];
+        waiters.forEach(w => { try { w(); } catch (_) {} });
+      }
+    };
+  }
+
+  function waitForInferencesToDrain(timeoutMs = 15000) {
+    if (_isDeviceLost || _activeInferences === 0) {
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        _inferenceDrainWaiters = _inferenceDrainWaiters.filter(w => w !== onDrain);
+        resolve();
+      }, timeoutMs);
+      const onDrain = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      _inferenceDrainWaiters.push(onDrain);
+    });
+  }
+
+  function attachInferenceTracker(engine) {
+    if (!engine || !engine.chat || !engine.chat.completions || engine._inferenceTrackerAttached) {
+      return engine;
+    }
+    const originalCreate = engine.chat.completions.create.bind(engine.chat.completions);
+    engine.chat.completions.create = async function trackedCreate(...args) {
+      if (typeof engine._onFirstCreate === 'function') {
+        engine._onFirstCreate();
+        engine._onFirstCreate = null;
+      }
+      const release = acquireInferenceLock(engine);
+      try {
+        const res = await originalCreate(...args);
+        if (res && typeof res[Symbol.asyncIterator] === 'function') {
+          const originalIterator = res[Symbol.asyncIterator].bind(res);
+          return {
+            [Symbol.asyncIterator]() {
+              const it = originalIterator();
+              let iteratorDone = false;
+              return {
+                async next() {
+                  if (iteratorDone) return { done: true, value: undefined };
+                  try {
+                    const item = await it.next();
+                    if (item.done) {
+                      iteratorDone = true;
+                      release();
+                    }
+                    return item;
+                  } catch (err) {
+                    iteratorDone = true;
+                    release();
+                    throw err;
+                  }
+                },
+                async return(value) {
+                  iteratorDone = true;
+                  release();
+                  if (typeof it.return === 'function') {
+                    return await it.return(value);
+                  }
+                  return { done: true, value };
+                },
+                async throw(err) {
+                  iteratorDone = true;
+                  release();
+                  if (typeof it.throw === 'function') {
+                    return await it.throw(err);
+                  }
+                  throw err;
+                }
+              };
+            }
+          };
+        }
+        release();
+        return res;
+      } catch (err) {
+        release();
+        throw err;
+      }
+    };
+    engine._inferenceTrackerAttached = true;
+    return engine;
   }
 
   async function requestPersistentStorage() {
@@ -944,33 +1047,92 @@ const AiEngine = (() => {
     } catch (_) { }
   }
 
-  function resetWebLlmEngine() {
+  function resetWebLlmEngine(isDeviceLost = false) {
+    if (isDeviceLost) {
+      _isDeviceLost = true;
+      _activeInferences = 0;
+      const waiters = _inferenceDrainWaiters.slice();
+      _inferenceDrainWaiters = [];
+      waiters.forEach(w => { try { w(); } catch (_) {} });
+    }
+
     if (_engineUnloadPromise) {
       return _engineUnloadPromise;
     }
 
+    // Invalidate current lifecycle epoch synchronously so in-flight init cannot publish
+    const resetEpoch = ++_currentLifecycleEpoch;
+
+    // Capture in-flight init and active engine before clearing state
+    const pendingInit = _inFlightInit;
+    _inFlightInit = null;
+
     const engineToUnload = activeWebLlmEngine;
     activeWebLlmEngine = null;
     activeWebLlmModelId = null;
-    _engineInitPromise = null;
 
-    if (!engineToUnload || typeof engineToUnload.unload !== 'function') {
+    const needsPendingWait = Boolean(pendingInit && pendingInit.promise);
+    const needsDrain = !isDeviceLost && _activeInferences > 0;
+    const needsUnload = Boolean(engineToUnload && typeof engineToUnload.unload === 'function');
+
+    if (!needsPendingWait && !needsDrain && !needsUnload) {
+      if (isDeviceLost) {
+        _isDeviceLost = false;
+      }
       return Promise.resolve();
     }
 
     const unloadTask = (async () => {
       try {
-        console.log('[AiEngine] Unloading WebLLM engine and releasing GPU resources...');
-        await engineToUnload.unload();
-        console.log('[AiEngine] WebLLM engine unloaded successfully.');
+        // 1. If an initialization is in-flight, await its completion/settlement
+        if (pendingInit && pendingInit.promise) {
+          try {
+            if (isDeviceLost || _isDeviceLost) {
+              await Promise.race([
+                pendingInit.promise,
+                new Promise(r => setTimeout(r, 1000))
+              ]);
+            } else {
+              await pendingInit.promise;
+            }
+          } catch (_) {}
+        }
+
+        // 2. Wait for any active inferences on the engine to drain (unless device lost)
+        if (!isDeviceLost && !_isDeviceLost) {
+          await waitForInferencesToDrain();
+        }
+
+        // 3. Unload the engine if valid
+        if (engineToUnload && typeof engineToUnload.unload === 'function') {
+          console.log('[AiEngine] Unloading WebLLM engine and releasing GPU resources...');
+          if (isDeviceLost || _isDeviceLost) {
+            await Promise.race([
+              engineToUnload.unload(),
+              new Promise(r => setTimeout(r, 1000))
+            ]).catch(() => {});
+          } else {
+            await engineToUnload.unload();
+          }
+          console.log('[AiEngine] WebLLM engine unloaded successfully.');
+        }
       } catch (err) {
         console.warn('[AiEngine] Engine unload error (non-fatal):', err);
       } finally {
+        if (isDeviceLost) {
+          _isDeviceLost = false;
+        }
         _engineUnloadPromise = null;
       }
     })();
 
-    _engineUnloadPromise = unloadTask;
+    _engineUnloadPromise = unloadTask.finally(() => {
+      if (isDeviceLost) {
+        _isDeviceLost = false;
+      }
+      _engineUnloadPromise = null;
+    });
+
     return _engineUnloadPromise;
   }
 
@@ -1132,12 +1294,20 @@ const AiEngine = (() => {
     return await getOrInitWebLlmEngine(modelId, onProgress, false);
   }
 
-  async function getOrInitWebLlmEngine(modelId = DEFAULT_WEBLLM_MODEL, onProgress, forceReload = false) {
+  async function getOrInitWebLlmEngine(modelId = DEFAULT_WEBLLM_MODEL, onProgress, forceReload = false, signal = null) {
     if (!isWebGPUSupported()) {
       throw new Error('WebGPU is not supported or not enabled in your browser. Please enable chrome://flags/#enable-unsafe-webgpu or switch to Free Local AI / Claude.');
     }
 
+    if (signal?.aborted) {
+      throw new Error('WebLLM operation was aborted.');
+    }
+
     await requestPersistentStorage();
+
+    if (signal?.aborted) {
+      throw new Error('WebLLM operation was aborted.');
+    }
 
     // 1. Await any in-flight unload first to prevent competing GPU allocations
     if (_engineUnloadPromise) {
@@ -1149,22 +1319,59 @@ const AiEngine = (() => {
       await resetWebLlmEngine();
     }
 
-    // 3. Fast path: requested model is already active
-    if (activeWebLlmEngine && activeWebLlmModelId === modelId) {
-      return activeWebLlmEngine;
-    }
-
-    // 4. Concurrency mutex: if an initialization is already in flight, await it
-    if (_engineInitPromise) {
-      try {
-        await _engineInitPromise;
-      } catch (_) { }
-      if (activeWebLlmEngine && activeWebLlmModelId === modelId) {
-        return activeWebLlmEngine;
+    // 3. Fast path: requested model is already active and no unload is running
+    if (activeWebLlmEngine && activeWebLlmModelId === modelId && !_engineUnloadPromise) {
+      const eng = activeWebLlmEngine;
+      if (eng) {
+        const releaseLease = acquireInferenceLock(eng);
+        const leaseTimer = setTimeout(() => {
+          releaseLease();
+        }, 25);
+        eng._onFirstCreate = () => {
+          clearTimeout(leaseTimer);
+          releaseLease();
+        };
       }
+      return eng;
     }
 
-    // 5. If different model loaded, await reset before creating new engine
+    // 4. Same-model concurrency: if initialization for this exact model is in flight, share it
+    if (_inFlightInit && _inFlightInit.modelId === modelId && !_inFlightInit.aborted) {
+      if (typeof onProgress === 'function') {
+        _inFlightInit.addProgressCallback(onProgress);
+      }
+      let eng;
+      if (signal) {
+        const abortPromise = new Promise((_, reject) => {
+          const onAbort = () => reject(new Error('WebLLM operation was aborted.'));
+          if (signal.aborted) onAbort();
+          else signal.addEventListener('abort', onAbort, { once: true });
+        });
+        eng = await Promise.race([_inFlightInit.promise, abortPromise]);
+      } else {
+        eng = await _inFlightInit.promise;
+      }
+      if (eng) {
+        const releaseLease = acquireInferenceLock(eng);
+        const leaseTimer = setTimeout(() => {
+          releaseLease();
+        }, 25);
+        eng._onFirstCreate = () => {
+          clearTimeout(leaseTimer);
+          releaseLease();
+        };
+      }
+      return eng;
+    }
+
+    // 5. If different model initialization is in flight, await it before switching
+    if (_inFlightInit && _inFlightInit.modelId !== modelId) {
+      try {
+        await _inFlightInit.promise;
+      } catch (_) {}
+    }
+
+    // 6. If different model loaded, await reset before creating new engine
     if (activeWebLlmEngine && activeWebLlmModelId !== modelId) {
       await resetWebLlmEngine();
     }
@@ -1173,46 +1380,119 @@ const AiEngine = (() => {
       await _engineUnloadPromise;
     }
 
-    _engineInitPromise = (async () => {
-      const lib = await getWebLlmLibrary();
-      console.log('[AiEngine] Initializing WebLLM engine for model:', modelId);
-      const engine = await lib.CreateMLCEngine(modelId, {
-        initProgressCallback: (report) => {
-          if (typeof onProgress === 'function') {
-            onProgress(report);
-          }
-        }
-      });
+    // 7. Check fast path again in case another task loaded it while we were waiting
+    if (activeWebLlmEngine && activeWebLlmModelId === modelId) {
+      const eng = activeWebLlmEngine;
+      if (eng) {
+        const releaseLease = acquireInferenceLock(eng);
+        const leaseTimer = setTimeout(() => {
+          releaseLease();
+        }, 25);
+        eng._onFirstCreate = () => {
+          clearTimeout(leaseTimer);
+          releaseLease();
+        };
+      }
+      return eng;
+    }
 
-      // Listen for WebGPU device loss (system sleep, power suspend, display sleep)
-      // to prevent stale dead engine reuse after leaving the machine for a day
+    const initEpoch = ++_currentLifecycleEpoch;
+    const progressCallbacks = new Set();
+    if (typeof onProgress === 'function') {
+      progressCallbacks.add(onProgress);
+    }
+
+    const initTask = (async () => {
       try {
-        const gpuDevice = engine.device || (engine.pipeline && engine.pipeline.device);
-        if (gpuDevice && gpuDevice.lost && typeof gpuDevice.lost.then === 'function') {
-          gpuDevice.lost.then((info) => {
-            console.warn('[AiEngine] WebGPU device was lost (system sleep / GPU context reset). Invalidating engine:', info);
-            if (activeWebLlmEngine === engine) {
-              resetWebLlmEngine();
+        const lib = await getWebLlmLibrary();
+        console.log('[AiEngine] Initializing WebLLM engine for model:', modelId);
+        const engine = await lib.CreateMLCEngine(modelId, {
+          initProgressCallback: (report) => {
+            for (const cb of progressCallbacks) {
+              try { cb(report); } catch (_) {}
             }
-          }).catch(() => {});
-        }
-      } catch (_) { }
+          }
+        });
 
-      activeWebLlmEngine = engine;
-      activeWebLlmModelId = modelId;
-      console.log('[AiEngine] WebLLM engine initialized successfully for model:', modelId);
-      return engine;
+        // If this initialization was invalidated/superseded during CreateMLCEngine
+        if (initEpoch !== _currentLifecycleEpoch) {
+          console.warn('[AiEngine] Engine initialization for', modelId, 'became obsolete. Unloading immediately...');
+          try {
+            if (typeof engine.unload === 'function') {
+              if (_isDeviceLost) {
+                await Promise.race([engine.unload(), new Promise(r => setTimeout(r, 1000))]).catch(() => {});
+              } else {
+                await engine.unload();
+              }
+            }
+          } catch (_) {}
+          throw new Error(`Engine initialization for ${modelId} was aborted by a reset or model change.`);
+        }
+
+        // Listen for WebGPU device loss
+        try {
+          const gpuDevice = engine.device || (engine.pipeline && engine.pipeline.device);
+          if (gpuDevice && gpuDevice.lost && typeof gpuDevice.lost.then === 'function') {
+            gpuDevice.lost.then((info) => {
+              console.warn('[AiEngine] WebGPU device was lost (system sleep / GPU context reset). Invalidating engine:', info);
+              if (activeWebLlmEngine === engine || activeWebLlmEngine === null) {
+                resetWebLlmEngine(true);
+              }
+            }).catch(() => {});
+          }
+        } catch (_) {}
+
+        attachInferenceTracker(engine);
+        activeWebLlmEngine = engine;
+        activeWebLlmModelId = modelId;
+        console.log('[AiEngine] WebLLM engine initialized successfully for model:', modelId);
+        return engine;
+      } catch (initErr) {
+        if (activeWebLlmEngine === null && activeWebLlmModelId === modelId) {
+          activeWebLlmModelId = null;
+        }
+        throw initErr;
+      } finally {
+        if (_inFlightInit && _inFlightInit.epoch === initEpoch) {
+          _inFlightInit = null;
+        }
+      }
     })();
 
+    _inFlightInit = {
+      modelId,
+      epoch: initEpoch,
+      promise: initTask,
+      addProgressCallback: (cb) => progressCallbacks.add(cb)
+    };
+
     try {
-      const engine = await _engineInitPromise;
+      let engine;
+      if (signal) {
+        const abortPromise = new Promise((_, reject) => {
+          const onAbort = () => reject(new Error('WebLLM operation was aborted.'));
+          if (signal.aborted) onAbort();
+          else signal.addEventListener('abort', onAbort, { once: true });
+        });
+        engine = await Promise.race([initTask, abortPromise]);
+      } else {
+        engine = await initTask;
+      }
+      if (engine) {
+        const releaseLease = acquireInferenceLock(engine);
+        const leaseTimer = setTimeout(() => {
+          releaseLease();
+        }, 25);
+        engine._onFirstCreate = () => {
+          clearTimeout(leaseTimer);
+          releaseLease();
+        };
+      }
       return engine;
-    } catch (initErr) {
-      activeWebLlmEngine = null;
-      activeWebLlmModelId = null;
-      throw initErr;
     } finally {
-      _engineInitPromise = null;
+      if (_inFlightInit && _inFlightInit.epoch === initEpoch) {
+        _inFlightInit = null;
+      }
     }
   }
 
@@ -1435,11 +1715,20 @@ const AiEngine = (() => {
         }
 
         let candidateText = fullText;
-        if (isHalfBakedOutput(candidateText)) {
+        let isHalf = isHalfBakedOutput(candidateText);
+        if (isHalf) {
           const trimmed = trimToLastCompleteSentence(fullText);
           if (trimmed && !isHalfBakedOutput(trimmed)) {
             candidateText = trimmed;
+            isHalf = false;
           }
+        }
+
+        if (isHalf && attempt < maxRetries) {
+          console.warn(`[AiEngine] WebLLM stream produced half-baked output (attempt ${attempt}):`, fullText);
+          await resetWebLlmEngine();
+          lastErr = new Error('WebLLM stream produced incomplete or half-baked output');
+          continue;
         }
 
         const sanitized = sanitizeOutreach(candidateText, { prospect, user, tone, messageType });
@@ -1554,7 +1843,7 @@ const AiEngine = (() => {
   /**
    * Anthropic Claude API Integration (Direct Browser Access)
    */
-  async function callClaude(apiKey, prompt, maxTokens = 400) {
+  async function callClaude(apiKey, prompt, maxTokens = 400, signal = null) {
     if (!apiKey) throw new Error('No Anthropic API key provided. Please configure your key in Settings.');
 
     const res = await fetch(ANTHROPIC_URL, {
@@ -1569,7 +1858,8 @@ const AiEngine = (() => {
         model: ANTHROPIC_MODEL,
         max_tokens: maxTokens,
         messages: [{ role: 'user', content: prompt }]
-      })
+      }),
+      signal: signal || undefined
     });
 
     const data = await res.json().catch(() => ({}));
@@ -1581,7 +1871,7 @@ const AiEngine = (() => {
     return text;
   }
 
-  async function callClaudeStream(apiKey, prompt, maxTokens = 400, onChunk = null) {
+  async function callClaudeStream(apiKey, prompt, maxTokens = 400, onChunk = null, signal = null) {
     if (!apiKey) throw new Error('No Anthropic API key provided.');
 
     const res = await fetch(ANTHROPIC_URL, {
@@ -1597,7 +1887,8 @@ const AiEngine = (() => {
         max_tokens: maxTokens,
         stream: true,
         messages: [{ role: 'user', content: prompt }]
-      })
+      }),
+      signal: signal || undefined
     });
 
     if (!res.ok) {
@@ -1611,6 +1902,10 @@ const AiEngine = (() => {
     let accumulated = '';
 
     while (true) {
+      if (signal?.aborted) {
+        try { reader.cancel(); } catch (_) {}
+        throw new Error('Claude generation aborted');
+      }
       const { done, value } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
@@ -1618,6 +1913,10 @@ const AiEngine = (() => {
       buffer = lines.pop();
 
       for (const line of lines) {
+        if (signal?.aborted) {
+          try { reader.cancel(); } catch (_) {}
+          throw new Error('Claude generation aborted');
+        }
         const trimmed = line.trim();
         if (!trimmed.startsWith('data:')) continue;
         const jsonStr = trimmed.slice(5).trim();
@@ -1627,7 +1926,7 @@ const AiEngine = (() => {
           if (parsed.type === 'content_block_delta' && parsed.delta?.text) {
             const token = parsed.delta.text;
             accumulated += token;
-            if (typeof onChunk === 'function') {
+            if (!signal?.aborted && typeof onChunk === 'function') {
               onChunk(token, accumulated);
             }
           }
@@ -1660,7 +1959,7 @@ const AiEngine = (() => {
     return sanitizeOutreach(text, { prospect: p, user, tone, messageType });
   }
 
-  async function generateWithClaudeStream({ apiKey, prospect, user, messageType, tone, customPrompt = '', extraContext = '', onChunk }) {
+  async function generateWithClaudeStream({ apiKey, prospect, user, messageType, tone, customPrompt = '', extraContext = '', onChunk, signal = null }) {
     const p = normalizeProfile(prospect);
     const systemPrompt = buildSystemPrompt({ prospect: p, user, messageType, tone, customPrompt, resumeLink: user.resumeLink });
     const userPrompt = buildUserPrompt({ prospect: p, user, messageType, tone, extraContext });
@@ -1669,7 +1968,7 @@ const AiEngine = (() => {
       if (!isSafetyRefusal(accum) && !isFeedPostOrSpam(accum) && typeof onChunk === 'function') {
         onChunk(token, sanitizeOutreach(accum, { prospect: p, user, tone, messageType }));
       }
-    });
+    }, signal);
     if (isSafetyRefusal(text) || isFeedPostOrSpam(text)) {
       const fallback = generateLocalFree({ prospect, user, messageType, tone, customPrompt, extraContext });
       if (typeof onChunk === 'function') {
@@ -1962,9 +2261,14 @@ const AiEngine = (() => {
       quickDraft = '',
       webllmModel = '',
       isConnectionNote = false,
+      signal = null,
       onProgress,
       onChunk
     }) {
+      if (signal?.aborted) {
+        throw new Error('Deep upgrade was aborted.');
+      }
+
       if (provider !== 'claude' && provider !== 'web_llm') {
         throw new Error(`Unsupported Deep provider: ${provider}`);
       }
@@ -1997,13 +2301,17 @@ const AiEngine = (() => {
 
         if (typeof onChunk === 'function') {
           text = await callClaudeStream(cleanKey, fullPrompt, 400, (token, accum) => {
-            if (!isSafetyRefusal(accum) && !isFeedPostOrSpam(accum) && typeof onChunk === 'function') {
+            if (!signal?.aborted && !isSafetyRefusal(accum) && !isFeedPostOrSpam(accum) && typeof onChunk === 'function') {
               const sanitizedChunk = sanitizeOutreach(accum, { prospect: p, user, tone, messageType, isConnectionNote: isConn });
               onChunk(token, isConn ? trimForConnectionNote(sanitizedChunk, 200) : sanitizedChunk);
             }
-          });
+          }, signal);
         } else {
-          text = await callClaude(cleanKey, fullPrompt, 400);
+          text = await callClaude(cleanKey, fullPrompt, 400, signal);
+        }
+
+        if (signal?.aborted) {
+          throw new Error('Deep upgrade was aborted.');
         }
 
         if (!text || isSafetyRefusal(text) || isFeedPostOrSpam(text) || isHalfBakedOutput(text)) {
@@ -2027,10 +2335,18 @@ const AiEngine = (() => {
           throw new Error('WebGPU is not supported or not enabled in your browser. Deep with WebLLM requires WebGPU.');
         }
 
+        if (signal?.aborted) {
+          throw new Error('Deep upgrade was aborted.');
+        }
+
         // Reuse user's configured WebLLM model if available; fallback to dedicated 0.5B model
         const configuredModel = (webllmModel || user?.webllmModel || '').trim();
         const targetModel = configuredModel || DEEP_WEBLLM_MODEL;
-        const engine = await getOrInitWebLlmEngine(targetModel, onProgress);
+        const engine = await getOrInitWebLlmEngine(targetModel, onProgress, false, signal);
+
+        if (signal?.aborted) {
+          throw new Error('Deep upgrade was aborted.');
+        }
 
         const webLlmStopTokens = [
           '\n\nCRITICAL',
@@ -2055,20 +2371,30 @@ const AiEngine = (() => {
             stream: true,
             temperature: 0.15,
             max_tokens: 220,
-            stop: webLlmStopTokens
+            stop: webLlmStopTokens,
+            signal: signal || undefined
           });
 
           let accumulated = '';
           for await (const chunk of stream) {
+            if (signal?.aborted) {
+              if (typeof stream.controller?.abort === 'function') {
+                try { stream.controller.abort(); } catch (_) {}
+              }
+              throw new Error('Deep upgrade was aborted.');
+            }
             const delta = chunk.choices[0]?.delta?.content || '';
             accumulated += delta;
-            if (typeof onChunk === 'function') {
+            if (!signal?.aborted && !isSafetyRefusal(accumulated) && !isFeedPostOrSpam(accumulated) && typeof onChunk === 'function') {
               const sanitizedChunk = sanitizeOutreach(accumulated, { prospect: p, user, tone, messageType, isConnectionNote: isConn, isStreaming: true });
               onChunk(delta, isConn ? trimForConnectionNote(sanitizedChunk, 200) : sanitizedChunk);
             }
           }
           text = accumulated;
         } else {
+          if (signal?.aborted) {
+            throw new Error('Deep upgrade was aborted.');
+          }
           const completion = await engine.chat.completions.create({
             messages: [
               { role: 'system', content: systemPrompt },
@@ -2076,9 +2402,17 @@ const AiEngine = (() => {
             ],
             temperature: 0.15,
             max_tokens: 220,
-            stop: webLlmStopTokens
+            stop: webLlmStopTokens,
+            signal: signal || undefined
           });
+          if (signal?.aborted) {
+            throw new Error('Deep upgrade was aborted.');
+          }
           text = completion.choices[0]?.message?.content || '';
+        }
+
+        if (signal?.aborted) {
+          throw new Error('Deep upgrade was aborted.');
         }
 
         let candidateText = text;

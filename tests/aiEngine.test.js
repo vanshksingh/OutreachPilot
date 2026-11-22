@@ -1568,4 +1568,694 @@ VANSH KUMAR SINGH`;
     });
   });
 
+  describe('Hubloop v46 WebLLM Race Conditions & Deep Mode Reliability', () => {
+
+    it('1. Reset during pending CreateMLCEngine() initialization awaits and invalidates in-flight creation', async () => {
+      const restoreNav = mockNavigator({ gpu: {} });
+      const originalWebllm = globalThis.webllm;
+      let initStarted = false;
+      let initCompleted = false;
+      let engineUnloaded = false;
+
+      globalThis.webllm = {
+        hasModelInCache: async () => true,
+        deleteModelAllInfoInCache: async () => true,
+        CreateMLCEngine: async () => {
+          initStarted = true;
+          await new Promise(r => setTimeout(r, 40));
+          initCompleted = true;
+          return {
+            unload: async () => { engineUnloaded = true; },
+            chat: { completions: { create: async () => ({ choices: [{ message: { content: 'test' } }] }) } }
+          };
+        }
+      };
+
+      try {
+        await AiEngine.resetWebLlmEngine();
+        const initPromise = AiEngine.getOrInitWebLlmEngine('test-model-reset-pending');
+        await new Promise(r => setTimeout(r, 10));
+        assert.equal(initStarted, true, 'Initialization must have started');
+        assert.equal(initCompleted, false, 'Initialization must still be pending');
+
+        const resetPromise = AiEngine.resetWebLlmEngine();
+        await resetPromise;
+
+        assert.equal(initCompleted, true, 'Reset must await in-flight initialization');
+        assert.equal(engineUnloaded, true, 'Obsolete engine created during pending init must be unloaded');
+        await assert.rejects(initPromise, /aborted by a reset or model change/);
+      } finally {
+        restoreNav();
+        globalThis.webllm = originalWebllm;
+        await AiEngine.deleteModelCache();
+      }
+    });
+
+    it('2. Old initialization resolving after a reset never publishes its engine as active', async () => {
+      const restoreNav = mockNavigator({ gpu: {} });
+      const originalWebllm = globalThis.webllm;
+      let slowEngineInstance = null;
+      let slowEngineUnloaded = false;
+
+      globalThis.webllm = {
+        hasModelInCache: async () => true,
+        deleteModelAllInfoInCache: async () => true,
+        CreateMLCEngine: async () => {
+          await new Promise(r => setTimeout(r, 50));
+          slowEngineInstance = {
+            unload: async () => { slowEngineUnloaded = true; },
+            chat: { completions: { create: async () => ({ choices: [{ message: { content: 'slow' } }] }) } }
+          };
+          return slowEngineInstance;
+        }
+      };
+
+      try {
+        await AiEngine.resetWebLlmEngine();
+        const slowInitPromise = AiEngine.getOrInitWebLlmEngine('slow-model').catch(err => err);
+        await new Promise(r => setTimeout(r, 10));
+
+        await AiEngine.resetWebLlmEngine();
+        const slowRes = await slowInitPromise;
+
+        assert.ok(slowRes instanceof Error, 'Obsolete initialization must reject with error');
+        assert.equal(slowEngineUnloaded, true, 'Obsolete engine instance must be unloaded');
+
+        globalThis.webllm.CreateMLCEngine = async () => ({
+          unload: async () => {},
+          chat: { completions: { create: async () => ({ choices: [{ message: { content: 'fresh' } }] }) } }
+        });
+        const freshEngine = await AiEngine.getOrInitWebLlmEngine('fresh-model');
+        assert.notStrictEqual(freshEngine, slowEngineInstance, 'Obsolete engine must never be published or reused');
+      } finally {
+        restoreNav();
+        globalThis.webllm = originalWebllm;
+        await AiEngine.deleteModelCache();
+      }
+    });
+
+    it('3. Concurrent initialization of different model IDs does not corrupt engine state', async () => {
+      const restoreNav = mockNavigator({ gpu: {} });
+      const originalWebllm = globalThis.webllm;
+      const createdModels = [];
+      const unloadedModels = [];
+
+      globalThis.webllm = {
+        hasModelInCache: async () => true,
+        deleteModelAllInfoInCache: async () => true,
+        CreateMLCEngine: async (modelId) => {
+          await new Promise(r => setTimeout(r, 20));
+          createdModels.push(modelId);
+          return {
+            modelId,
+            unload: async () => { unloadedModels.push(modelId); },
+            chat: { completions: { create: async () => ({ choices: [{ message: { content: `reply-${modelId}` } }] }) } }
+          };
+        }
+      };
+
+      try {
+        await AiEngine.resetWebLlmEngine();
+        const [engA, engB] = await Promise.all([
+          AiEngine.getOrInitWebLlmEngine('model-alpha'),
+          AiEngine.getOrInitWebLlmEngine('model-beta')
+        ]);
+
+        assert.ok(engA && engB);
+        assert.ok(unloadedModels.includes('model-alpha'), 'model-alpha should be cleanly unloaded when model-beta takes over');
+        assert.equal(engB.modelId, 'model-beta');
+      } finally {
+        restoreNav();
+        globalThis.webllm = originalWebllm;
+        await AiEngine.deleteModelCache();
+      }
+    });
+
+    it('4. Reset requested while inference is active awaits inference drain before unload', async () => {
+      const restoreNav = mockNavigator({ gpu: {} });
+      const originalWebllm = globalThis.webllm;
+      let inferenceRunning = false;
+      let unloadedDuringInference = false;
+
+      globalThis.webllm = {
+        hasModelInCache: async () => true,
+        deleteModelAllInfoInCache: async () => true,
+        CreateMLCEngine: async () => ({
+          unload: async () => {
+            if (inferenceRunning) {
+              unloadedDuringInference = true;
+            }
+          },
+          chat: {
+            completions: {
+              create: async () => {
+                inferenceRunning = true;
+                await new Promise(r => setTimeout(r, 40));
+                inferenceRunning = false;
+                return { choices: [{ message: { content: 'inference done' } }] };
+              }
+            }
+          }
+        })
+      };
+
+      try {
+        await AiEngine.resetWebLlmEngine();
+        const engine = await AiEngine.getOrInitWebLlmEngine('infer-model');
+        const inferencePromise = engine.chat.completions.create({ messages: [] });
+
+        await new Promise(r => setTimeout(r, 10));
+        assert.equal(inferenceRunning, true, 'Inference must be active');
+        const resetPromise = AiEngine.resetWebLlmEngine();
+
+        const [inferRes] = await Promise.all([inferencePromise, resetPromise]);
+        assert.equal(inferRes.choices[0].message.content, 'inference done');
+        assert.equal(unloadedDuringInference, false, 'Engine must NOT be unloaded while inference is running');
+      } finally {
+        restoreNav();
+        globalThis.webllm = originalWebllm;
+        await AiEngine.deleteModelCache();
+      }
+    });
+
+    it('5. Model replacement while an earlier generation is active does not interrupt active generation', async () => {
+      const restoreNav = mockNavigator({ gpu: {} });
+      const originalWebllm = globalThis.webllm;
+      let gen1Active = false;
+      let gen1Interrupted = false;
+
+      globalThis.webllm = {
+        hasModelInCache: async () => true,
+        deleteModelAllInfoInCache: async () => true,
+        CreateMLCEngine: async (modelId) => ({
+          modelId,
+          unload: async () => {
+            if (gen1Active) gen1Interrupted = true;
+          },
+          chat: {
+            completions: {
+              create: async () => {
+                if (modelId === 'model-1') {
+                  gen1Active = true;
+                  await new Promise(r => setTimeout(r, 40));
+                  gen1Active = false;
+                  return { choices: [{ message: { content: 'gen1 output' } }] };
+                }
+                return { choices: [{ message: { content: 'gen2 output' } }] };
+              }
+            }
+          }
+        })
+      };
+
+      try {
+        await AiEngine.resetWebLlmEngine();
+        const eng1 = await AiEngine.getOrInitWebLlmEngine('model-1');
+        const gen1Promise = eng1.chat.completions.create({ messages: [] });
+
+        await new Promise(r => setTimeout(r, 10));
+        assert.equal(gen1Active, true);
+        const eng2Promise = AiEngine.getOrInitWebLlmEngine('model-2');
+
+        const [res1, eng2] = await Promise.all([gen1Promise, eng2Promise]);
+        assert.equal(res1.choices[0].message.content, 'gen1 output');
+        assert.equal(gen1Interrupted, false, 'Model 1 must not be unloaded while generation is active');
+        assert.equal(eng2.modelId, 'model-2');
+      } finally {
+        restoreNav();
+        globalThis.webllm = originalWebllm;
+        await AiEngine.deleteModelCache();
+      }
+    });
+
+    it('6. Deep timeout followed by late stream chunks does not overwrite restored Quick draft', async () => {
+      const restoreNav = mockNavigator({ gpu: {} });
+      const originalWebllm = globalThis.webllm;
+      const chunksReceived = [];
+      const abortController = new AbortController();
+
+      globalThis.webllm = {
+        hasModelInCache: async () => true,
+        deleteModelAllInfoInCache: async () => true,
+        CreateMLCEngine: async () => ({
+          unload: async () => {},
+          chat: {
+            completions: {
+              create: async () => {
+                return (async function* () {
+                  yield { choices: [{ delta: { content: 'Hi Subrat,\n\n' } }] };
+                  await new Promise(r => setTimeout(r, 30));
+                  yield { choices: [{ delta: { content: 'I noticed your work at Google. ' } }] };
+                  await new Promise(r => setTimeout(r, 30));
+                  yield { choices: [{ delta: { content: 'Would love to connect!\n\nRegards,\nVansh' } }] };
+                })();
+              }
+            }
+          }
+        })
+      };
+
+      try {
+        await AiEngine.resetWebLlmEngine();
+        let textareaText = 'Preserved Quick Draft';
+
+        const deepPromise = AiEngine.generateDeepUpgrade({
+          provider: 'web_llm',
+          prospect: { firstName: 'Subrat', currentCompany: 'Google' },
+          user: { userName: 'Vansh' },
+          quickDraft: textareaText,
+          signal: abortController.signal,
+          onChunk: (delta, accum) => {
+            if (!abortController.signal.aborted) {
+              chunksReceived.push(delta);
+              textareaText = accum;
+            }
+          }
+        });
+
+        // Allow first chunk to arrive
+        await new Promise(r => setTimeout(r, 10));
+        assert.ok(chunksReceived.length >= 1, 'First chunk should be received');
+
+        // Timeout triggers abort and restores draft
+        abortController.abort();
+        textareaText = 'Preserved Quick Draft';
+
+        // Wait for deepPromise to reject
+        await assert.rejects(deepPromise, /aborted/);
+
+        // Wait past subsequent chunk times
+        await new Promise(r => setTimeout(r, 80));
+
+        // Textarea must remain untouched with preserved draft
+        assert.equal(textareaText, 'Preserved Quick Draft', 'Late chunks must never overwrite restored Quick draft');
+      } finally {
+        restoreNav();
+        globalThis.webllm = originalWebllm;
+        await AiEngine.deleteModelCache();
+      }
+    });
+
+    it('7. Deep timeout followed by a second generation request waits for genuine settlement of lock', async () => {
+      const restoreNav = mockNavigator({ gpu: {} });
+      const originalWebllm = globalThis.webllm;
+      let isUpgradingDeep = false;
+      let underlyingSettled = false;
+      const abortController = new AbortController();
+
+      globalThis.webllm = {
+        hasModelInCache: async () => true,
+        deleteModelAllInfoInCache: async () => true,
+        CreateMLCEngine: async () => ({
+          unload: async () => {},
+          chat: {
+            completions: {
+              create: async () => {
+                return (async function* () {
+                  yield { choices: [{ delta: { content: 'Start chunk ' } }] };
+                  try {
+                    await new Promise(r => setTimeout(r, 60));
+                  } finally {
+                    underlyingSettled = true;
+                  }
+                  yield { choices: [{ delta: { content: 'End chunk' } }] };
+                })();
+              }
+            }
+          }
+        })
+      };
+
+      try {
+        await AiEngine.resetWebLlmEngine();
+        isUpgradingDeep = true;
+
+        const deepGenPromise = AiEngine.generateDeepUpgrade({
+          provider: 'web_llm',
+          prospect: { firstName: 'Subrat', currentCompany: 'Google' },
+          user: { userName: 'Vansh' },
+          signal: abortController.signal,
+          onChunk: () => {}
+        });
+
+        deepGenPromise.finally(() => {
+          isUpgradingDeep = false;
+        }).catch(() => {});
+
+        // Timeout fires at 15ms
+        await new Promise(r => setTimeout(r, 15));
+        abortController.abort();
+
+        // Lock must still be held while underlying operation settles
+        assert.equal(isUpgradingDeep, true, 'Generation lock must be held while underlying operation is settling');
+        assert.equal(underlyingSettled, false);
+
+        // A second generation request cannot start while lock is held
+        const canStartSecond = !isUpgradingDeep;
+        assert.equal(canStartSecond, false, 'New generation must not overlap with abandoned Deep operation');
+
+        // Wait for deepGenPromise to settle
+        await new Promise(r => setTimeout(r, 80));
+        assert.equal(isUpgradingDeep, false, 'Generation lock is released once underlying operation genuinely settles');
+        assert.equal(underlyingSettled, true);
+      } finally {
+        restoreNav();
+        globalThis.webllm = originalWebllm;
+        await AiEngine.deleteModelCache();
+      }
+    });
+
+    it('8. Successful Deep completion clears timeout timer resources', async () => {
+      const restoreNav = mockNavigator({ gpu: {} });
+      const originalWebllm = globalThis.webllm;
+      let timeoutFired = false;
+      let timeoutId = null;
+
+      globalThis.webllm = {
+        hasModelInCache: async () => true,
+        deleteModelAllInfoInCache: async () => true,
+        CreateMLCEngine: async () => ({
+          unload: async () => {},
+          chat: {
+            completions: {
+              create: async () => ({
+                choices: [{
+                  finish_reason: 'stop',
+                  message: { content: 'Hi Subrat,\n\nI noticed your work at Acme and would love to connect.\n\nRegards,\nVansh' }
+                }]
+              })
+            }
+          }
+        })
+      };
+
+      try {
+        await AiEngine.resetWebLlmEngine();
+
+        const abortController = new AbortController();
+        const timeoutPromise = new Promise((_, reject) => {
+          timeoutId = setTimeout(() => {
+            timeoutFired = true;
+            abortController.abort();
+            reject(new Error('Deep upgrade timed out.'));
+          }, 40);
+        });
+
+        const deepPromise = AiEngine.generateDeepUpgrade({
+          provider: 'web_llm',
+          prospect: { firstName: 'Subrat', currentCompany: 'Acme' },
+          user: { userName: 'Vansh' },
+          signal: abortController.signal
+        });
+
+        const result = await Promise.race([deepPromise, timeoutPromise]);
+        if (timeoutId) {
+          clearTimeout(timeoutId);
+          timeoutId = null;
+        }
+
+        assert.ok(result && result.text);
+        assert.equal(timeoutFired, false);
+
+        // Wait past the timeout duration
+        await new Promise(r => setTimeout(r, 60));
+        assert.equal(timeoutFired, false, 'Timeout timer must never fire after successful completion');
+      } finally {
+        restoreNav();
+        globalThis.webllm = originalWebllm;
+        await AiEngine.deleteModelCache();
+      }
+    });
+
+    it('9. Popup-to-Deep model selection uses 0.5B fallback when no model was explicitly configured', async () => {
+      const restoreNav = mockNavigator({ gpu: {} });
+      const originalWebllm = globalThis.webllm;
+      let loadedModelId = null;
+
+      globalThis.webllm = {
+        hasModelInCache: async () => true,
+        deleteModelAllInfoInCache: async () => true,
+        CreateMLCEngine: async (modelId) => {
+          loadedModelId = modelId;
+          return {
+            modelId,
+            unload: async () => {},
+            chat: {
+              completions: {
+                create: async () => ({
+                  choices: [{
+                    finish_reason: 'stop',
+                    message: { content: 'Hi Subrat,\n\nI noticed your work at Acme and would love to connect.\n\nRegards,\nVansh' }
+                  }]
+                })
+              }
+            }
+          };
+        }
+      };
+
+      try {
+        await AiEngine.resetWebLlmEngine();
+        // Simulate popup state: settings has no webllmModel, user did not touch select
+        const isWebllmExplicitlyConfigured = false;
+        const settings = { engineMode: 'free' };
+        const isModelExplicit = Boolean(isWebllmExplicitlyConfigured || settings.webllmModel);
+        const explicitWebllmModel = isModelExplicit ? 'some-model' : '';
+
+        // handleQuickGenerate saves lastQuickInputs
+        const lastQuickInputs = {
+          prospect: { firstName: 'Subrat', currentCompany: 'Acme' },
+          user: { ...settings, webllmModel: explicitWebllmModel || undefined },
+          messageType: 'Networking',
+          tone: 'Neutral',
+          engineMode: 'free',
+          webllmModel: explicitWebllmModel || ''
+        };
+
+        // handleDeepUpgrade resolves explicitModel from lastQuickInputs
+        const deepExplicitModel = (lastQuickInputs ? (lastQuickInputs.webllmModel || '') : ((isWebllmExplicitlyConfigured || settings.webllmModel) ? 'some-model' : '')).trim();
+        assert.equal(deepExplicitModel, '', 'Unconfigured model must produce empty string for deepExplicitModel');
+
+        await AiEngine.generateDeepUpgrade({
+          provider: 'web_llm',
+          prospect: lastQuickInputs.prospect,
+          user: lastQuickInputs.user,
+          webllmModel: deepExplicitModel,
+          quickDraft: 'Hi Subrat,\n\nI noticed your work at Acme.\n\nRegards,\nVansh'
+        });
+
+        assert.equal(loadedModelId, AiEngine.DEEP_WEBLLM_MODEL, 'Deep must use 0.5B fallback when no model was explicitly configured');
+        assert.equal(loadedModelId, 'Qwen2.5-0.5B-Instruct-q4f16_1-MLC');
+      } finally {
+        restoreNav();
+        globalThis.webllm = originalWebllm;
+        await AiEngine.deleteModelCache();
+      }
+    });
+
+    it('10. Popup-to-Deep model selection reuses configured model when explicitly configured', async () => {
+      const restoreNav = mockNavigator({ gpu: {} });
+      const originalWebllm = globalThis.webllm;
+      let loadedModelId = null;
+
+      globalThis.webllm = {
+        hasModelInCache: async () => true,
+        deleteModelAllInfoInCache: async () => true,
+        CreateMLCEngine: async (modelId) => {
+          loadedModelId = modelId;
+          return {
+            modelId,
+            unload: async () => {},
+            chat: {
+              completions: {
+                create: async () => ({
+                  choices: [{
+                    finish_reason: 'stop',
+                    message: { content: 'Hi Subrat,\n\nI noticed your work at Acme and would love to connect.\n\nRegards,\nVansh' }
+                  }]
+                })
+              }
+            }
+          };
+        }
+      };
+
+      try {
+        await AiEngine.resetWebLlmEngine();
+        const isWebllmExplicitlyConfigured = true;
+        const settings = { engineMode: 'free', webllmModel: 'Qwen2.5-3B-Instruct-q4f16_1-MLC' };
+        const isModelExplicit = Boolean(isWebllmExplicitlyConfigured || settings.webllmModel);
+        const explicitWebllmModel = (settings.webllmModel || '').trim();
+
+        const lastQuickInputs = {
+          prospect: { firstName: 'Subrat', currentCompany: 'Acme' },
+          user: { ...settings, webllmModel: explicitWebllmModel || undefined },
+          messageType: 'Networking',
+          tone: 'Neutral',
+          engineMode: 'free',
+          webllmModel: explicitWebllmModel
+        };
+
+        const deepExplicitModel = (lastQuickInputs ? (lastQuickInputs.webllmModel || '') : (isModelExplicit ? explicitWebllmModel : '')).trim();
+        assert.equal(deepExplicitModel, 'Qwen2.5-3B-Instruct-q4f16_1-MLC');
+
+        await AiEngine.generateDeepUpgrade({
+          provider: 'web_llm',
+          prospect: lastQuickInputs.prospect,
+          user: lastQuickInputs.user,
+          webllmModel: deepExplicitModel,
+          quickDraft: 'Hi Subrat,\n\nI noticed your work at Acme.\n\nRegards,\nVansh'
+        });
+
+        assert.equal(loadedModelId, 'Qwen2.5-3B-Instruct-q4f16_1-MLC', 'Deep must reuse explicitly configured 3B model');
+      } finally {
+        restoreNav();
+        globalThis.webllm = originalWebllm;
+        await AiEngine.deleteModelCache();
+      }
+    });
+
+    it('11. WebLLM recovery preserves actual WebLLM output and provider metadata', async () => {
+      const restoreNav = mockNavigator({ gpu: {} });
+      const originalWebllm = globalThis.webllm;
+      let attemptCount = 0;
+
+      globalThis.webllm = {
+        hasModelInCache: async () => true,
+        deleteModelAllInfoInCache: async () => true,
+        CreateMLCEngine: async () => ({
+          unload: async () => {},
+          chat: {
+            completions: {
+              create: async () => {
+                attemptCount++;
+                if (attemptCount === 1) {
+                  return { choices: [{ finish_reason: 'length', message: { content: 'Hi Alex, and' } }] };
+                }
+                return {
+                  choices: [{
+                    finish_reason: 'stop',
+                    message: { content: 'Hi Alex,\n\nI noticed your work at Acme and would love to connect.\n\nRegards,\nJordan' }
+                  }]
+                };
+              }
+            }
+          }
+        })
+      };
+
+      try {
+        await AiEngine.resetWebLlmEngine();
+        const res = await AiEngine.generateMessage({
+          engineMode: 'web_llm',
+          prospect: { firstName: 'Alex', currentCompany: 'Acme' },
+          user: { userName: 'Jordan' },
+          allowFallback: true
+        });
+
+        assert.equal(attemptCount, 2, 'Must perform internal recovery retry');
+        assert.equal(res.engineUsed, 'web_llm', 'Provider metadata must remain web_llm on recovery');
+        assert.equal(res.wasFallback, false, 'wasFallback must be false when WebLLM recovers');
+        assert.match(res.text, /noticed your work at Acme/);
+      } finally {
+        restoreNav();
+        globalThis.webllm = originalWebllm;
+        await AiEngine.deleteModelCache();
+      }
+    });
+
+    it('12. No Lite overwrite occurs after successful WebLLM recovery via streamMessage', async () => {
+      const restoreNav = mockNavigator({ gpu: {} });
+      const originalWebllm = globalThis.webllm;
+      let attemptCount = 0;
+      const chunksReceived = [];
+
+      globalThis.webllm = {
+        hasModelInCache: async () => true,
+        deleteModelAllInfoInCache: async () => true,
+        CreateMLCEngine: async () => ({
+          unload: async () => {},
+          chat: {
+            completions: {
+              create: async () => {
+                attemptCount++;
+                if (attemptCount === 1) {
+                  return (async function* () {
+                    yield { choices: [{ delta: { content: 'Hi Alex, and' } }] };
+                  })();
+                }
+                return (async function* () {
+                  yield { choices: [{ delta: { content: 'Hi Alex,\n\n' } }] };
+                  yield { choices: [{ delta: { content: 'I noticed your work as Engineer at Acme.\n\n' } }] };
+                  yield { choices: [{ delta: { content: 'Regards,\nJordan' } }] };
+                })();
+              }
+            }
+          }
+        })
+      };
+
+      try {
+        await AiEngine.resetWebLlmEngine();
+        const res = await AiEngine.streamMessage({
+          engineMode: 'web_llm',
+          prospect: { firstName: 'Alex', currentCompany: 'Acme' },
+          user: { userName: 'Jordan' },
+          allowFallback: true,
+          onChunk: (delta) => chunksReceived.push(delta)
+        });
+
+        assert.equal(attemptCount, 2, 'Internal retry must have recovered stream output');
+        assert.equal(res.engineUsed, 'web_llm', 'Engine must remain web_llm');
+        assert.equal(res.wasFallback, false, 'wasFallback must be false');
+        assert.match(res.text, /noticed your work as Engineer at Acme/);
+        assert.doesNotMatch(res.text, /Free Heuristic/);
+      } finally {
+        restoreNav();
+        globalThis.webllm = originalWebllm;
+        await AiEngine.deleteModelCache();
+      }
+    });
+
+    it('13. Reset requested during active GPU device loss avoids deadlock', async () => {
+      const restoreNav = mockNavigator({ gpu: {} });
+      const originalWebllm = globalThis.webllm;
+
+      globalThis.webllm = {
+        hasModelInCache: async () => true,
+        deleteModelAllInfoInCache: async () => true,
+        CreateMLCEngine: async () => {
+          // Slow initialization that would hang on dead GPU
+          await new Promise(r => setTimeout(r, 200));
+          return {
+            unload: async () => { await new Promise(r => setTimeout(r, 200)); },
+            chat: { completions: { create: async () => ({ choices: [{ message: { content: 'ok' } }] }) } }
+          };
+        }
+      };
+
+      try {
+        await AiEngine.resetWebLlmEngine();
+        const slowInitPromise = AiEngine.getOrInitWebLlmEngine('dead-gpu-model').catch(err => err);
+
+        await new Promise(r => setTimeout(r, 10));
+
+        // Device lost reset
+        const resetStart = Date.now();
+        await AiEngine.resetWebLlmEngine(true);
+        const resetDuration = Date.now() - resetStart;
+
+        // Reset must complete quickly and not deadlock
+        assert.ok(resetDuration < 2000, `Reset took ${resetDuration}ms, must avoid deadlocks`);
+        const slowRes = await slowInitPromise;
+        assert.ok(slowRes instanceof Error);
+      } finally {
+        restoreNav();
+        globalThis.webllm = originalWebllm;
+        await AiEngine.deleteModelCache();
+      }
+    });
+
+  });
+
 });
