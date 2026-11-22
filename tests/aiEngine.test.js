@@ -1271,4 +1271,205 @@ VANSH KUMAR SINGH`;
     });
   });
 
+  describe('WebLLM Backend Reliability & Lifecycle (v43)', () => {
+    it('resetWebLlmEngine awaits active engine unload() before resolving', async () => {
+      const restoreNav = mockNavigator({ gpu: {} });
+      const originalWebllm = globalThis.webllm;
+      let unloadFinished = false;
+
+      globalThis.webllm = {
+        hasModelInCache: async () => true,
+        deleteModelAllInfoInCache: async () => true,
+        CreateMLCEngine: async () => ({
+          unload: async () => {
+            await new Promise(r => setTimeout(r, 20));
+            unloadFinished = true;
+          },
+          chat: { completions: { create: async () => ({ choices: [{ message: { content: 'test' } }] }) } }
+        })
+      };
+
+      try {
+        await AiEngine.getOrInitWebLlmEngine('test-model');
+        assert.equal(unloadFinished, false, 'Should not be unloaded yet');
+        await AiEngine.resetWebLlmEngine();
+        assert.equal(unloadFinished, true, 'resetWebLlmEngine must await unload before resolving');
+      } finally {
+        restoreNav();
+        globalThis.webllm = originalWebllm;
+        await AiEngine.deleteModelCache();
+      }
+    });
+
+    it('concurrent getOrInitWebLlmEngine calls serialize and yield the same engine instance', async () => {
+      const restoreNav = mockNavigator({ gpu: {} });
+      const originalWebllm = globalThis.webllm;
+      let engineInstancesCreated = 0;
+
+      globalThis.webllm = {
+        hasModelInCache: async () => true,
+        deleteModelAllInfoInCache: async () => true,
+        CreateMLCEngine: async () => {
+          await new Promise(r => setTimeout(r, 25));
+          engineInstancesCreated++;
+          return {
+            unload: async () => {},
+            chat: { completions: { create: async () => ({ choices: [{ message: { content: 'test' } }] }) } }
+          };
+        }
+      };
+
+      try {
+        await AiEngine.resetWebLlmEngine();
+        const [eng1, eng2, eng3] = await Promise.all([
+          AiEngine.getOrInitWebLlmEngine('concurrent-model'),
+          AiEngine.getOrInitWebLlmEngine('concurrent-model'),
+          AiEngine.getOrInitWebLlmEngine('concurrent-model')
+        ]);
+
+        assert.equal(engineInstancesCreated, 1, 'Only 1 engine instance should be created across concurrent calls');
+        assert.strictEqual(eng1, eng2);
+        assert.strictEqual(eng2, eng3);
+      } finally {
+        restoreNav();
+        globalThis.webllm = originalWebllm;
+        await AiEngine.deleteModelCache();
+      }
+    });
+
+    it('switching WebLLM models awaits unload of previous model before initializing new model', async () => {
+      const restoreNav = mockNavigator({ gpu: {} });
+      const originalWebllm = globalThis.webllm;
+      const lifecycleEvents = [];
+
+      globalThis.webllm = {
+        hasModelInCache: async () => true,
+        deleteModelAllInfoInCache: async () => true,
+        CreateMLCEngine: async (modelId) => {
+          lifecycleEvents.push(`create:${modelId}`);
+          return {
+            modelId,
+            unload: async () => {
+              await new Promise(r => setTimeout(r, 20));
+              lifecycleEvents.push(`unloaded:${modelId}`);
+            },
+            chat: { completions: { create: async () => ({ choices: [{ message: { content: 'test' } }] }) } }
+          };
+        }
+      };
+
+      try {
+        await AiEngine.resetWebLlmEngine();
+        await AiEngine.getOrInitWebLlmEngine('model-1');
+        assert.deepEqual(lifecycleEvents, ['create:model-1']);
+
+        await AiEngine.getOrInitWebLlmEngine('model-2');
+        assert.deepEqual(lifecycleEvents, ['create:model-1', 'unloaded:model-1', 'create:model-2'], 'Model 1 unload must complete before Model 2 creation');
+      } finally {
+        restoreNav();
+        globalThis.webllm = originalWebllm;
+        await AiEngine.deleteModelCache();
+      }
+    });
+
+    it('WebLLM stream preserves valid generated text (>= 25 chars) if stream iterator glitches upon completion', async () => {
+      const restoreNav = mockNavigator({ gpu: {} });
+      const originalWebllm = globalThis.webllm;
+
+      globalThis.webllm = {
+        hasModelInCache: async () => true,
+        deleteModelAllInfoInCache: async () => true,
+        CreateMLCEngine: async () => ({
+          unload: async () => {},
+          chat: {
+            completions: {
+              create: async () => {
+                const chunks = [
+                  'Hi Maya,\n\n',
+                  'I noticed your work as Staff Engineer at QuantumScale. ',
+                  'Would love to connect!\n\n',
+                  'Best regards,\nJordan'
+                ];
+                return (async function* () {
+                  for (const c of chunks) {
+                    yield { choices: [{ delta: { content: c } }] };
+                  }
+                  // Simulating iterator completion glitch after output is emitted
+                  throw new Error('Stream iterator closed unexpectedly at end of stream');
+                })();
+              }
+            }
+          }
+        })
+      };
+
+      try {
+        await AiEngine.resetWebLlmEngine();
+        const res = await AiEngine.streamMessage({
+          engineMode: 'web_llm',
+          prospect: { firstName: 'Maya', currentTitle: 'Staff Engineer', currentCompany: 'QuantumScale' },
+          user: { userName: 'Jordan' },
+          messageType: 'Networking',
+          tone: 'Neutral',
+          allowFallback: false
+        });
+
+        assert.equal(res.engineUsed, 'web_llm', 'Must preserve web_llm as engineUsed');
+        assert.equal(res.wasFallback, false, 'Must not be marked as fallback');
+        assert.match(res.text, /QuantumScale/);
+        assert.match(res.text, /Jordan/);
+      } finally {
+        restoreNav();
+        globalThis.webllm = originalWebllm;
+        await AiEngine.deleteModelCache();
+      }
+    });
+
+    it('generateDeepUpgrade with WebLLM cleanly trims and preserves complete outreach without throwing', async () => {
+      const restoreNav = mockNavigator({ gpu: {} });
+      const originalWebllm = globalThis.webllm;
+
+      globalThis.webllm = {
+        hasModelInCache: async () => true,
+        deleteModelAllInfoInCache: async () => true,
+        CreateMLCEngine: async () => ({
+          unload: async () => {},
+          chat: {
+            completions: {
+              create: async () => ({
+                choices: [{
+                  message: {
+                    content: 'Hi Maya,\n\nI noticed your work leading platform engineering at QuantumScale and have been following your open-source contributions. Would love to connect and follow along. We might also discuss'
+                  }
+                }]
+              })
+            }
+          }
+        })
+      };
+
+      try {
+        await AiEngine.resetWebLlmEngine();
+        const res = await AiEngine.generateDeepUpgrade({
+          provider: 'web_llm',
+          prospect: { firstName: 'Maya', currentTitle: 'Platform Lead', currentCompany: 'QuantumScale' },
+          user: { userName: 'Jordan' },
+          messageType: 'Networking',
+          tone: 'Neutral',
+          quickDraft: 'Hi Maya, saw your work.'
+        });
+
+        assert.equal(res.engineUsed, 'web_llm');
+        assert.equal(res.wasFallback, false);
+        assert.match(res.text, /QuantumScale/);
+        assert.doesNotMatch(res.text, /We might also discuss$/);
+        assert.match(res.text, /Regards,\nJordan$/);
+      } finally {
+        restoreNav();
+        globalThis.webllm = originalWebllm;
+        await AiEngine.deleteModelCache();
+      }
+    });
+  });
+
 });

@@ -926,6 +926,8 @@ const AiEngine = (() => {
   const DEEP_WEBLLM_MODEL = 'Qwen2.5-0.5B-Instruct-q4f16_1-MLC';
   let activeWebLlmEngine = null;
   let activeWebLlmModelId = null;
+  let _engineInitPromise = null;
+  let _engineUnloadPromise = null;
 
   function isWebGPUSupported() {
     return Boolean(typeof navigator !== 'undefined' && navigator.gpu);
@@ -943,15 +945,33 @@ const AiEngine = (() => {
   }
 
   function resetWebLlmEngine() {
-    if (activeWebLlmEngine) {
-      try {
-        if (typeof activeWebLlmEngine.unload === 'function') {
-          activeWebLlmEngine.unload().catch(() => {});
-        }
-      } catch (_) { }
+    if (_engineUnloadPromise) {
+      return _engineUnloadPromise;
     }
+
+    const engineToUnload = activeWebLlmEngine;
     activeWebLlmEngine = null;
     activeWebLlmModelId = null;
+    _engineInitPromise = null;
+
+    if (!engineToUnload || typeof engineToUnload.unload !== 'function') {
+      return Promise.resolve();
+    }
+
+    const unloadTask = (async () => {
+      try {
+        console.log('[AiEngine] Unloading WebLLM engine and releasing GPU resources...');
+        await engineToUnload.unload();
+        console.log('[AiEngine] WebLLM engine unloaded successfully.');
+      } catch (err) {
+        console.warn('[AiEngine] Engine unload error (non-fatal):', err);
+      } finally {
+        _engineUnloadPromise = null;
+      }
+    })();
+
+    _engineUnloadPromise = unloadTask;
+    return _engineUnloadPromise;
   }
 
   function isHalfBakedOutput(text, minWords = 5) {
@@ -1026,7 +1046,7 @@ const AiEngine = (() => {
   }
 
   async function deleteModelCache(modelId = DEFAULT_WEBLLM_MODEL) {
-    resetWebLlmEngine();
+    await resetWebLlmEngine();
     try {
       const lib = await getWebLlmLibrary();
       if (typeof lib.deleteModelAllInfoInCache === 'function') {
@@ -1040,7 +1060,7 @@ const AiEngine = (() => {
   }
 
   async function deleteAllModelCache(configuredModel = null) {
-    resetWebLlmEngine();
+    await resetWebLlmEngine();
     const modelsSet = new Set([
       'Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC',
       'Qwen2.5-3B-Instruct-q4f16_1-MLC',
@@ -1085,8 +1105,15 @@ const AiEngine = (() => {
     if (typeof onProgress === 'function') {
       onProgress({ progress: 0.05, text: 'Clearing stale or corrupted model cache...' });
     }
-    resetWebLlmEngine();
-    await deleteModelCache(modelId);
+    console.log('[AiEngine] bustAndReloadModelCache: resetting engine and clearing cache for model:', modelId);
+    await resetWebLlmEngine();
+
+    try {
+      const lib = await getWebLlmLibrary();
+      if (typeof lib.deleteModelAllInfoInCache === 'function') {
+        await lib.deleteModelAllInfoInCache(modelId);
+      }
+    } catch (_) {}
 
     // Also clear CacheStorage entries for webllm/model and tvmjs if accessible
     try {
@@ -1102,7 +1129,7 @@ const AiEngine = (() => {
       onProgress({ progress: 0.1, text: 'Cache cleared. Re-downloading fresh model weights...' });
     }
 
-    return await getOrInitWebLlmEngine(modelId, onProgress, true);
+    return await getOrInitWebLlmEngine(modelId, onProgress, false);
   }
 
   async function getOrInitWebLlmEngine(modelId = DEFAULT_WEBLLM_MODEL, onProgress, forceReload = false) {
@@ -1112,42 +1139,81 @@ const AiEngine = (() => {
 
     await requestPersistentStorage();
 
-    if (forceReload) {
-      resetWebLlmEngine();
+    // 1. Await any in-flight unload first to prevent competing GPU allocations
+    if (_engineUnloadPromise) {
+      await _engineUnloadPromise;
     }
 
+    // 2. If force-reload requested, await reset
+    if (forceReload) {
+      await resetWebLlmEngine();
+    }
+
+    // 3. Fast path: requested model is already active
     if (activeWebLlmEngine && activeWebLlmModelId === modelId) {
       return activeWebLlmEngine;
     }
 
-    resetWebLlmEngine();
-
-    const lib = await getWebLlmLibrary();
-    const engine = await lib.CreateMLCEngine(modelId, {
-      initProgressCallback: (report) => {
-        if (typeof onProgress === 'function') {
-          onProgress(report);
-        }
+    // 4. Concurrency mutex: if an initialization is already in flight, await it
+    if (_engineInitPromise) {
+      try {
+        await _engineInitPromise;
+      } catch (_) { }
+      if (activeWebLlmEngine && activeWebLlmModelId === modelId) {
+        return activeWebLlmEngine;
       }
-    });
+    }
 
-    // Listen for WebGPU device loss (system sleep, power suspend, display sleep)
-    // to prevent stale dead engine reuse after leaving the machine for a day
-    try {
-      const gpuDevice = engine.device || (engine.pipeline && engine.pipeline.device);
-      if (gpuDevice && gpuDevice.lost && typeof gpuDevice.lost.then === 'function') {
-        gpuDevice.lost.then((info) => {
-          console.warn('[AiEngine] WebGPU device was lost (system sleep / GPU context reset). Invalidating engine:', info);
-          if (activeWebLlmEngine === engine) {
-            resetWebLlmEngine();
+    // 5. If different model loaded, await reset before creating new engine
+    if (activeWebLlmEngine && activeWebLlmModelId !== modelId) {
+      await resetWebLlmEngine();
+    }
+
+    if (_engineUnloadPromise) {
+      await _engineUnloadPromise;
+    }
+
+    _engineInitPromise = (async () => {
+      const lib = await getWebLlmLibrary();
+      console.log('[AiEngine] Initializing WebLLM engine for model:', modelId);
+      const engine = await lib.CreateMLCEngine(modelId, {
+        initProgressCallback: (report) => {
+          if (typeof onProgress === 'function') {
+            onProgress(report);
           }
-        }).catch(() => {});
-      }
-    } catch (_) { }
+        }
+      });
 
-    activeWebLlmEngine = engine;
-    activeWebLlmModelId = modelId;
-    return engine;
+      // Listen for WebGPU device loss (system sleep, power suspend, display sleep)
+      // to prevent stale dead engine reuse after leaving the machine for a day
+      try {
+        const gpuDevice = engine.device || (engine.pipeline && engine.pipeline.device);
+        if (gpuDevice && gpuDevice.lost && typeof gpuDevice.lost.then === 'function') {
+          gpuDevice.lost.then((info) => {
+            console.warn('[AiEngine] WebGPU device was lost (system sleep / GPU context reset). Invalidating engine:', info);
+            if (activeWebLlmEngine === engine) {
+              resetWebLlmEngine();
+            }
+          }).catch(() => {});
+        }
+      } catch (_) { }
+
+      activeWebLlmEngine = engine;
+      activeWebLlmModelId = modelId;
+      console.log('[AiEngine] WebLLM engine initialized successfully for model:', modelId);
+      return engine;
+    })();
+
+    try {
+      const engine = await _engineInitPromise;
+      return engine;
+    } catch (initErr) {
+      activeWebLlmEngine = null;
+      activeWebLlmModelId = null;
+      throw initErr;
+    } finally {
+      _engineInitPromise = null;
+    }
   }
 
   async function generateWithWebLlm({
@@ -1227,18 +1293,20 @@ const AiEngine = (() => {
         if (isHalfBakedOutput(candidateText)) {
           if (attempt < maxRetries) {
             console.warn(`[AiEngine] WebLLM produced half-baked output (attempt ${attempt}):`, rawText);
-            resetWebLlmEngine();
+            await resetWebLlmEngine();
             lastErr = new Error('WebLLM generated incomplete or half-baked output');
             continue;
           }
         }
 
         const sanitized = sanitizeOutreach(candidateText, { prospect, user, tone, messageType });
-        return sanitized;
+        if (!isHalfBakedOutput(sanitized) || sanitized.trim().length >= 25) {
+          return sanitized;
+        }
       } catch (err) {
         lastErr = err;
         console.warn(`[AiEngine] WebLLM attempt ${attempt} failed:`, err);
-        resetWebLlmEngine();
+        await resetWebLlmEngine();
       }
     }
 
@@ -1276,8 +1344,16 @@ const AiEngine = (() => {
         return { text: fallback, wasFallback: true, fallbackReason: 'WebLLM safety refusal or invalid response' };
       }
 
-      const sanitized = sanitizeOutreach(rawText, { prospect, user, tone, messageType });
-      if (!isHalfBakedOutput(sanitized)) {
+      let candidateText = rawText;
+      if (isHalfBakedOutput(candidateText)) {
+        const trimmed = trimToLastCompleteSentence(rawText);
+        if (trimmed && !isHalfBakedOutput(trimmed)) {
+          candidateText = trimmed;
+        }
+      }
+
+      const sanitized = sanitizeOutreach(candidateText, { prospect, user, tone, messageType });
+      if (!isHalfBakedOutput(sanitized) || (sanitized && sanitized.trim().length >= 25)) {
         return sanitized;
       }
     } catch (cacheBustErr) {
@@ -1308,6 +1384,7 @@ const AiEngine = (() => {
     const { systemPrompt, userPrompt } = buildWebLlmPrompts({ prospect, user, messageType, tone, customPrompt, extraContext });
 
     for (let attempt = 1; attempt <= maxRetries; attempt++) {
+      let fullText = '';
       try {
         if (typeof onProgress === 'function' && attempt > 1) {
           onProgress({ progress: 0.5, text: `Retrying WebLLM streaming (attempt ${attempt} of ${maxRetries})...` });
@@ -1339,13 +1416,12 @@ const AiEngine = (() => {
           stream: true
         });
 
-        let fullText = '';
         for await (const chunk of chunks) {
           const delta = chunk.choices[0]?.delta?.content || '';
           if (delta) {
             fullText += delta;
             if (!isSafetyRefusal(fullText) && !isFeedPostOrSpam(fullText) && typeof onChunk === 'function') {
-              onChunk(delta, sanitizeOutreach(fullText, { prospect, user, tone, messageType }));
+              onChunk(delta, sanitizeOutreach(fullText, { prospect, user, tone, messageType, isStreaming: true }));
             }
           }
         }
@@ -1367,13 +1443,13 @@ const AiEngine = (() => {
         }
 
         const sanitized = sanitizeOutreach(candidateText, { prospect, user, tone, messageType });
-        if (!isHalfBakedOutput(sanitized)) {
+        if (!isHalfBakedOutput(sanitized) || (sanitized && sanitized.trim().length >= 25)) {
           return sanitized;
         }
 
         if (attempt < maxRetries) {
           console.warn(`[AiEngine] WebLLM stream produced half-baked output (attempt ${attempt}):`, fullText);
-          resetWebLlmEngine();
+          await resetWebLlmEngine();
           lastErr = new Error('WebLLM stream produced incomplete or half-baked output');
           continue;
         } else if (sanitized && sanitized.trim().length >= 25) {
@@ -1382,12 +1458,28 @@ const AiEngine = (() => {
       } catch (err) {
         lastErr = err;
         console.warn(`[AiEngine] WebLLM stream attempt ${attempt} failed:`, err);
-        resetWebLlmEngine();
+        // If the stream already accumulated a usable message before the error, preserve it!
+        if (fullText && fullText.trim().length >= 25 && !isSafetyRefusal(fullText) && !isFeedPostOrSpam(fullText)) {
+          let candidate = fullText;
+          if (isHalfBakedOutput(candidate)) {
+            const trimmed = trimToLastCompleteSentence(candidate);
+            if (trimmed && !isHalfBakedOutput(trimmed)) {
+              candidate = trimmed;
+            }
+          }
+          const preserved = sanitizeOutreach(candidate, { prospect, user, tone, messageType });
+          if (preserved && preserved.trim().length >= 25 && !isSafetyRefusal(preserved)) {
+            console.log('[AiEngine] Preserved valid WebLLM stream output despite completion glitch.');
+            return preserved;
+          }
+        }
+        await resetWebLlmEngine();
       }
     }
 
     // Step 2: Cache bust & re-download retry
     console.warn('[AiEngine] In-engine stream retries exhausted. Busting model cache and re-downloading...', lastErr);
+    let fullText = '';
     try {
       const engine = await bustAndReloadModelCache(model, onProgress);
       const chunks = await engine.chat.completions.create({
@@ -1415,7 +1507,6 @@ const AiEngine = (() => {
         stream: true
       });
 
-      let fullText = '';
       for await (const chunk of chunks) {
         const delta = chunk.choices[0]?.delta?.content || '';
         if (delta) {
@@ -1449,6 +1540,12 @@ const AiEngine = (() => {
     } catch (cacheBustErr) {
       lastErr = cacheBustErr;
       console.error('[AiEngine] Cache bust and re-download stream also failed:', cacheBustErr);
+      if (fullText && fullText.trim().length >= 25 && !isSafetyRefusal(fullText) && !isFeedPostOrSpam(fullText)) {
+        const preserved = sanitizeOutreach(fullText, { prospect, user, tone, messageType });
+        if (preserved && preserved.trim().length >= 25 && !isSafetyRefusal(preserved)) {
+          return preserved;
+        }
+      }
     }
 
     throw lastErr || new Error('WebLLM failed to stream a complete output after retries and cache reload.');
@@ -1984,13 +2081,21 @@ const AiEngine = (() => {
           text = completion.choices[0]?.message?.content || '';
         }
 
-        if (!text || isHalfBakedOutput(text) || isSafetyRefusal(text) || isFeedPostOrSpam(text)) {
-          throw new Error('WebLLM returned an empty or truncated response.');
+        let candidateText = text;
+        if (isHalfBakedOutput(candidateText)) {
+          const trimmed = trimToLastCompleteSentence(text);
+          if (trimmed && !isHalfBakedOutput(trimmed)) {
+            candidateText = trimmed;
+          }
         }
 
-        let sanitized = sanitizeOutreach(text, { prospect: p, user, tone, messageType, isConnectionNote: isConn });
+        let sanitized = sanitizeOutreach(candidateText, { prospect: p, user, tone, messageType, isConnectionNote: isConn });
         if (isConn) {
           sanitized = trimForConnectionNote(sanitized, 200);
+        }
+
+        if (!sanitized || isSafetyRefusal(sanitized) || isFeedPostOrSpam(sanitized) || (isHalfBakedOutput(sanitized) && sanitized.trim().length < 25)) {
+          throw new Error('WebLLM returned an empty or truncated response.');
         }
         return {
           text: sanitized,

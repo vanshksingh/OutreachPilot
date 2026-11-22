@@ -710,7 +710,8 @@ async function handleQuickGenerate() {
     }
 
     // Determine if WebLLM generated a meaningful outreach message
-    const hasMeaningfulWebLlmOutput = (result.engineUsed === 'web_llm' || engineMode === 'web_llm') &&
+    const hasMeaningfulWebLlmOutput = !result.wasFallback &&
+      (result.engineUsed === 'web_llm' || engineMode === 'web_llm') &&
       sanitizedResult && sanitizedResult.trim().length >= 25 &&
       !AiEngine.isSafetyRefusal(sanitizedResult) && !AiEngine.isFeedPostOrSpam(sanitizedResult);
 
@@ -747,6 +748,13 @@ async function handleQuickGenerate() {
       if (textarea) textarea.value = sanitizedResult;
       updateCharCount();
       syncPopupHeight(false);
+      const provTag = document.getElementById('engine-provenance-tag');
+      if (provTag) {
+        const eng = result.engineUsed || engineMode;
+        provTag.textContent = eng === 'claude'
+          ? (typeof AiEngine !== 'undefined' ? AiEngine.ANTHROPIC_MODEL_LABEL : 'Claude Haiku 4.5')
+          : (eng === 'web_llm' ? 'WebLLM Local' : 'Free Heuristic');
+      }
     }
 
     syncPopupHeight(false);
