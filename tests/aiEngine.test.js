@@ -2898,6 +2898,82 @@ VANSH KUMAR SINGH`;
       assert.match(sanitizedConn, /Background: https:\/\/jordanlee\.dev\/resume\.pdf/);
     });
 
+    it('correctly handles Global Persona directives and Custom Goals without string corruption', () => {
+      const p = { firstName: 'Sarah', name: 'Sarah Chen', currentCompany: 'Databricks', currentTitle: 'Director of AI' };
+      const u = { userName: 'Alex Taylor' };
+      const persona = 'Keep under 75 words; mention I am based in London and experienced with Spark.';
+
+      // 1. buildSystemPrompt incorporates persona under rules without "I am focusing on..." corruption
+      const sysWithPersona = AiEngine.buildSystemPrompt({
+        prospect: p,
+        user: u,
+        messageType: 'Networking',
+        customPrompt: persona,
+        isConnectionNote: false
+      });
+
+      assert.doesNotMatch(sysWithPersona, /I am focusing on Keep under 75 words/i);
+      assert.match(sysWithPersona, /CUSTOM PERSONA & DIRECTIVES/);
+      assert.match(sysWithPersona, /Keep under 75 words; mention I am based in London/);
+      // Sentence 2 remains clean direct speech
+      assert.match(sysWithPersona, /Sentence 2: Start directly with "I have been following your work and would love to exchange perspectives as fellow professionals\."/);
+
+      // 2. buildUserPrompt carries persona instructions
+      const userWithPersona = AiEngine.buildUserPrompt({
+        prospect: p,
+        user: u,
+        messageType: 'Networking',
+        customPrompt: persona,
+        isConnectionNote: false
+      });
+      assert.match(userWithPersona, /Custom Persona \/ Directives: Keep under 75 words/);
+
+      // 3. Custom Goal handling: "Advisory" custom goal
+      const sysCustomGoal = AiEngine.buildSystemPrompt({
+        prospect: p,
+        user: u,
+        messageType: 'Advisory',
+        customPrompt: 'Inquire if they are open to an advisory chat',
+        isConnectionNote: false
+      });
+
+      assert.doesNotMatch(sysCustomGoal, /I am focusing on Inquire if they are open/i);
+      assert.match(sysCustomGoal, /Sentence 2: Start directly with "I wanted to reach out regarding Advisory and exchange thoughts\."/);
+      // Must NOT include the restrictive "do not pitch or ask for anything" rule for custom goals
+      assert.doesNotMatch(sysCustomGoal, /In Networking messages, simply reach out to follow their work\. Do NOT ask/);
+
+      // 4. Custom Goal in buildUserPrompt
+      const userCustomGoal = AiEngine.buildUserPrompt({
+        prospect: p,
+        user: u,
+        messageType: 'Advisory',
+        customPrompt: 'Inquire if they are open to an advisory chat',
+        isConnectionNote: false
+      });
+      assert.match(userCustomGoal, /Goal: Advisory \(Reach out regarding Advisory and explore mutual synergies\.\)/);
+      assert.match(userCustomGoal, /Custom Persona \/ Directives: Inquire if they are open to an advisory chat/);
+
+      // 5. generateLocalFree with Custom Goal and with Persona
+      const freeCustomGoal = AiEngine.generateLocalFree({
+        prospect: p,
+        user: u,
+        messageType: 'Advisory',
+        isConnectionNote: false
+      });
+      assert.match(freeCustomGoal, /regarding Advisory/);
+
+      const freeWithPersona = AiEngine.generateLocalFree({
+        prospect: p,
+        user: u,
+        messageType: 'Networking',
+        customPrompt: persona,
+        isConnectionNote: false
+      });
+      // Should NOT print the raw persona directive "I wanted to connect specifically regarding: Keep under 75 words"
+      assert.doesNotMatch(freeWithPersona, /specifically regarding: Keep under 75 words/i);
+      assert.match(freeWithPersona, /Alex Taylor/);
+    });
+
   });
 
 });

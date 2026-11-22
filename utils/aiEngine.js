@@ -186,25 +186,20 @@ const AiEngine = (() => {
     let goalSpec = '';
     let resumeInstruction = '';
     if (isJob) {
-      goalSpec = customPrompt
-        ? `Sentence 2: Start directly with "I am focusing on ${customPrompt} and would love to explore potential opportunities at ${co}."`
-        : `Sentence 2: Start directly with "I am interested in exploring relevant opportunities at ${co} and would love to have a brief conversation regarding potential openings."`;
+      goalSpec = `Sentence 2: Start directly with "I am interested in exploring relevant opportunities at ${co} and would love to have a brief conversation regarding potential openings."`;
     } else if (isRef) {
-      goalSpec = customPrompt
-        ? `Sentence 2: Start directly with "I am focusing on ${customPrompt} and would welcome your advice or referral consideration for opportunities at ${co}."`
-        : `Sentence 2: Start directly with "I would be grateful for your advice on team opportunities at ${co} or to be considered for a referral."`;
+      goalSpec = `Sentence 2: Start directly with "I would be grateful for your advice on team opportunities at ${co} or to be considered for a referral."`;
     } else if (isCollab) {
-      goalSpec = customPrompt
-        ? `Sentence 2: Start directly with "I am building around ${customPrompt} and would love to connect to exchange thoughts."`
-        : `Sentence 2: Start directly with "I see great synergy in what we are each building and would love to connect to exchange thoughts."`;
-    } else {
+      goalSpec = `Sentence 2: Start directly with "I see great synergy in what we are each building and would love to connect to exchange thoughts."`;
+    } else if (mType.includes('network')) {
       goalSpec = isConn
-        ? (customPrompt
-          ? `Sentence 2: Start directly with "I am focusing on ${customPrompt} and would love to connect to follow what your team is building."`
-          : `Sentence 2: Start directly with "I would love to connect here on LinkedIn and follow what you and your team are building."`)
-        : (customPrompt
-          ? `Sentence 2: Start directly with "I am focusing on ${customPrompt} and would love to stay in touch to exchange ideas."`
-          : `Sentence 2: Start directly with "I have been following your work and would love to exchange perspectives as fellow professionals."`);
+        ? `Sentence 2: Start directly with "I would love to connect here on LinkedIn and follow what you and your team are building."`
+        : `Sentence 2: Start directly with "I have been following your work and would love to exchange perspectives as fellow professionals."`;
+    } else {
+      // Custom goal
+      goalSpec = isConn
+        ? `Sentence 2: Start directly with "I would love to connect regarding ${messageType || 'our shared focus'} and follow your work."`
+        : `Sentence 2: Start directly with "I wanted to reach out regarding ${messageType || 'our shared focus'} and exchange thoughts."`;
     }
 
     if (wantsResume && isValidResumeUrl) {
@@ -259,7 +254,9 @@ const AiEngine = (() => {
       isConn
         ? '- VERY SHORT NOTE: Keep the note very short, concise, and natural (1 to 2 short sentences). Output MUST be under 700 characters total including greeting and sign-off.'
         : '- Keep the message concise and natural (2 to 3 sentences). Output MUST be under 700 characters total including greeting and sign-off.',
-      (!isJob && !isRef && !isCollab) ? (isConn ? '- In Networking notes, simply connect to follow their work. Do NOT ask for a referral, job, or project collaboration.' : '- In Networking messages, simply reach out to follow their work and exchange thoughts. Do NOT ask for a referral, job, or project collaboration.') : '',
+      (!isJob && !isRef && !isCollab && mType.includes('network') && !customPrompt)
+        ? (isConn ? '- In Networking notes, simply connect to follow their work. Do NOT ask for a referral, job, or project collaboration.' : '- In Networking messages, simply reach out to follow their work and exchange thoughts. Do NOT ask for a referral, job, or project collaboration.')
+        : '',
       `- Sign-off strictly with "${closings}" on one line followed by "${uName || 'Sender Name'}" on the next. Do not repeat the name or add extra sign-offs.`,
       '- Do not add pleasantries like "Looking forward to hearing back".',
       `- Never claim to work at ${pCompany || 'the recipient company'}.`,
@@ -267,7 +264,7 @@ const AiEngine = (() => {
       isConn
         ? '- Strict LinkedIn connection request character limit: VERY SHORT NOTE. Output MUST be under 700 characters total including greeting and sign-off.'
         : '- Strict LinkedIn direct message limit: Output MUST NOT exceed 700 characters total including greeting and sign-off.',
-      customPrompt ? `Custom Instruction: ${customPrompt}` : '',
+      customPrompt ? `- CUSTOM PERSONA & DIRECTIVES: Incorporate this guidance naturally into the message flow: "${customPrompt}" (weave it naturally; do NOT output this instruction verbatim, and NEVER start with "I am [Name]" or "I am focusing on [instruction]").` : '',
       isConn ? 'Return ONLY the ready-to-send very short connection note.' : 'Return ONLY the ready-to-send direct message.'
     ].filter(Boolean).join('\n');
   }
@@ -289,7 +286,7 @@ const AiEngine = (() => {
     const isJobOrReferral = mType.includes('job') || mType.includes('referral');
     const wantsResume = isJobOrReferral || hasResumeRequest(extraContext) || hasResumeRequest(customPrompt);
 
-    let goalLabel = 'Networking';
+    let goalLabel = messageType || 'Networking';
     let goalInstruction = isConn
       ? 'Connect simply to follow their team and expand professional network.'
       : 'Reach out to follow their team and work, exchanging perspectives.';
@@ -302,6 +299,9 @@ const AiEngine = (() => {
     } else if (mType.includes('collab')) {
       goalLabel = 'Collab';
       goalInstruction = `Highlight synergy in what you are each building and propose connecting to exchange thoughts.`;
+    } else if (!mType.includes('network') && messageType) {
+      goalLabel = messageType;
+      goalInstruction = `Reach out regarding ${messageType} and explore mutual synergies.`;
     }
 
     const pRoleCompany = pTitle && pCompany
@@ -333,6 +333,7 @@ const AiEngine = (() => {
       (wantsResume && uResumeLink) ? `Resume Link: ${uResumeLink}` : '',
       extraLine,
       `Goal: ${goalLabel} (${goalInstruction})`,
+      customPrompt ? `Custom Persona / Directives: ${customPrompt}` : '',
       taskInstruction
     ].filter(Boolean).join('\n');
   }
@@ -1255,9 +1256,14 @@ const AiEngine = (() => {
         `I believe there could be great mutual value in connecting and sharing perspectives.`
       ];
       ask = collabAsks[seed % collabAsks.length];
+    } else if (!mType.includes('network') && messageType) {
+      ask = isConn
+        ? `I would love to connect regarding ${messageType} and follow your team's work.`
+        : `I wanted to reach out regarding ${messageType} and explore potential synergies.`;
     } else {
       // Networking
-      if (customPrompt) {
+      const isShortTopic = customPrompt && customPrompt.length < 35 && !customPrompt.includes(';') && !/keep|word|words|tone|directive|instruction|mention/i.test(customPrompt);
+      if (isShortTopic) {
         ask = `I wanted to connect specifically regarding: ${customPrompt}.`;
       } else {
         const netAsks = isConn

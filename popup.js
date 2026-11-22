@@ -426,6 +426,12 @@ async function handleAddCustomGoal() {
   await saveGoalsConfig();
   renderGoalsManager();
   renderFrontGoals();
+
+  // Smoothly focus the new custom goal name input
+  const listEl = document.getElementById('goals-manager-list');
+  const lastInput = listEl?.querySelector('.custom-card:last-child .goal-name-input');
+  lastInput?.focus();
+  lastInput?.select();
 }
 
 // ─── Tone Management (Auto-inferred by active goal & context) ────────────────
@@ -1957,9 +1963,9 @@ function updateEngineSettingsVisibility(engineMode) {
   const freeNotice = document.getElementById('free-mode-custom-notice');
   const promptRow = document.getElementById('prompt-input-row');
 
-  // Only show the extra context text input and send button in webllm and claude versions
+  // Unified prompt input row is always available in all modes
   if (promptRow) {
-    promptRow.classList.toggle('hidden', !isNeuralEngine);
+    promptRow.classList.remove('hidden');
     syncPopupHeight(false);
   }
 
@@ -2092,8 +2098,18 @@ async function autoSaveSettings() {
   renderGoalsManager();
 }
 
+function updatePersonaSubtitle() {
+  const val = (document.getElementById('custom-prompt')?.value || '').trim();
+  const subEl = document.getElementById('persona-settings-subtitle');
+  if (subEl) {
+    subEl.textContent = val ? `Active (${val.length} chars)` : 'Directive for neural AI';
+  }
+}
+
 function initSettingsEvents() {
   initSettingsAccordion();
+
+  document.getElementById('add-custom-goal-btn')?.addEventListener('click', handleAddCustomGoal);
 
   document.getElementById('auto-generate-toggle')?.addEventListener('change', (e) => {
     chrome.storage.local.set({ autoGenerateOnPopupOpen: e.target.checked });
@@ -2142,7 +2158,19 @@ function initSettingsEvents() {
     updateDeepButtonVisibility();
   });
 
-  document.getElementById('custom-prompt')?.addEventListener('input', scheduleAutoSave);
+  const customPromptEl = document.getElementById('custom-prompt');
+  customPromptEl?.addEventListener('input', () => {
+    updatePersonaSubtitle();
+    scheduleAutoSave();
+  });
+  customPromptEl?.addEventListener('change', () => {
+    updatePersonaSubtitle();
+    autoSaveSettings();
+  });
+  customPromptEl?.addEventListener('blur', () => {
+    updatePersonaSubtitle();
+    autoSaveSettings();
+  });
 
   // WebLLM Model selection & Download events
   document.getElementById('webllm-model-select')?.addEventListener('change', () => {
@@ -3205,6 +3233,7 @@ async function loadStoredState() {
 
   const customPromptEl = document.getElementById('custom-prompt');
   if (s.customPrompt && customPromptEl) customPromptEl.value = s.customPrompt;
+  updatePersonaSubtitle();
   const userNameEl = document.getElementById('user-name');
   if (s.userName && userNameEl) userNameEl.value = s.userName;
   const userBioEl = document.getElementById('user-bio');
