@@ -967,28 +967,14 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
     const path = require('path');
     const popupCode = fs.readFileSync(path.join(__dirname, '../popup.js'), 'utf8');
 
-    // Extract getDeepProviderConfig logic
-    assert.match(popupCode, /function getDeepProviderConfig/, 'popup.js must implement getDeepProviderConfig');
+    // Extract getDeepProviderConfig logic directly from popup.js
+    const fnMatch = popupCode.match(/function getDeepProviderConfig\s*\([^)]*\)\s*\{[\s\S]*?\n\}/);
+    assert.ok(fnMatch, 'popup.js must implement getDeepProviderConfig');
 
-    // Evaluate provider selection table:
-    function getDeepProviderConfig(quickEngine, userApiKey) {
-      const hasClaudeKey = Boolean(userApiKey && userApiKey.trim());
-      if (quickEngine === 'free') {
-        if (hasClaudeKey) {
-          return { visible: true, provider: 'claude', label: 'Deep with Claude' };
-        } else {
-          return { visible: true, provider: 'web_llm', label: 'Deep with WebLLM' };
-        }
-      } else if (quickEngine === 'web_llm') {
-        if (hasClaudeKey) {
-          return { visible: true, provider: 'claude', label: 'Deep with Claude' };
-        } else {
-          return { visible: false, provider: null, label: '' };
-        }
-      } else {
-        return { visible: false, provider: null, label: '' };
-      }
-    }
+    const getDeepProviderConfig = new Function('AiEngine', 'navigator', `
+      ${fnMatch[0]};
+      return getDeepProviderConfig;
+    `)({ isWebGpuSupported: () => true }, { gpu: {} });
 
     // 4. Free Local + no Claude key exposes Deep with WebLLM
     const res1 = getDeepProviderConfig('free', '');
@@ -1683,10 +1669,15 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
 
       const origDoc = globalThis.document;
       const origWin = globalThis.window;
-      const origNav = globalThis.navigator;
+      const originalNavDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
 
       globalThis.window = {};
-      globalThis.navigator = { gpu: {} };
+      Object.defineProperty(globalThis, 'navigator', {
+        value: { gpu: {} },
+        configurable: true,
+        writable: true,
+        enumerable: true
+      });
       globalThis.document = {
         getElementById: (id) => elements[id] || null,
         querySelectorAll: () => [],
@@ -1709,7 +1700,86 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
       } finally {
         globalThis.document = origDoc;
         globalThis.window = origWin;
-        globalThis.navigator = origNav;
+        if (originalNavDesc) {
+          Object.defineProperty(globalThis, 'navigator', originalNavDesc);
+        } else {
+          delete globalThis.navigator;
+        }
+      }
+    });
+
+    it('strictly follows escalation ladder: hides WebLLM Deep button in WebLLM mode when no Claude key is present', () => {
+      const enrichClasses = new Set(['hidden']);
+      const elements = {
+        'enrich-btn': {
+          classList: {
+            add: (c) => enrichClasses.add(c),
+            remove: (c) => enrichClasses.delete(c),
+            contains: (c) => enrichClasses.has(c)
+          },
+          disabled: false,
+          title: '',
+          querySelector: () => ({ classList: { add: () => {}, remove: () => {} } })
+        },
+        'enrich-btn-label': { textContent: '' },
+        'enrich-spinner': { classList: { add: () => {}, remove: () => {} } },
+        'api-key': { value: '' }
+      };
+
+      const origDoc = globalThis.document;
+      const origWin = globalThis.window;
+      const originalNavDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+
+      globalThis.window = {};
+      Object.defineProperty(globalThis, 'navigator', {
+        value: { gpu: {} },
+        configurable: true,
+        writable: true,
+        enumerable: true
+      });
+      globalThis.document = {
+        getElementById: (id) => elements[id] || null,
+        querySelectorAll: () => [],
+        addEventListener: () => {}
+      };
+
+      try {
+        const popup = require('../popup.js');
+        popup.setDraftState('quick_draft');
+
+        // 1. In WebLLM mode with NO Claude key -> Button MUST be hidden (cannot upgrade WebLLM to WebLLM)
+        popup.setCurrentEngineMode('web_llm');
+        elements['api-key'].value = '';
+        popup.updateDeepButtonVisibility();
+        assert.equal(enrichClasses.has('hidden'), true, 'enrich-btn must be hidden in WebLLM mode when no Claude key is set');
+
+        // 2. In WebLLM mode WITH Claude key -> Button MUST be visible and escalate to Claude
+        elements['api-key'].value = 'sk-ant-test-key';
+        popup.updateDeepButtonVisibility();
+        assert.equal(enrichClasses.has('hidden'), false, 'enrich-btn must be visible in WebLLM mode when Claude key is set');
+        assert.equal(elements['enrich-btn-label'].textContent, 'Claude');
+        assert.equal(elements['enrich-btn'].title, 'Upgrade draft with Claude');
+
+        // 3. In Free mode with NO Claude key -> Button MUST be visible and escalate to WebLLM
+        popup.setCurrentEngineMode('free');
+        elements['api-key'].value = '';
+        popup.updateDeepButtonVisibility();
+        assert.equal(enrichClasses.has('hidden'), false, 'enrich-btn must be visible in Free mode when WebGPU is supported');
+        assert.equal(elements['enrich-btn-label'].textContent, 'WebLLM');
+        assert.equal(elements['enrich-btn'].title, 'Upgrade draft with WebLLM');
+
+        // 4. In Claude mode -> Button MUST be hidden (already at highest tier)
+        popup.setCurrentEngineMode('claude');
+        popup.updateDeepButtonVisibility();
+        assert.equal(enrichClasses.has('hidden'), true, 'enrich-btn must be hidden in Claude mode');
+      } finally {
+        globalThis.document = origDoc;
+        globalThis.window = origWin;
+        if (originalNavDesc) {
+          Object.defineProperty(globalThis, 'navigator', originalNavDesc);
+        } else {
+          delete globalThis.navigator;
+        }
       }
     });
   });

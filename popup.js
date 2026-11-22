@@ -650,9 +650,9 @@ async function handleQuickGenerate() {
     const ctxInput = document.getElementById('extra-context-input');
     if (ctxInput) ctxInput.value = '';
 
-    const isConnectionNote = Boolean(
-      currentProfile &&
-      (currentProfile.hasConnectButton || currentProfile.connectionStatus === 'not_connected' || currentProfile.connectionStatus === '2nd' || currentProfile.connectionStatus === '3rd')
+    const isConnectionNote = AiEngine.resolveIsConnectionNote(
+      currentProfile?.isConnectionNote,
+      currentProfile
     );
 
     let startedStreaming = false;
@@ -715,7 +715,7 @@ async function handleQuickGenerate() {
     stopLoaderAnimation();
     let sanitizedResult = AiEngine.sanitizeOutreach(result.text || result, { prospect: currentProfile, user: settings, tone, messageType, isConnectionNote });
     if (isConnectionNote) {
-      sanitizedResult = AiEngine.trimForConnectionNote(sanitizedResult, 200);
+      sanitizedResult = AiEngine.trimForConnectionNote(sanitizedResult, 700);
     }
 
     // Determine if WebLLM generated a meaningful outreach message
@@ -741,7 +741,7 @@ async function handleQuickGenerate() {
       console.warn('[Popup] Generation output was incomplete or empty, falling back to clean Free engine');
       sanitizedResult = AiEngine.generateLocalFree({ prospect: currentProfile, user: settings, messageType, tone, customPrompt, extraContext, isConnectionNote });
       if (isConnectionNote) {
-        sanitizedResult = AiEngine.trimForConnectionNote(sanitizedResult, 200);
+        sanitizedResult = AiEngine.trimForConnectionNote(sanitizedResult, 700);
       }
       result.wasFallback = true;
       result.fallbackReason = 'WebLLM output was incomplete or empty';
@@ -828,8 +828,6 @@ function getDeepProviderConfig(quickEngine, userApiKey) {
   } else if (quickEngine === 'web_llm') {
     if (hasClaudeKey) {
       return { visible: true, provider: 'claude', label: 'Deep with Claude' };
-    } else if (webgpuOk) {
-      return { visible: true, provider: 'web_llm', label: 'Deep with WebLLM' };
     } else {
       return { visible: false, provider: null, label: '' };
     }
@@ -933,16 +931,16 @@ async function handleDeepUpgrade() {
       webllmModel: explicitModel
     };
 
-    const isConnectionNote = Boolean(
-      currentProfile &&
-      (currentProfile.hasConnectButton || currentProfile.connectionStatus === 'not_connected' || currentProfile.connectionStatus === '2nd' || currentProfile.connectionStatus === '3rd')
+    const isConnectionNote = AiEngine.resolveIsConnectionNote(
+      currentProfile?.isConnectionNote,
+      currentProfile
     );
 
     const upgradeTimeoutPromise = new Promise((_, reject) => {
       timeoutId = setTimeout(() => {
         try {
           abortController.abort();
-        } catch (_) {}
+        } catch (_) { }
         reject(new Error(`${providerName} upgrade timed out. Please try again.`));
       }, 50000);
     });
@@ -3229,6 +3227,8 @@ if (typeof module !== 'undefined' && module.exports) {
     getIsUpgradingDeep: () => isUpgradingDeep,
     setIsUpgradingDeep: (val) => { isUpgradingDeep = val; },
     setIsWebllmExplicitlyConfigured: (val) => { isWebllmExplicitlyConfigured = val; },
-    getIsWebllmExplicitlyConfigured: () => isWebllmExplicitlyConfigured
+    getIsWebllmExplicitlyConfigured: () => isWebllmExplicitlyConfigured,
+    getCurrentEngineMode: () => currentEngineMode,
+    setCurrentEngineMode: (val) => { currentEngineMode = val; }
   };
 }

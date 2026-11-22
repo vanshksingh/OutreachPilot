@@ -1133,10 +1133,10 @@ VANSH KUMAR SINGH`;
       delete globalThis.webllm;
     });
 
-    it('buildSystemPrompt and buildDeepPrompts strictly enforce <= 200 chars without contradictory 300-380 chars when isConnectionNote is true', () => {
+    it('buildSystemPrompt and buildDeepPrompts instruct VERY SHORT NOTE and enforce <= 700 chars when isConnectionNote is true', () => {
       const sysPrompt = AiEngine.buildSystemPrompt({ isConnectionNote: true });
-      assert.match(sysPrompt, /200 characters/);
-      assert.doesNotMatch(sysPrompt, /300[\s–-]+380/);
+      assert.match(sysPrompt, /VERY SHORT NOTE/i);
+      assert.match(sysPrompt, /700 characters/);
 
       const deepPrompts = AiEngine.buildDeepPrompts({
         prospect: { firstName: 'Sarah', currentTitle: 'VP Engineering', currentCompany: 'Acme' },
@@ -1144,8 +1144,8 @@ VANSH KUMAR SINGH`;
         isConnectionNote: true,
         quickDraft: 'Quick draft'
       });
-      assert.match(deepPrompts.systemPrompt, /200 characters/);
-      assert.doesNotMatch(deepPrompts.systemPrompt, /300[\s–-]+380/);
+      assert.match(deepPrompts.systemPrompt, /VERY SHORT NOTE/i);
+      assert.match(deepPrompts.systemPrompt, /700 characters/);
     });
 
     it('isFeedPostOrSpam identifies reaction text, sponsored markers, and viral cliches', () => {
@@ -2253,6 +2253,545 @@ VANSH KUMAR SINGH`;
         restoreNav();
         globalThis.webllm = originalWebllm;
         await AiEngine.deleteModelCache();
+      }
+    });
+
+  });
+
+  describe('Hubloop v48 — Prompt Structure, Length Enforcement & WebLLM Output Handling Suite', () => {
+
+    it('1. Correctly differentiates Connection Request vs Normal DM in system prompt', () => {
+      const connSysPrompt = AiEngine.buildSystemPrompt({
+        prospect: { firstName: 'Sarah', currentCompany: 'Stripe' },
+        user: { userName: 'Alex' },
+        messageType: 'Networking',
+        isConnectionNote: true
+      });
+      assert.match(connSysPrompt, /connection request note/i);
+      assert.match(connSysPrompt, /VERY SHORT NOTE/i);
+      assert.match(connSysPrompt, /700 characters TOTAL/i);
+      assert.doesNotMatch(connSysPrompt, /direct message/i);
+
+      const dmSysPrompt = AiEngine.buildSystemPrompt({
+        prospect: { firstName: 'Sarah', currentCompany: 'Stripe' },
+        user: { userName: 'Alex' },
+        messageType: 'Networking',
+        isConnectionNote: false
+      });
+      assert.match(dmSysPrompt, /direct message/i);
+      assert.match(dmSysPrompt, /700 characters TOTAL/i);
+      assert.doesNotMatch(dmSysPrompt, /connection request note/i);
+    });
+
+    it('2. Inactive/1st-degree connection resolves to Normal DM, while not-connected resolves to Connection Note', () => {
+      // 1st degree connected
+      const connectedProspect = { name: 'Bob Smith', currentCompany: 'Google', connectionStatus: '1st', is1stDegree: true };
+      assert.equal(AiEngine.resolveIsConnectionNote(undefined, connectedProspect), false);
+
+      // Not connected with connect button
+      const notConnProspect = { name: 'Charlie', currentCompany: 'Apple', connectionStatus: 'not_connected', hasConnectButton: true };
+      assert.equal(AiEngine.resolveIsConnectionNote(undefined, notConnProspect), true);
+
+      // 2nd degree
+      const secondDegreeProspect = { name: 'Dana', currentCompany: 'Amazon', connectionStatus: '2nd' };
+      assert.equal(AiEngine.resolveIsConnectionNote(undefined, secondDegreeProspect), true);
+
+      // Pending connection
+      const pendingProspect = { name: 'Evan', currentCompany: 'Meta', connectionStatus: 'pending', hasPendingButton: true };
+      assert.equal(AiEngine.resolveIsConnectionNote(undefined, pendingProspect), false);
+    });
+
+    it('3. Explicit connection-note state is strictly authoritative over prospect connection properties', () => {
+      const prospectWithConnect = { name: 'Fiona', currentCompany: 'Netflix', hasConnectButton: true, connectionStatus: 'not_connected' };
+      // Explicit false must override prospect.hasConnectButton
+      assert.equal(AiEngine.resolveIsConnectionNote(false, prospectWithConnect), false);
+
+      const prospectConnected = { name: 'George', currentCompany: 'Uber', connectionStatus: '1st' };
+      // Explicit true must override prospect.connectionStatus === '1st'
+      assert.equal(AiEngine.resolveIsConnectionNote(true, prospectConnected), true);
+    });
+
+    it('4. buildUserPrompt instructs correct task and boundaries for connection note vs normal DM', () => {
+      const userPromptConn = AiEngine.buildUserPrompt({
+        prospect: { firstName: 'Maya', name: 'Maya Lin', currentCompany: 'Stripe' },
+        user: { userName: 'Jordan' },
+        messageType: 'Networking',
+        isConnectionNote: true
+      });
+      assert.match(userPromptConn, /VERY SHORT NOTE/i);
+      assert.match(userPromptConn, /700 characters total/i);
+
+      const userPromptDm = AiEngine.buildUserPrompt({
+        prospect: { firstName: 'Maya', name: 'Maya Lin', currentCompany: 'Stripe' },
+        user: { userName: 'Jordan' },
+        messageType: 'Networking',
+        isConnectionNote: false
+      });
+      assert.match(userPromptDm, /direct message \(DM\) to Maya now/i);
+      assert.match(userPromptDm, /700 characters total/i);
+    });
+
+    it('5. All 4 outreach goals (Networking, Job Opp, Referral, Collab) craft consistent prompts for DM and Connection Notes', () => {
+      const goals = ['Networking', 'Job Opportunity', 'Referral', 'Collaboration'];
+      for (const g of goals) {
+        const sysConn = AiEngine.buildSystemPrompt({ prospect: { firstName: 'Sam', currentCompany: 'Figma' }, user: { userName: 'Taylor' }, messageType: g, isConnectionNote: true });
+        const sysDm = AiEngine.buildSystemPrompt({ prospect: { firstName: 'Sam', currentCompany: 'Figma' }, user: { userName: 'Taylor' }, messageType: g, isConnectionNote: false });
+
+        assert.ok(sysConn.length > 50);
+        assert.ok(sysDm.length > 50);
+        assert.match(sysConn, /700 characters TOTAL/);
+        assert.match(sysDm, /700 characters TOTAL/);
+
+        if (g === 'Job Opportunity') {
+          assert.match(sysConn, /opportunities at Figma/i);
+          assert.match(sysDm, /opportunities at Figma/i);
+        } else if (g === 'Referral') {
+          assert.match(sysConn, /referral/i);
+          assert.match(sysDm, /referral/i);
+        } else if (g === 'Collaboration') {
+          assert.match(sysConn, /synergy/i);
+          assert.match(sysDm, /synergy/i);
+        }
+      }
+    });
+
+    it('6. Deep Mode system and user prompts establish authoritative length constraint and neutralize overlong drafts', () => {
+      const overlongDraft = 'Hi David, I am reaching out because I have followed your work for a very long time across numerous distributed systems publications and conference talks. Your recent presentation at the systems conference was truly illuminating and sparked many discussions within our team regarding transaction consensus protocols and high throughput replication strategies. We are currently architecting a next generation distributed data store and would greatly appreciate the opportunity to connect with you to exchange insights and perspectives on industry developments. Regards, Alex';
+      assert.ok(overlongDraft.length > 400);
+
+      // Deep mode for connection note with overlong draft
+      const deepConn = AiEngine.buildDeepPrompts({
+        prospect: { firstName: 'David', name: 'David Miller', currentCompany: 'Databricks' },
+        user: { userName: 'Alex' },
+        messageType: 'Networking',
+        quickDraft: overlongDraft,
+        isConnectionNote: true
+      });
+      assert.match(deepConn.systemPrompt, /VERY SHORT NOTE/i);
+      assert.match(deepConn.systemPrompt, /Maximum 700 characters TOTAL/i);
+      assert.match(deepConn.userPrompt, /Regardless of the initial draft's length, your upgraded output MUST strictly adhere to the authoritative length constraint \(VERY SHORT NOTE, maximum 700 characters total\)/i);
+
+      // Deep mode for normal DM with overlong draft
+      const deepDm = AiEngine.buildDeepPrompts({
+        prospect: { firstName: 'David', name: 'David Miller', currentCompany: 'Databricks' },
+        user: { userName: 'Alex' },
+        messageType: 'Networking',
+        quickDraft: overlongDraft,
+        isConnectionNote: false
+      });
+      assert.match(deepDm.systemPrompt, /Maximum 700 characters TOTAL/i);
+      assert.match(deepDm.userPrompt, /Regardless of the initial draft's length, your upgraded output MUST strictly adhere to the authoritative length constraint \(maximum 700 characters total\)/i);
+    });
+
+    it('7. Claude and WebLLM prompt parity for Quick mode', () => {
+      const prospect = { firstName: 'Chloe', currentCompany: 'Snowflake' };
+      const user = { userName: 'Jordan', resumeLink: 'https://jordan.dev/cv.pdf' };
+
+      const webLlmConn = AiEngine.buildWebLlmPrompts({ prospect, user, messageType: 'Networking', isConnectionNote: true });
+      const claudeConnSys = AiEngine.buildSystemPrompt({ prospect, user, messageType: 'Networking', resumeLink: user.resumeLink, isConnectionNote: true });
+      const claudeConnUser = AiEngine.buildUserPrompt({ prospect, user, messageType: 'Networking', isConnectionNote: true });
+
+      assert.equal(webLlmConn.systemPrompt, claudeConnSys);
+      assert.equal(webLlmConn.userPrompt, claudeConnUser);
+
+      const webLlmDm = AiEngine.buildWebLlmPrompts({ prospect, user, messageType: 'Networking', isConnectionNote: false });
+      const claudeDmSys = AiEngine.buildSystemPrompt({ prospect, user, messageType: 'Networking', resumeLink: user.resumeLink, isConnectionNote: false });
+      const claudeDmUser = AiEngine.buildUserPrompt({ prospect, user, messageType: 'Networking', isConnectionNote: false });
+
+      assert.equal(webLlmDm.systemPrompt, claudeDmSys);
+      assert.equal(webLlmDm.userPrompt, claudeDmUser);
+    });
+
+    it('8. Connection Note length boundaries: 699, 700 and 701 characters', () => {
+      const base = 'Hi Sarah,\n\nI noticed your work as Lead Architect at Stripe and really loved following what your team is building across infrastructure platforms.\n\nRegards,\nAlex Jenkins';
+      const pad = 'x'.repeat(699 - base.length - 1);
+      const note699 = base.replace('platforms.', 'platforms ' + pad + '.');
+      assert.equal(note699.length, 699);
+      const res699 = AiEngine.enforceFinalLength(note699, { isConnectionNote: true });
+      assert.equal(res699.length, 699);
+      assert.equal(res699, note699);
+
+      // 700 chars: must pass untouched
+      const note700 = note699.replace('platforms ' + pad + '.', 'platforms ' + pad + 'x.');
+      assert.equal(note700.length, 700);
+      const res700 = AiEngine.enforceFinalLength(note700, { isConnectionNote: true });
+      assert.equal(res700.length, 700);
+      assert.equal(res700, note700);
+
+      // 701 chars: must be cleanly reduced to <= 700 characters without dangling punctuation
+      const note701 = note700.replace('platforms ' + pad + 'x.', 'platforms ' + pad + 'xx.');
+      assert.equal(note701.length, 701);
+      const res701 = AiEngine.enforceFinalLength(note701, { isConnectionNote: true });
+      assert.ok(res701.length <= 700, `Expected <= 700, got ${res701.length}`);
+      assert.match(res701, /^Hi Sarah,/);
+      assert.match(res701, /Regards,/);
+      assert.match(res701, /[.!?](\n\nRegards,|$)/);
+    });
+
+    it('9. Normal DM length boundaries: 699, 700, 701 characters and word counts (149, 150, 151 words)', () => {
+      const base = 'Hi Marcus,\n\nI noticed your work leading engineering teams at Datadog and have followed the observability systems and distributed tracing tooling your organization has released.\n\nKind regards,\nChristopher Montgomery';
+      const pad = 'x'.repeat(699 - base.length - 1);
+      const exactDm699 = base.replace('released.', 'released ' + pad + '.');
+      assert.equal(exactDm699.length, 699);
+      assert.ok(AiEngine.countWords(exactDm699) <= 150);
+      const res699 = AiEngine.enforceFinalLength(exactDm699, { isConnectionNote: false });
+      assert.equal(res699.length, 699);
+      assert.equal(res699, exactDm699);
+
+      // Exactly 700 chars: untouched
+      const exactDm700 = exactDm699.replace('released ' + pad + '.', 'released ' + pad + 'x.');
+      assert.equal(exactDm700.length, 700);
+      assert.ok(AiEngine.countWords(exactDm700) <= 150);
+      const res700 = AiEngine.enforceFinalLength(exactDm700, { isConnectionNote: false });
+      assert.equal(res700.length, 700);
+      assert.equal(res700, exactDm700);
+
+      // 701 chars: reduced to <= 700 chars
+      const exactDm701 = exactDm700.replace('released ' + pad + 'x.', 'released ' + pad + 'xx.');
+      assert.equal(exactDm701.length, 701);
+      const res701 = AiEngine.enforceFinalLength(exactDm701, { isConnectionNote: false });
+      assert.ok(res701.length <= 700, `Expected <= 700, got ${res701.length}`);
+      assert.ok(AiEngine.countWords(res701) <= 150);
+
+      // Test 149, 150, 151 words
+      const words145 = [];
+      for (let i = 1; i <= 145; i++) words145.push(`w${i}`);
+      const text149 = `Hi John,\n\n${words145.join(' ')}.\n\nRegards,\nAlex`;
+      assert.equal(AiEngine.countWords(text149), 149);
+      const res149 = AiEngine.enforceFinalLength(text149, { isConnectionNote: false, maxChars: 2000 });
+      assert.equal(AiEngine.countWords(res149), 149);
+
+      // 150 words: exactly at boundary, preserved
+      const words146 = [...words145, 'w146'];
+      const text150 = `Hi John,\n\n${words146.join(' ')}.\n\nRegards,\nAlex`;
+      assert.equal(AiEngine.countWords(text150), 150);
+      const res150 = AiEngine.enforceFinalLength(text150, { isConnectionNote: false, maxChars: 2000 });
+      assert.equal(AiEngine.countWords(res150), 150);
+
+      // 151 words: over the 150-word limit, reduced cleanly to <= 150 words
+      const sentence1 = 'First sentence is here.'; // 4 words
+      const wordsRemaining = [];
+      for (let i = 1; i <= 143; i++) wordsRemaining.push(`w${i}`); // 143 words
+      const sentence2 = wordsRemaining.join(' ') + '.';
+      const text151 = `Hi John,\n\n${sentence1} ${sentence2}\n\nRegards,\nAlex`;
+      assert.equal(AiEngine.countWords(text151), 151);
+      const res151 = AiEngine.enforceFinalLength(text151, { isConnectionNote: false, maxChars: 2000 });
+      assert.ok(AiEngine.countWords(res151) <= 150, `Expected <= 150 words, got ${AiEngine.countWords(res151)}`);
+    });
+
+    it('10. Natural shorter Normal DM is preserved and not padded or rejected', () => {
+      const shortDm = 'Hi Elena,\n\nI saw your work leading product design at Linear. I would love to connect and exchange thoughts on design systems.\n\nBest,\nLeo';
+      assert.ok(shortDm.length < 300, `Expected length < 300, got ${shortDm.length}`);
+      assert.equal(AiEngine.isHalfBakedOutput(shortDm), false);
+      const validated = AiEngine.validateMessageLength(shortDm, { isConnectionNote: false });
+      assert.equal(validated.valid, true);
+
+      const enforced = AiEngine.enforceFinalLength(shortDm, { isConnectionNote: false });
+      assert.equal(enforced, shortDm);
+    });
+
+    it('11. Preserves complete sentences and never leaves dangling punctuation', () => {
+      const sentenceA = 'I noticed your work as Director of Engineering at CloudScale and building real-time event streaming systems for high-traffic financial applications.';
+      const sentenceB = 'I wanted to reach out to explore how our infrastructure teams might collaborate on upcoming projects and share architectural learnings across systems.';
+      const sentenceC = 'We have been implementing distributed streaming primitives and would love to connect and follow what you build across engineering teams worldwide.';
+      const pad = 'x'.repeat(750 - (sentenceA.length + sentenceB.length + sentenceC.length));
+      const overlongWithClauses = `Hi Robert,\n\n${sentenceA} ${sentenceB} ${sentenceC} ${pad}.\n\nRegards,\nSam Taylor`;
+      assert.ok(overlongWithClauses.length > 700);
+
+      const connResult = AiEngine.enforceFinalLength(overlongWithClauses, { isConnectionNote: true });
+      assert.ok(connResult.length <= 700, `Length must be <= 700, was ${connResult.length}`);
+      assert.match(connResult, /^Hi Robert,/);
+      assert.match(connResult, /Regards,/);
+      // The body before sign-off must not end with dangling punctuation
+      assert.doesNotMatch(connResult, /[,;:\-\—]\s*\n\n(?:Regards|Best|Sincerely)/);
+      assert.match(connResult, /[.!?]\s*\n\n(?:Regards|Best|Sincerely)/);
+    });
+
+    it('12. Handles long recipient names, titles, companies, and custom prompts safely', () => {
+      const longNameProspect = {
+        name: 'Alexander-Bartholomew Montgomery-Smith',
+        currentTitle: 'Principal Distributed Systems Reliability Staff Architect',
+        currentCompany: 'International Hyper-Scale Cloud Computing Technologies Corporation'
+      };
+      const user = { userName: 'Catherine-Elizabeth Davenport-Sinclair', resumeLink: 'https://catherine.dev/portfolio/resume-2026.pdf' };
+
+      const connNote = AiEngine.generateLocalFree({
+        prospect: longNameProspect,
+        user,
+        messageType: 'Job Opportunity',
+        isConnectionNote: true
+      });
+      assert.ok(connNote.length <= 700, `Connection note with long names must be <= 700 chars, got ${connNote.length}`);
+
+      const dmMsg = AiEngine.generateLocalFree({
+        prospect: longNameProspect,
+        user,
+        messageType: 'Job Opportunity',
+        isConnectionNote: false
+      });
+      assert.ok(dmMsg.length <= 700, `Normal DM with long names must be <= 700 chars, got ${dmMsg.length}`);
+      assert.ok(AiEngine.countWords(dmMsg) <= 150, `Normal DM with long names must be <= 150 words, got ${AiEngine.countWords(dmMsg)}`);
+    });
+
+    it('13. Streaming that finishes with finish_reason: length preserves complete sentences without engine reset', async () => {
+      const restoreNav = mockNavigator({ gpu: {} });
+      const originalWebllm = globalThis.webllm;
+      let resetCalled = false;
+
+      globalThis.webllm = {
+        hasModelInCache: async () => true,
+        deleteModelAllInfoInCache: async () => true,
+        CreateMLCEngine: async () => ({
+          chat: {
+            completions: {
+              create: async (args) => {
+                const chunks = [
+                  { choices: [{ delta: { content: 'Hi Daniel,\n\nI saw your work at Stripe. ' }, finish_reason: null }] },
+                  { choices: [{ delta: { content: 'I would love to connect and follow what your team is building across distributed systems because we are' }, finish_reason: 'length' }] }
+                ];
+                return {
+                  [Symbol.asyncIterator]: async function* () {
+                    for (const c of chunks) yield c;
+                  }
+                };
+              }
+            }
+          }
+        })
+      };
+
+      try {
+        const origReset = AiEngine.resetWebLlmEngine;
+        AiEngine.resetWebLlmEngine = async () => {
+          resetCalled = true;
+          return origReset();
+        };
+
+        const res = await AiEngine.streamMessage({
+          engineMode: 'web_llm',
+          prospect: { firstName: 'Daniel', currentCompany: 'Stripe' },
+          user: { userName: 'Jordan' },
+          isConnectionNote: true,
+          allowFallback: true
+        });
+
+        assert.equal(resetCalled, false, 'WebLLM engine must NOT be reset when hitting token budget (finish_reason: length)');
+        assert.equal(res.engineUsed, 'web_llm');
+        assert.equal(res.wasFallback, false);
+        assert.ok(res.text.length <= 700, `Result length must be <= 700, got ${res.text.length}`);
+        assert.match(res.text, /saw your work at Stripe\./);
+        assert.doesNotMatch(res.text, /because we are/); // Cut off clause must be trimmed
+      } finally {
+        restoreNav();
+        globalThis.webllm = originalWebllm;
+        await AiEngine.deleteModelCache();
+      }
+    });
+
+    it('14. End-to-end mocked generation flow confirms proper constraints reach the engine for Connection Note vs DM', async () => {
+      const restoreNav = mockNavigator({ gpu: {} });
+      const originalWebllm = globalThis.webllm;
+
+      let capturedSystemPrompt = '';
+      let capturedUserPrompt = '';
+
+      globalThis.webllm = {
+        hasModelInCache: async () => true,
+        deleteModelAllInfoInCache: async () => true,
+        CreateMLCEngine: async () => ({
+          chat: {
+            completions: {
+              create: async (args) => {
+                capturedSystemPrompt = args.messages.find(m => m.role === 'system')?.content || '';
+                capturedUserPrompt = args.messages.find(m => m.role === 'user')?.content || '';
+                return {
+                  choices: [{
+                    message: { content: 'Hi Claire,\n\nNoticed your work at Linear.\n\nRegards,\nJordan' },
+                    finish_reason: 'stop'
+                  }]
+                };
+              }
+            }
+          }
+        })
+      };
+
+      try {
+        // Test Normal DM path
+        await AiEngine.generateMessage({
+          engineMode: 'web_llm',
+          prospect: { firstName: 'Claire', currentCompany: 'Linear', connectionStatus: '1st' },
+          user: { userName: 'Jordan' },
+          messageType: 'Networking',
+          isConnectionNote: false
+        });
+
+        assert.match(capturedSystemPrompt, /direct messages? \((?:DMs?)\)/i);
+        assert.match(capturedSystemPrompt, /700 characters TOTAL/i);
+        assert.match(capturedUserPrompt, /direct message \(DM\)/i);
+
+        // Test Connection Note path
+        await AiEngine.generateMessage({
+          engineMode: 'web_llm',
+          prospect: { firstName: 'Claire', currentCompany: 'Linear', connectionStatus: 'not_connected', hasConnectButton: true },
+          user: { userName: 'Jordan' },
+          messageType: 'Networking',
+          isConnectionNote: true
+        });
+
+        assert.match(capturedSystemPrompt, /connection request note/i);
+        assert.match(capturedSystemPrompt, /VERY SHORT NOTE/i);
+        assert.match(capturedSystemPrompt, /700 characters TOTAL/i);
+        assert.match(capturedUserPrompt, /connection request note/i);
+        assert.match(capturedUserPrompt, /VERY SHORT NOTE/i);
+      } finally {
+        restoreNav();
+        globalThis.webllm = originalWebllm;
+        await AiEngine.deleteModelCache();
+      }
+    });
+
+    it('14. sanitizeOutreach scrubs leaked prompt meta-talk, negative directives, and ungrammatical work intro artifacts', () => {
+      const glitched = `Hi Ansh,
+I saw your recent post regarding "Back to crayons and Archie’s comics." and found your thoughts really interesting. I noticed your work as your team.
+Our goal is to connect simply to follow their team and expand professional network. Do not pitch or ask for referral/job.
+
+Regards,
+VANSH KUMAR SINGH`;
+
+      const sanitized = AiEngine.sanitizeOutreach(glitched, {
+        prospect: { firstName: 'Ansh', name: 'Ansh' },
+        user: { userName: 'VANSH KUMAR SINGH' },
+        messageType: 'Networking',
+        isConnectionNote: true
+      });
+
+      // Must scrub prompt echoes and negative directives
+      assert.doesNotMatch(sanitized, /Our goal is to/i);
+      assert.doesNotMatch(sanitized, /Do not pitch/i);
+      assert.doesNotMatch(sanitized, /ask for referral\/job/i);
+
+      // Must scrub ungrammatical 'work as your team' artifact
+      assert.doesNotMatch(sanitized, /work as your team/i);
+
+      // Must retain genuine post compliment
+      assert.match(sanitized, /Back to crayons and Archie’s comics/);
+
+      // Must include clean connection ask
+      assert.match(sanitized, /connect here on LinkedIn/i);
+
+      // Must sign off cleanly
+      assert.match(sanitized, /Regards,\nVANSH KUMAR SINGH$/);
+    });
+
+    it('15. buildSystemPrompt and buildUserPrompt prevent ungrammatical team strings and prompt leakage', () => {
+      const prospectWithPost = {
+        name: 'Ansh',
+        firstName: 'Ansh',
+        recentPosts: ['Back to crayons and Archie’s comics.']
+      };
+      const user = { userName: 'Vansh Kumar Singh' };
+
+      const sysPrompt = AiEngine.buildSystemPrompt({
+        prospect: prospectWithPost,
+        user,
+        messageType: 'Networking',
+        isConnectionNote: true
+      });
+
+      // Must not generate nonsensical 'work as your team'
+      assert.doesNotMatch(sysPrompt, /work as your team/i);
+      // When recent post exists, sentence 1 must focus directly on the post without contradictory alternative
+      assert.match(sysPrompt, /Sentence 1: Start directly with "I saw your recent post regarding/);
+      assert.doesNotMatch(sysPrompt, /Sentence 1: Start directly with .* or "I noticed your work as/);
+
+      const userPrompt = AiEngine.buildUserPrompt({
+        prospect: prospectWithPost,
+        user,
+        messageType: 'Networking',
+        isConnectionNote: true
+      });
+
+      // Must not include negative directive in goal payload that leaks into SLM output
+      assert.doesNotMatch(userPrompt, /Do NOT pitch or ask for referral/i);
+      assert.match(userPrompt, /Goal: Networking/);
+    });
+
+    it('16. sanitizeOutreach and buildSystemPrompt fix prompt leakage across all outreach goal variants', () => {
+      // 1. Exact Adarsh Job Opportunity prompt echo test
+      const adarshRaw = `Hello Adarsh,
+
+I noticed your work as Co-CEO. Background:. Express interest in exploring relevant opportunities at your company and ask for a brief conversation regarding potential openings.
+
+Kind regards,
+VANSH KUMAR SINGH`;
+
+      const adarshRepaired = AiEngine.sanitizeOutreach(adarshRaw, {
+        prospect: { firstName: 'Adarsh', name: 'Adarsh', currentTitle: 'Co-CEO' },
+        user: { userName: 'VANSH KUMAR SINGH' },
+        messageType: 'Job Opportunity',
+        isConnectionNote: true
+      });
+
+      // Must scrub empty Background:. artifact
+      assert.doesNotMatch(adarshRepaired, /Background:\./);
+      assert.doesNotMatch(adarshRepaired, /Background:\s*\./);
+      // Must scrub verbatim imperative instruction
+      assert.doesNotMatch(adarshRepaired, /Express interest in exploring relevant/);
+      // Must supply natural direct ask for Job Opportunity
+      assert.match(adarshRepaired, /I am interested in exploring relevant opportunities at your company and would love to have a brief conversation/);
+      assert.match(adarshRepaired, /Kind regards,\nVANSH KUMAR SINGH$/);
+
+      // 2. Referral prompt echo test
+      const refRaw = `Hi Elena,
+
+I noticed your work as Director of Engineering. Inquire about advice on team opportunities at Snowflake or a referral consideration.
+
+Best regards,
+VANSH KUMAR SINGH`;
+
+      const refRepaired = AiEngine.sanitizeOutreach(refRaw, {
+        prospect: { firstName: 'Elena', name: 'Elena', currentCompany: 'Snowflake', currentTitle: 'Director of Engineering' },
+        user: { userName: 'VANSH KUMAR SINGH' },
+        messageType: 'Referral',
+        isConnectionNote: true
+      });
+
+      assert.doesNotMatch(refRepaired, /Inquire about advice on team opportunities/);
+      assert.match(refRepaired, /I would be grateful for your advice on team opportunities at Snowflake or to be considered for a referral/);
+
+      // 3. Collab prompt echo test
+      const collabRaw = `Hi Alex,
+
+I noticed your work as Founder. Highlight synergy in what you are each building and propose connecting to exchange thoughts.
+
+Regards,
+VANSH KUMAR SINGH`;
+
+      const collabRepaired = AiEngine.sanitizeOutreach(collabRaw, {
+        prospect: { firstName: 'Alex', name: 'Alex', currentTitle: 'Founder' },
+        user: { userName: 'VANSH KUMAR SINGH' },
+        messageType: 'Collaboration',
+        isConnectionNote: true
+      });
+
+      assert.doesNotMatch(collabRepaired, /Highlight synergy in what you are each building/);
+      assert.match(collabRepaired, /I see great synergy in what we are each building and would love to connect to exchange thoughts/);
+
+      // 4. Parity check on buildSystemPrompt across all 4 goals (direct speech Sentence 2)
+      for (const g of ['Networking', 'Job Opportunity', 'Referral', 'Collaboration']) {
+        const sys = AiEngine.buildSystemPrompt({
+          prospect: { firstName: 'Alex', currentCompany: 'Acme', currentTitle: 'CTO' },
+          user: { userName: 'Jordan' },
+          messageType: g,
+          isConnectionNote: true
+        });
+
+        // Sentence 2 must use direct speech in quotes, never abstract third-person imperatives
+        assert.match(sys, /Sentence 2: Start directly with "/);
+        assert.doesNotMatch(sys, /Sentence 2: Express interest/);
+        assert.doesNotMatch(sys, /Sentence 2: Ask if they would/);
+        assert.doesNotMatch(sys, /Sentence 2: Highlight synergy/);
       }
     });
 
