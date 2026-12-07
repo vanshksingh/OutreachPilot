@@ -33,21 +33,87 @@
 
 ---
 
-## How In-Browser WebLLM (WebGPU) Works
+## Architecture & Data Flow
+
+```mermaid
+flowchart TD
+    DOM["LinkedIn DOM & Profile Page"] --> CS["content_script.js (Section Scraper & Own-Profile Detector)"]
+    CS -->|"Observed Profile + Post Hooks"| BG["background.js (Service Worker & Async Queue)"]
+
+    BG -->|"Diff & SHA-256 Fingerprints"| PS["utils/profileSync.js"]
+    PDF["Local PDF Resume"] -->|"Mozilla PDF.js Spatial Parser"| PP["utils/pdfParser.js"]
+    PP -->|"Structured Resume JSON"| ST["chrome.storage.local"]
+    PS -->|"Pending ADD / UPDATE / DELETE Diffs"| ST
+
+    ST --> UI["popup.html & popup.js (Workspace, Goals, Settings, History)"]
+    UI -->|"Prospect + Context + Goal + Directives"| AE["utils/aiEngine.js (AI Dispatcher)"]
+
+    AE -->|"Offline Instant"| LITE["Lite Engine (Slot Synthesis Heuristics)"]
+    AE -->|"Local WebGPU"| WEB["WebLLM (Qwen 2.5 MLC Models)"]
+    AE -->|"BYOK HTTPS"| CLAUDE["Anthropic Claude (claude-haiku-4-5-20251001)"]
+
+    LITE --> SAN["sanitizeOutreach() + Length & URL Guardrails"]
+    WEB --> SAN
+    CLAUDE --> SAN
+    SAN --> UI
+```
+
+### Outreach Generation & Sanitization Pipeline
+
+```mermaid
+flowchart LR
+    IN["Inputs: Goal + Extra Context + Global Persona + Prospect"] --> LINK["resolveOutreachLink() & stripLinkDirectives()"]
+    LINK -->|"Job ID / Topic / Link Directive"| ENG{"Active Engine"}
+    ENG -->|"Lite"| H["generateLocalFree()"]
+    ENG -->|"WebLLM"| W["buildWebLlmPrompts() -> WebGPU Stream"]
+    ENG -->|"Claude"| C["buildSystemPrompt() / buildUserPrompt() -> API"]
+    H --> POST["sanitizeOutreach()"]
+    W --> POST
+    C --> POST
+    POST -->|"700-char Cap, Link Dedupe, Cliche Strip, Sign-off"| OUT["Ready-to-Send LinkedIn Draft"]
+```
+
+---
+
+## In-Browser WebLLM (WebGPU Neural Inference)
 
 OutreachPilot bundles **MLC WebLLM** (`lib/webllm/webllm.min.js`) to run quantized Qwen 2.5 instruction models directly on your GPU inside Chrome, with **no external backend, no Ollama/CLI daemon, and no telemetry**.
 
-### Architecture & Execution Flow
-1. **Model Selection**: Choose a quantized MLC model in **Settings -> Provider configuration**:
-   - **Qwen 2.5 0.5B Instruct** (~350 MB): Ultra-fast, lightweight footprint for constrained GPUs.
-   - **Qwen 2.5 1.5B Instruct (Recommended)** (~980 MB): Balanced speed, reasoning, and natural phrasing.
-   - **Qwen 2.5 Coder 1.5B Instruct** (~980 MB): Tailored for engineering and technical outreach.
-   - **Qwen 2.5 3B Instruct (Best Quality)** (~1.8 GB): Highest coherence and nuanced personalization.
-2. **One-Time Cached Download**: Weights are fetched once directly from Hugging Face and stored persistently in Chrome's `CacheStorage` (with `unlimitedStorage` permission). You can pre-load via **Download / Load Model** or let it auto-download on first generation with live progress feedback.
-3. **WebGPU Streaming & Recovery**: Tokens stream directly into the draft editor. Built-in lifecycle locks, WebGPU `device.lost` recovery, and automatic cache-busting handle corrupted checkpoints or sleep/wake resets cleanly.
-4. **Post-Generation Sanitization**: Every draft, whether from WebLLM, Claude, or Lite Engine, passes through `sanitizeOutreach()` to strip AI cliches, enforce the 700-character LinkedIn limit, deduplicate URLs, and guarantee requested Job IDs or link removals are respected.
+### Supported Quantized Models (`q4f16_1-MLC`)
+
+| Model Label | Model ID | Download Size | Best Use Case |
+| :--- | :--- | :--- | :--- |
+| **Qwen 2.5 0.5B** | `Qwen2.5-0.5B-Instruct-q4f16_1-MLC` | ~350 MB | Ultra-fast drafts & low-VRAM devices |
+| **Qwen 2.5 1.5B (Recommended)** | `Qwen2.5-1.5B-Instruct-q4f16_1-MLC` | ~980 MB | Balanced speed, reasoning & natural tone |
+| **Qwen 2.5 Coder 1.5B** | `Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC` | ~980 MB | Engineering, infra & technical outreach |
+| **Qwen 2.5 3B** | `Qwen2.5-3B-Instruct-q4f16_1-MLC` | ~1.8 GB | Maximum nuance & phrasing quality |
+
+### How WebLLM Execution & Recovery Work
+1. **WASM + WebGPU Execution**: Extension pages use `script-src 'self' 'wasm-unsafe-eval'` in `manifest.json` so WebLLM can compile WebGPU compute shaders and run tokenizer/runtime WASM binaries locally.
+2. **One-Time Cached Weights**: Model shards download once directly from Hugging Face and persist in Chrome's `CacheStorage` (backed by the `unlimitedStorage` permission). You can pre-load weights via **Download / Load Model** or let them auto-download on first generation with live progress reporting.
+3. **Structured Prompting & Streaming**: `buildWebLlmPrompts()` enforces strict sender-vs-recipient perspective rules, sentence-level structure for small models, and token streaming directly into the popup textarea.
+4. **Concurrency Locks & Fault Recovery**:
+   - `_activeInferences` and `_currentLifecycleEpoch` serialize model loads/unloads so switching models or triggering Deep Upgrade mid-stream never corrupts GPU state.
+   - If the OS sleeps and invalidates the GPU device (`device.lost`), OutreachPilot automatically resets the engine handle and re-initializes cleanly on the next run.
+   - If a cached shard fails CRC verification, `bustAndReloadModelCache()` clears the corrupted model cache and retries cleanly.
+5. **Deep Upgrade Mode**: `buildDeepPrompts()` synthesizes up to 5 context hooks (about summary, recent post, prior companies, skills, education) to refine an initial quick draft using neural inference.
 
 > **Requirements:** Google Chrome / Chromium with WebGPU enabled (default on modern macOS, Windows, and ChromeOS; on Linux, enable `chrome://flags/#enable-unsafe-webgpu`).
+
+---
+
+## Lite Engine (Deterministic Heuristic Synthesis)
+
+When **Lite Engine** is active (or when a neural engine is unavailable and fallback is enabled), `generateLocalFree()` in `utils/aiEngine.js` builds personalized messages instantaneously with zero external dependencies:
+
+1. **Tone-Matched Framing**: Selects greetings (`Dear` / `Hello` / `Hi` / `Hey`) and sign-offs (`Sincerely` / `Kind regards` / `Warm regards` / `Best` / `Cheers`) matched to `Formal`, `Neutral`, or `Casual` tone, rotating phrasing across calls via `variationSeed`.
+2. **Hook Prioritization (`isRealPost`)**: Checks the prospect's recent LinkedIn posts first (filtering out hiring flyers, automated work-anniversary/certificate milestones, and duplicated headlines). When a genuine post exists and the goal is not `Job Opp` / `Referral`, it opens with a post-grounded hook; otherwise it synthesizes a role + company opener (`currentTitle`, `currentCompany`) while avoiding invalid date strings or generic fallbacks.
+3. **Command & Context Integration**:
+   - `extractJobId()` detects Job IDs (such as `Job ID: 12345`, `Req #1092`) and weaves them directly into the opening/ask.
+   - `stripLinkDirectives()` separates meta-commands (`add link`, `remove link`, `add site ...`) from topical context so commands are executed rather than echoed as prose.
+   - `resolveOutreachLink()` respects explicit link additions, custom URLs, or removal overrides (`remove link` suppresses links even in `Job Opp` and `Referral` modes).
+4. **Goal-Specific Asks**: Generates tailored asks for `Job Opp`, `Referral`, `Collab`, `Networking` (differentiating short connection notes from full DMs), and user-defined custom goals.
+5. **Unified Post-Processing**: Passes the assembled draft through `sanitizeOutreach()` to guarantee consistent sign-offs, zero em/en dashes, zero duplicate URLs, and strict compliance with the 700-character LinkedIn limit.
 
 ---
 
@@ -56,26 +122,6 @@ OutreachPilot bundles **MLC WebLLM** (`lib/webllm/webllm.min.js`) to run quantiz
 - **Zero Intermediary Servers**: Lite Engine and WebLLM execute 100% locally on your device.
 - **Bring Your Own Key (BYOK)**: If you enable Anthropic Claude, your API key (`sk-ant-...`) is saved strictly in `chrome.storage.local` and sent only to `https://api.anthropic.com`.
 - **Own-Profile Guardrails**: Structural own-profile detection prevents accidental outreach generation on your own LinkedIn profile and restricts profile-sync actions to your verified profile handle.
-
----
-
-## Architecture & Data Flow
-
-```
-LinkedIn DOM / Profile
-   │
-   ▼
-content_script.js (Section Scraper, Post Extractor & Own-Profile Detector)
-   │
-   ▼
-background.js (Service Worker, Async Queue & Pending Diff Coordinator)
-   ├── utils/profileSync.js  (SHA-256 Fingerprints, Title/Duration Diffing)
-   ├── utils/pdfParser.js    (Local Mozilla PDF.js Resume Structuring)
-   └── utils/aiEngine.js     (Lite Engine / WebLLM WebGPU / Claude Haiku 4.5)
-         │
-         ▼
-popup.html & popup.js (Workspace, Custom Goals, Settings & Draft History)
-```
 
 ---
 
