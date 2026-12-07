@@ -2,9 +2,9 @@
 
 **OutreachPilot** is a privacy-first Chrome extension for personalized LinkedIn outreach. It continuously maintains your user-approved professional context and generates tailored connection request notes and direct messages using **in-browser WebGPU AI (WebLLM)**, **deterministic local heuristics (Lite Engine)**, or **Anthropic Claude (BYOK)**.
 
-<p align="center">
-  <img src="docs/screenshots/demo.gif" alt="OutreachPilot Walkthrough" width="420" />
-</p>
+| Feature Walkthrough | Theme Palette Showcase |
+| :---: | :---: |
+| <img src="docs/screenshots/demo.gif" alt="OutreachPilot Walkthrough" width="380" /> | <img src="docs/screenshots/themes.gif" alt="OutreachPilot Theme Showcase" width="380" /> |
 
 ---
 
