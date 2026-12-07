@@ -1,0 +1,41 @@
+PROPRIETARY SOFTWARE LICENSE — ALL RIGHTS RESERVED
+
+Copyright (c) 2026 Vansh Kumar Singh. All Rights Reserved.
+
+NOTICE: This software, including all source code, documentation, UI assets,
+prompts, heuristics, architecture, and associated files ("the Software"),
+is the confidential and proprietary intellectual property of Vansh Kumar Singh
+("the Author").
+
+1. NO OPEN-SOURCE LICENSE GRANTED
+This repository is made visible strictly for personal viewing and evaluation.
+No open-source license (such as MIT, Apache, GPL, or ISC) is granted.
+
+2. RESTRICTIONS
+Without the prior express written permission of the Author, you may NOT:
+  (a) Copy, reproduce, or duplicate the Software, in whole or in part, except
+      as strictly necessary to view the repository on GitHub;
+  (b) Modify, adapt, translate, or create derivative works based on the
+      Software;
+  (c) Distribute, publish, redistribute, sublicense, rent, lease, lend,
+      transfer, or make the Software available to any third party, whether
+      for commercial or non-commercial purposes;
+  (d) Package, publish, or submit the Software (or any derivative thereof) to
+      the Chrome Web Store, any browser extension marketplace, or any SaaS
+      platform;
+  (e) Use the Software, in whole or in part, to build, train, or compete with
+      any commercial product or service;
+  (f) Remove or alter any copyright, trademark, or proprietary notices.
+
+3. THIRD-PARTY COMPONENTS
+Bundled third-party libraries under `lib/` (such as Mozilla PDF.js and
+MLC WebLLM) remain subject to their respective third-party licenses.
+
+4. DISCLAIMER OF WARRANTY & LIABILITY
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHOR BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING FROM THE
+USE OF THE SOFTWARE.
+
+For licensing inquiries, contact the Author directly via GitHub (@vanshksingh).

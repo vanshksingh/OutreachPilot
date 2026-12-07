@@ -1,4 +1,4 @@
-/* popup.css: Modern Hubloop Flat & Pastel Theme System */
+/* popup.css: Modern OutreachPilot Flat & Pastel Theme System */
 /* Clean, non-AI flat palette defaulting to soft pastel light mode */
 
 *,
@@ -897,8 +897,8 @@ body.has-message .app {
   font-size: 11px;
 }
 
-/* ── Hubloop Animated Loader ───────────────────────────────────────────────── */
-.hubloop-loader-card {
+/* ── OutreachPilot Animated Loader ─────────────────────────────────────────── */
+.pilot-loader-card {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -925,13 +925,13 @@ body.has-message .app {
   filter: drop-shadow(0 2px 8px rgba(99, 102, 241, 0.28));
 }
 
-.hubloop-loader-card.is-own-profile .loader-spinning-logo {
+.pilot-loader-card.is-own-profile .loader-spinning-logo {
   animation: none;
   filter: none;
   opacity: 0.75;
 }
 
-.hubloop-loader-card.is-own-profile .loader-fact-pill {
+.pilot-loader-card.is-own-profile .loader-fact-pill {
   color: var(--text-2);
   background: var(--surface-2);
   border-color: var(--border);

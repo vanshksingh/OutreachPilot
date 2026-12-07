@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Hubloop Outreach AI - Background Service Worker
+ * OutreachPilot - Background Service Worker
  * Coordinates message routing, AI generation dispatching, and profile synchronization.
  */
 
@@ -176,7 +176,7 @@ let profileSyncQueue = Promise.resolve();
 function runSequentially(fn) {
   const op = profileSyncQueue.then(() => fn());
   profileSyncQueue = op.catch(err => {
-    console.error('[Hubloop Background Queue Error]:', err);
+    console.error('[OutreachPilot Background Queue Error]:', err);
   });
   return op;
 }
@@ -198,7 +198,7 @@ async function handleOwnProfileDetected(profile) {
 
     // Guard: strictly ignore profiles that do not match user's own profile
     if (!ProfileSync.isOwnProfileMatch(profile, res.userLinkedinUrl)) {
-      console.warn('[Hubloop Background] Rejected ownProfileDetected for non-matching profile:', profile.profileUrl);
+      console.warn('[OutreachPilot Background] Rejected ownProfileDetected for non-matching profile:', profile.profileUrl);
       return;
     }
 

@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Hubloop Profile Synchronization & Fingerprint Diff Engine
+ * OutreachPilot Profile Synchronization & Fingerprint Diff Engine
  * 
  * Manages three distinct representations:
  * 1. Observed Profile: Latest raw information extracted from LinkedIn

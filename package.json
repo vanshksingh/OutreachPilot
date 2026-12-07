@@ -1,5 +1,5 @@
 {
-  "name": "hubloop-outreach-ai",
+  "name": "outreachpilot",
   "version": "3.1.0",
   "description": "LinkedIn outreach message generator. Supports Free Local Heuristics, WebLLM Local WebGPU Models, and Anthropic Claude.",
   "main": "background.js",
@@ -13,5 +13,5 @@
     "outreach"
   ],
   "author": "",
-  "license": "ISC"
+  "license": "SEE LICENSE IN LICENSE"
 }

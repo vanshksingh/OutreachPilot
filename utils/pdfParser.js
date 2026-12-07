@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Hubloop PDF Resume Parser
+ * OutreachPilot PDF Resume Parser
  * Uses bundled Mozilla PDF.js for text extraction and spatial layout reconstruction.
  * Two-stage architecture:
  *   Stage 1: Multi-column & kerning-aware text extraction from PDF ArrayBuffer via PDF.js.

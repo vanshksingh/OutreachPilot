@@ -1,160 +1,105 @@
-# Hubloop Outreach AI (v3.1.0)
+# OutreachPilot (v3.1.0)
 
-An AI-powered LinkedIn outreach assistant that continuously maintains a user-approved professional context and generates authentic, personalized networking messages.
+**OutreachPilot** is a privacy-first Chrome extension for personalized LinkedIn outreach. It continuously maintains your user-approved professional context and generates tailored connection request notes and direct messages using **in-browser WebGPU AI (WebLLM)**, **deterministic local heuristics (Lite Engine)**, or **Anthropic Claude (BYOK)**.
 
-Supports:
-- **Free Local Mode**: 100% private, deterministic slot-synthesis heuristics running on-device. Zero setup, zero server cost.
-- **WebLLM (Local WebGPU)**: Real on-device neural model inference directly in your browser via WebGPU, supporting models like Qwen 2.5 0.5B, 1.5B, Coder 1.5B, and 3B. No background server or CLI required.
-- **Anthropic Claude**: Direct browser API access (BYOK) using active model `claude-haiku-4-5-20251001` (Claude Haiku 4.5).
+<p align="center">
+  <img src="docs/screenshots/demo.gif" alt="OutreachPilot Walkthrough" width="420" />
+</p>
+
+---
+
+## ✨ Key Capabilities
+
+- **3 Interchangeable AI Engines**:
+  - **Lite Engine (Instant & Offline)**: Deterministic slot-synthesis heuristics with zero setup and zero network calls.
+  - **WebLLM (Local WebGPU AI)**: Hardware-accelerated neural inference running **100% inside your browser** via WebGPU—no local server, Python daemon, or API key required.
+  - **Anthropic Claude (BYOK)**: Direct browser-to-API integration (`claude-haiku-4-5-20251001`) using your own local API key.
+- **Smart Goal Modes & Custom Goals**: Built-in **Networking**, **Job Opp**, **Referral**, and **Collab** modes, plus up to 4 customizable goal buttons with dedicated AI instructions.
+- **Command-Aware Context Box**: Type natural instructions right before generating—such as `Job ID: 12345`, `add link`, `add site https://...`, or `remove link` (even overriding default links in Job Opp/Referral).
+- **Profile & Resume Sync**: Parses your PDF resume locally via **Mozilla PDF.js**, tracks your LinkedIn profile via **SHA-256 fingerprinting**, and lets you review/approve structured diffs before updating your context.
+- **Multi-Theme UI**: Nordic Pastel (default), Dark Slate, Midnight, Ember, Warm Paper, Calm Sage, and Electric Lavender.
+
+---
+
+## 📸 Screenshots
+
+| Main Workspace (Light) | Main Workspace (Dark · Midnight) |
+| :---: | :---: |
+| <img src="docs/screenshots/main-workspace.png" alt="Main Outreach Workspace" width="360" /> | <img src="docs/screenshots/dark-theme.png" alt="Midnight Dark Theme" width="360" /> |
+
+| WebLLM & Engine Settings | Profile & Resume Sync | Recent Drafts History |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/settings-webllm.png" alt="Settings and WebLLM Configuration" width="250" /> | <img src="docs/screenshots/profile-resume.png" alt="Profile and Resume Manager" width="250" /> | <img src="docs/screenshots/recent-history.png" alt="Recent Drafts History" width="250" /> |
+
+---
+
+## ⚡ How In-Browser WebLLM (WebGPU) Works
+
+OutreachPilot bundles **MLC WebLLM** (`lib/webllm/webllm.min.js`) to run quantized Qwen 2.5 instruction models directly on your GPU inside Chrome—with **no external backend, no Ollama/CLI daemon, and no telemetry**.
+
+### Architecture & Execution Flow
+1. **Model Selection**: Choose a quantized MLC model in **Settings → Provider configuration**:
+   - **Qwen 2.5 0.5B Instruct** (~350 MB): Ultra-fast, lightweight footprint for constrained GPUs.
+   - **Qwen 2.5 1.5B Instruct (Recommended)** (~980 MB): Balanced speed, reasoning, and natural phrasing.
+   - **Qwen 2.5 Coder 1.5B Instruct** (~980 MB): Tailored for engineering and technical outreach.
+   - **Qwen 2.5 3B Instruct (Best Quality)** (~1.8 GB): Highest coherence and nuanced personalization.
+2. **One-Time Cached Download**: Weights are fetched once directly from Hugging Face and stored persistently in Chrome's `CacheStorage` (with `unlimitedStorage` permission). You can pre-load via **Download / Load Model** or let it auto-download on first generation with live progress feedback.
+3. **WebGPU Streaming & Recovery**: Tokens stream directly into the draft editor. Built-in lifecycle locks, WebGPU `device.lost` recovery, and automatic cache-busting handle corrupted checkpoints or sleep/wake resets cleanly.
+4. **Post-Generation Sanitization**: Every draft—whether from WebLLM, Claude, or Lite Engine—passes through `sanitizeOutreach()` to strip AI clichés, enforce the 700-character LinkedIn limit, deduplicate URLs, and guarantee requested Job IDs or link removals are respected.
+
+> **Requirements:** Google Chrome / Chromium with WebGPU enabled (default on modern macOS, Windows, and ChromeOS; on Linux, enable `chrome://flags/#enable-unsafe-webgpu`).
+
+---
+
+## 🔒 Privacy & BYOK Security
+
+- **Zero Intermediary Servers**: Lite Engine and WebLLM execute 100% locally on your device.
+- **Bring Your Own Key (BYOK)**: If you enable Anthropic Claude, your API key (`sk-ant-...`) is saved strictly in `chrome.storage.local` and sent only to `https://api.anthropic.com`.
+- **Own-Profile Guardrails**: Structural own-profile detection prevents accidental outreach generation on your own LinkedIn profile and restricts profile-sync actions to your verified profile handle.
 
 ---
 
 ## 🏗️ Architecture & Data Flow
 
 ```
-┌────────────────────────────────────────────────────────────────────────┐
-│                        LinkedIn DOM / Profile                          │
-└──────────────────────────────────┬─────────────────────────────────────┘
-                                   │
-                                   ▼
-┌────────────────────────────────────────────────────────────────────────┐
-│             content_script.js (Section Scraper & Observer)              │
-│  - Extracts Name, Headline, About, Experience, Education, Skills, Posts │
-│  - Section extraction status ('extracted'|'not_found'|'failed')         │
-│  - Section confidence score (0.0 - 1.0)                                │
-│  - Structural Own-Profile Detection (zero hardcoded names)             │
-│  - Grouped experience card extraction & tenure suffix stripping        │
-└──────────────────────────────────┬─────────────────────────────────────┘
-                                   │
-                                   ▼
-┌────────────────────────────────────────────────────────────────────────┐
-│                background.js (Service Worker Coordinator)               │
-│                                                                        │
-│   ┌────────────────────────────────────────────────────────────────┐   │
-│   │ Three Distinct Representations:                                │   │
-│   │ 1. Observed Profile: Latest raw LinkedIn profile data          │   │
-│   │ 2. Approved Profile: User-accepted professional context        │   │
-│   │ 3. Pending Changes: Structured ADD / UPDATE / DELETE diffs     │   │
-│   └────────────────────────────────────────────────────────────────┘   │
-│                                                                        │
-│   - SHA-256 Web Crypto Fingerprints (Core Career vs Recent Posts)      │
-│   - Guards against silent overwrites on own-profile visits             │
-│   - Serialized async queue prevents race conditions                    │
-│   - Restores pending badges across browser restarts and installations  │
-│   - Provenance tracking: protects resume-sourced entries from deletion │
-└───────────────────┬────────────────────────────────┬───────────────────┘
-                    │                                │
-                    ▼                                ▼
-┌───────────────────────────────────┐  ┌─────────────────────────────────┐
-│     utils/profileSync.js          │  │       utils/pdfParser.js        │
-│  - SHA-256 canonical hashing      │  │  - Mozilla PDF.js engine        │
-│  - Stable entry ID generation     │  │  - Two-column spatial layout    │
-│  - Seniority-aware title matcher  │  │  - Kerning-aware spacing        │
-│  - Duration normalization & sync  │  │  - Structured resume JSON       │
-│  - Graduation year preservation   │  │  - Validation without fakes     │
-└───────────────────┬───────────────┘  └────────────────┬────────────────┘
-                    │                                   │
-                    └─────────────────┬─────────────────┘
-                                      │
-                                      ▼
-┌────────────────────────────────────────────────────────────────────────┐
-│                     utils/aiEngine.js (AI Dispatcher)                  │
-│                                                                        │
-│   ┌──────────────────────┬──────────────────────┬──────────────────┐   │
-│   │    Lite Engine       │   WebLLM Local LLM   │  Anthropic Claude│   │
-│   │  (Instant, Private)  │ (WebGPU In-Browser)  │(Claude Haiku 4.5)│   │
-│   └──────────────────────┴──────────────────────┴──────────────────┘   │
-│                                                                        │
-│   - Contextual Hook Mining (Posts, role synergy, domain alignment)     │
-│   - Automatic Intent & Tone Recommendation with Manual Override        │
-│   - Zero em dashes, zero AI cliches ("I hope this finds you well")     │
-│   - Intelligent connection note trimming (<= 200 characters)           │
-│   - Transparent engine provenance & error reporting                    │
-└──────────────────────────────────┬─────────────────────────────────────┘
-                                   │
-                                   ▼
-┌────────────────────────────────────────────────────────────────────────┐
-│                        popup.html & popup.js                           │
-│  - Compact pastel/custom theme UI (Nordic, Sand, Sage, Dark modes)     │
-│  - Single-action per-change review, editing, and approval workflow     │
-│  - Concurrency locks preventing conflicting Quick & Deep generation    │
-│  - CSP-compliant History rendering with safe error event listeners    │
-│  - Real-time generation streaming and clipboard history               │
-└────────────────────────────────────────────────────────────────────────┘
+LinkedIn DOM / Profile
+   │
+   ▼
+content_script.js (Section Scraper, Post Extractor & Own-Profile Detector)
+   │
+   ▼
+background.js (Service Worker, Async Queue & Pending Diff Coordinator)
+   ├── utils/profileSync.js  (SHA-256 Fingerprints, Title/Duration Diffing)
+   ├── utils/pdfParser.js    (Local Mozilla PDF.js Resume Structuring)
+   └── utils/aiEngine.js     (Lite Engine / WebLLM WebGPU / Claude Haiku 4.5)
+         │
+         ▼
+popup.html & popup.js (Workspace, Custom Goals, Settings & Draft History)
 ```
 
 ---
 
-## 🔒 Privacy & API Key Storage (BYOK)
+## 🚀 Loading the Extension in Chrome
 
-Hubloop Outreach AI is designed with strict client-side privacy:
-- **Zero Company Servers**: All data remains on your machine. Lite Engine runs locally, WebLLM runs entirely in your browser via WebGPU, and Claude requests are sent directly to Anthropic's API endpoint.
-- **Bring Your Own Key (BYOK)**: If you choose Anthropic Claude, your personal API key (`sk-ant-...`) is stored **strictly locally on your device** in Chrome's `chrome.storage.local`. It is never uploaded to any intermediary server.
-- **No Telemetry / Tracking**: All user data, resume contents, and generated messages are stored in client-side storage.
-
----
-
-## 🚀 Loading the Extension into Chrome
-
-1. Open Google Chrome.
-2. Navigate to `chrome://extensions/`.
-3. In the top-right corner, toggle **Developer mode** to **ON**.
-4. In the top-left corner, click **Load unpacked**.
-5. Select this project directory (`/Users/vks/Downloads/linkedin extention`).
-6. The **Hubloop Outreach AI** icon will appear in your Chrome toolbar.
-7. Pin the extension to your toolbar for easy access.
-
----
-
-## ⚡ In-Browser WebLLM (Hardware-Accelerated WebGPU)
-
-To use real on-device neural models without running any external servers or background daemons:
-1. Open the Hubloop extension **Settings** (gear icon).
-2. Under **AI Provider & Engine Selection**, choose **WebLLM (Local WebGPU)**.
-3. Select your desired on-device model from the dropdown (ordered from smallest to largest):
-   - **Qwen 2.5 0.5B Instruct**: Ultra-fast and lightweight for low-resource environments (~350 MB download).
-   - **Qwen 2.5 1.5B Instruct (Recommended)**: Pro-grade reasoning and natural synthesis (~980 MB download).
-   - **Qwen 2.5 Coder 1.5B Instruct**: Specialized engineering & technical systems vocabulary (~980 MB download).
-   - **Qwen 2.5 3B Instruct (Best Quality)**: Highest nuance and conversational coherence (~1.8 GB download).
-4. Models download once directly from HuggingFace and cache permanently in browser CacheStorage.
-5. You can pre-download the weights using the **Download / Load Model** button, or simply generate your first message and the model will auto-download on demand with live progress reporting. No terminal commands, no background servers, 100% private and on-device.
+1. Clone or download this repository.
+2. Open Google Chrome and navigate to `chrome://extensions/`.
+3. Enable **Developer mode** (top-right toggle).
+4. Click **Load unpacked** and select this repository folder.
+5. Pin **OutreachPilot** to your toolbar and open any LinkedIn profile or messaging thread.
 
 ---
 
 ## 🧪 Automated Test Suite
 
-A complete unit and integration test suite is included in `tests/`:
+The repository includes 11 test suites covering AI prompt parity, link/Job ID handling, WebLLM lifecycle recovery, PDF resume parsing, profile diffing, and extension UI/storage behavior:
 
 ```bash
-# Run all tests:
 npm test
 ```
 
-### Test Coverage Summary:
-- **`tests/profileSync.test.js`**:
-  - Reproducible SHA-256 canonical fingerprinting.
-  - Seniority-aware title matching and promotion detection (`Software Engineer` vs `Senior Software Engineer`).
-  - Duration normalization ignoring tenure suffixes (`· 5 yrs 9 mos`).
-  - Non-empty patch building preserving graduation years on education UPDATEs.
-  - Sibling role isolation during DELETE operations.
-  - Provenance protection: resume-sourced items protected from auto-deletion.
-- **`tests/pdfParser.test.js`**:
-  - Single-column and two-column resume parsing.
-  - Prevention of standalone company names becoming achievement bullets.
-  - Multi-position company grouping.
-  - Safe date parsing (no matching "may" or "mar" inside bullet prose).
-  - Malformed and scanned/image-only PDF rejection.
-  - Rejection of fabricated placeholders ("Professional User", "Industry Specialist").
-- **`tests/aiEngine.test.js`**:
-  - Free heuristic generation without fake delays.
-  - Manual intent and tone overrides.
-  - Anthropic Claude Haiku 4.5 active model API calls.
-  - Intelligent connection note trimming (<= 200 characters).
-  - WebLLM cache management and complete cache deletion.
-  - Strict sanitization (em dashes and en dashes eliminated).
-- **`tests/extensionLifecycle.test.js`**:
-  - Chrome storage integration and pending badge restoration.
-  - Single-listener approval dispatch without duplicate event handling.
-  - Generation concurrency locking between Quick and Deep flows.
-  - Settings reset restoring defaults without corrupting WebLLM configuration.
-  - CSP-compliant image fallback without inline handlers.
+---
+
+## 📜 License
+
+**Proprietary — All Rights Reserved.**  
+See [LICENSE](LICENSE) for full terms. Viewing this repository is permitted for personal evaluation only; copying, modifying, redistributing, or publishing this software (in whole or in part) without prior written permission from the Author is strictly prohibited.

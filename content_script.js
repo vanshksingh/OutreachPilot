@@ -2,7 +2,7 @@
   'use strict';
 
   /**
-   * Hubloop Content Script
+   * OutreachPilot Content Script
    * Extracts profile data from LinkedIn DOM with section status and confidence scoring.
    * Zero hardcoded names or accounts.
    */
@@ -51,20 +51,20 @@
         cleanupLifecycle();
         return null;
       }
-      console.warn('[Hubloop] Runtime messaging warning:', msg);
+      console.warn('[OutreachPilot] Runtime messaging warning:', msg);
       return { error: msg };
     }
   }
 
-  if (window.__HUBLOOP_MESSAGE_LISTENER__) {
+  if (window.__OUTREACHPILOT_MESSAGE_LISTENER__) {
     try {
       if (isExtensionContextValid() && chrome.runtime?.onMessage) {
-        chrome.runtime.onMessage.removeListener(window.__HUBLOOP_MESSAGE_LISTENER__);
+        chrome.runtime.onMessage.removeListener(window.__OUTREACHPILOT_MESSAGE_LISTENER__);
       }
     } catch (_) {}
   }
 
-  window.__HUBLOOP_MESSAGE_LISTENER__ = (msg, sender, sendResponse) => {
+  window.__OUTREACHPILOT_MESSAGE_LISTENER__ = (msg, sender, sendResponse) => {
     if (!isExtensionContextValid()) {
       cleanupLifecycle();
       return false;
@@ -94,12 +94,12 @@
 
   try {
     if (isExtensionContextValid() && chrome.runtime?.onMessage) {
-      chrome.runtime.onMessage.addListener(window.__HUBLOOP_MESSAGE_LISTENER__);
+      chrome.runtime.onMessage.addListener(window.__OUTREACHPILOT_MESSAGE_LISTENER__);
     }
   } catch (_) {}
 
-  if (!window.__HUBLOOP_CONTENT_SCRIPT_INITIALIZED__) {
-    window.__HUBLOOP_CONTENT_SCRIPT_INITIALIZED__ = true;
+  if (!window.__OUTREACHPILOT_CONTENT_SCRIPT_INITIALIZED__) {
+    window.__OUTREACHPILOT_CONTENT_SCRIPT_INITIALIZED__ = true;
 
     // Check context on load
     window.addEventListener('load', () => {
@@ -472,7 +472,7 @@
           data: profile
         });
       } catch (err) {
-        console.warn('[Hubloop] Own profile detection error:', err?.message || err);
+        console.warn('[OutreachPilot] Own profile detection error:', err?.message || err);
       }
     }
   }
@@ -1204,12 +1204,12 @@
   }
 
   // Robust Single Page Application (SPA) URL & Navigation Observer
-  if (typeof window.__HUBLOOP_CLEANUP__ === 'function') {
+  if (typeof window.__OUTREACHPILOT_CLEANUP__ === 'function') {
     try {
-      window.__HUBLOOP_CLEANUP__();
+      window.__OUTREACHPILOT_CLEANUP__();
     } catch (_) {}
   }
-  window.__HUBLOOP_CLEANUP__ = cleanupLifecycle;
+  window.__OUTREACHPILOT_CLEANUP__ = cleanupLifecycle;
 
   let lastObservedUrl = window.location.href;
 
@@ -1229,8 +1229,8 @@
   }
 
   // 1. Intercept pushState and replaceState safely once
-  if (!window.__HUBLOOP_HISTORY_INTERCEPTED__) {
-    window.__HUBLOOP_HISTORY_INTERCEPTED__ = true;
+  if (!window.__OUTREACHPILOT_HISTORY_INTERCEPTED__) {
+    window.__OUTREACHPILOT_HISTORY_INTERCEPTED__ = true;
     try {
       const origPushState = history.pushState;
       history.pushState = function() {
@@ -1259,8 +1259,8 @@
   navIntervalId = setInterval(onUrlOrNavChanged, 1200);
 
   if (typeof window !== 'undefined') {
-    window.__HUBLOOP_SCRAPE_PROFILE__ = scrapeProfile;
-    window.__HUBLOOP_IS_VALID_HEADLINE__ = isValidHeadline;
+    window.__OUTREACHPILOT_SCRAPE_PROFILE__ = scrapeProfile;
+    window.__OUTREACHPILOT_IS_VALID_HEADLINE__ = isValidHeadline;
   }
 
   if (typeof module !== 'undefined' && module.exports) {

@@ -1568,7 +1568,7 @@ VANSH KUMAR SINGH`;
     });
   });
 
-  describe('Hubloop v46 WebLLM Race Conditions & Deep Mode Reliability', () => {
+  describe('OutreachPilot v46 WebLLM Race Conditions & Deep Mode Reliability', () => {
 
     it('1. Reset during pending CreateMLCEngine() initialization awaits and invalidates in-flight creation', async () => {
       const restoreNav = mockNavigator({ gpu: {} });
@@ -2258,7 +2258,7 @@ VANSH KUMAR SINGH`;
 
   });
 
-  describe('Hubloop v48 — Prompt Structure, Length Enforcement & WebLLM Output Handling Suite', () => {
+  describe('OutreachPilot v48 — Prompt Structure, Length Enforcement & WebLLM Output Handling Suite', () => {
 
     it('1. Correctly differentiates Connection Request vs Normal DM in system prompt', () => {
       const connSysPrompt = AiEngine.buildSystemPrompt({

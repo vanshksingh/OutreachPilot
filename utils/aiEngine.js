@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Hubloop Multi-Engine AI Outreach Generator
+ * OutreachPilot Multi-Engine AI Outreach Generator
  * 
  * Supports:
  * 1. Free Local Mode: Fast, deterministic heuristic slot synthesis running 100% locally with zero server dependency.

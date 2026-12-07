@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Hubloop Outreach AI - Popup Controller
+ * OutreachPilot - Popup Controller
  * Manages outreach generation, profile sync approval, resume review, and extension settings.
  */
 
@@ -1042,7 +1042,7 @@ async function handleDeepUpgrade() {
       clearTimeout(timeoutId);
       timeoutId = null;
     }
-    console.error('[Hubloop Deep Upgrade Error]:', err);
+    console.error('[OutreachPilot Deep Upgrade Error]:', err);
     if (opId === currentDeepOperationId) {
       // Restore original quick draft
       if (msgEl) {
@@ -1083,7 +1083,7 @@ async function handleDeepUpgrade() {
 function startLoaderAnimation() {
   stopLoaderAnimation(); // Cleans up any existing interval and timeout safely
 
-  const loader = document.getElementById('hubloop-loader');
+  const loader = document.getElementById('pilot-loader');
   const cueText = document.getElementById('loader-cue');
   const pill = loader ? loader.querySelector('.loader-fact-pill') : null;
   const startBtn = document.getElementById('start-btn');
@@ -1132,7 +1132,7 @@ function stopLoaderAnimation(hideElement = true) {
     loaderTimeout = null;
   }
   const isOwn = Boolean(currentProfile && (currentProfile.isOwnProfile || currentProfile.connectionStatus === 'self'));
-  const loader = document.getElementById('hubloop-loader');
+  const loader = document.getElementById('pilot-loader');
   if (loader && !isOwn) {
     if (hideElement) loader.classList.add('hidden');
     loader.classList.remove('is-own-profile');
@@ -1159,7 +1159,7 @@ function showOwnProfileInLoader() {
     clearTimeout(loaderTimeout);
     loaderTimeout = null;
   }
-  const loader = document.getElementById('hubloop-loader');
+  const loader = document.getElementById('pilot-loader');
   const cueText = document.getElementById('loader-cue');
   const pill = loader ? loader.querySelector('.loader-fact-pill') : null;
   const startBtn = document.getElementById('start-btn');
@@ -1187,7 +1187,7 @@ function showOwnProfileInLoader() {
   syncPopupHeight(false);
 }
 
-function showIdleInstruction(message = "Open a member's profile to start.", pillText = 'Hubloop AI') {
+function showIdleInstruction(message = "Open a member's profile to start.", pillText = 'OutreachPilot') {
   if (loaderInterval) {
     clearInterval(loaderInterval);
     loaderInterval = null;
@@ -1196,7 +1196,7 @@ function showIdleInstruction(message = "Open a member's profile to start.", pill
     clearTimeout(loaderTimeout);
     loaderTimeout = null;
   }
-  const loader = document.getElementById('hubloop-loader');
+  const loader = document.getElementById('pilot-loader');
   const cueText = document.getElementById('loader-cue');
   const pill = loader ? loader.querySelector('.loader-fact-pill') : null;
   const startBtn = document.getElementById('start-btn');
@@ -2245,7 +2245,7 @@ function initSettingsEvents() {
 
   // 3. Reset All Settings
   document.getElementById('reset-profile-btn')?.addEventListener('click', async () => {
-    if (!confirm('Reset all Hubloop settings to defaults?\n\nThis will restore default engine, workflow options, goals, persona, and theme, and remove your saved Claude API key.\n\nOutreach history and downloaded model cache will NOT be deleted.')) {
+    if (!confirm('Reset all OutreachPilot settings to defaults?\n\nThis will restore default engine, workflow options, goals, persona, and theme, and remove your saved Claude API key.\n\nOutreach history and downloaded model cache will NOT be deleted.')) {
       return;
     }
     isResettingSettings = true;
@@ -2518,7 +2518,7 @@ const AVATAR_PALETTE = [
 
 function getDeterministicAvatarColor(identifier) {
   let hash = 0;
-  const str = String(identifier || 'Hubloop');
+  const str = String(identifier || 'OutreachPilot');
   for (let i = 0; i < str.length; i++) {
     hash = (hash << 5) - hash + str.charCodeAt(i);
     hash |= 0;

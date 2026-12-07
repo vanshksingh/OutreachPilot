@@ -473,7 +473,7 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
 
     eval(fs.readFileSync(path.join(__dirname, '../content_script.js'), 'utf8'));
 
-    const profileA = window.__HUBLOOP_SCRAPE_PROFILE__();
+    const profileA = window.__OUTREACHPILOT_SCRAPE_PROFILE__();
     assert.equal(profileA.name, 'Vansh Kumar Singh');
     assert.equal(profileA.headline, 'Head of Project and Research at MUJ ACM SIGBED | 8x Hackathon Winner');
     assert.equal(profileA.about, 'Experienced in building AI tools and distributed systems with a focus on developer productivity.');
@@ -503,16 +503,16 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
 
     eval(fs.readFileSync(path.join(__dirname, '../content_script.js'), 'utf8'));
 
-    const profileB = window.__HUBLOOP_SCRAPE_PROFILE__();
+    const profileB = window.__OUTREACHPILOT_SCRAPE_PROFILE__();
     assert.equal(profileB.name, 'Vansh Kumar Singh');
     assert.equal(profileB.headline, '🌌 Google DeepMind - GSoC \'25 | 🏆 8x Hackathon Champion');
     assert.equal(profileB.about, 'Autonomous agent architect and full-stack engineer passionate about open source.');
 
     // 3. Noise rejection in headline (connections, pronouns, location)
-    assert.equal(window.__HUBLOOP_IS_VALID_HEADLINE__('500+ connections', 'Vansh Kumar Singh'), false);
-    assert.equal(window.__HUBLOOP_IS_VALID_HEADLINE__('(He/Him)', 'Vansh Kumar Singh'), false);
-    assert.equal(window.__HUBLOOP_IS_VALID_HEADLINE__('Greater Noida, Uttar Pradesh, India', 'Vansh Kumar Singh'), false);
-    assert.equal(window.__HUBLOOP_IS_VALID_HEADLINE__('Software Engineer at Scale', 'Vansh Kumar Singh'), true);
+    assert.equal(window.__OUTREACHPILOT_IS_VALID_HEADLINE__('500+ connections', 'Vansh Kumar Singh'), false);
+    assert.equal(window.__OUTREACHPILOT_IS_VALID_HEADLINE__('(He/Him)', 'Vansh Kumar Singh'), false);
+    assert.equal(window.__OUTREACHPILOT_IS_VALID_HEADLINE__('Greater Noida, Uttar Pradesh, India', 'Vansh Kumar Singh'), false);
+    assert.equal(window.__OUTREACHPILOT_IS_VALID_HEADLINE__('Software Engineer at Scale', 'Vansh Kumar Singh'), true);
   });
 
   it('combines scraped headline and about faithfully into userBio on sync', async () => {
@@ -1210,8 +1210,8 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
     const js = fs.readFileSync(path.join(__dirname, '../popup.js'), 'utf8');
     const css = fs.readFileSync(path.join(__dirname, '../popup.css'), 'utf8');
 
-    // 1. Instant loader in HTML: hubloop-loader is NOT hidden by default
-    assert.match(html, /<div class=["']hubloop-loader-card["'] id=["']hubloop-loader["']>/, 'Loader card must be unhidden in HTML for instant render');
+    // 1. Instant loader in HTML: pilot-loader is NOT hidden by default
+    assert.match(html, /<div class=["']pilot-loader-card["'] id=["']pilot-loader["']>/, 'Loader card must be unhidden in HTML for instant render');
 
     // 2. DOMContentLoaded invokes startLoaderAnimation immediately
     const domLoadedBody = js.slice(
@@ -1230,7 +1230,7 @@ describe('Chrome Extension Lifecycle & Integration Test Suite', () => {
     assert.match(ownProfileBody, /clearCurrentStatus\(\)/, 'Must clear current status toast on own profile');
 
     // 4. CSS defines is-own-profile styling to stop spinning animation
-    assert.match(css, /\.hubloop-loader-card\.is-own-profile\s+\.loader-spinning-logo\s*\{[^}]*animation:\s*none/, 'CSS must stop spinning logo animation for own profile');
+    assert.match(css, /\.pilot-loader-card\.is-own-profile\s+\.loader-spinning-logo\s*\{[^}]*animation:\s*none/, 'CSS must stop spinning logo animation for own profile');
   });
 
   it('guarantees history retention limit is 25 entries with deduplication and newest first', async () => {
